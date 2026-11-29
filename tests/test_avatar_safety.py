@@ -308,6 +308,20 @@ class TestTheBook:
 class TestTheTransport:
     """The XEP-0084 wiring: announcement -> checks -> fetch -> decode."""
 
+    @pytest.fixture(autouse=True)
+    def _stop_real_loops(self):
+        """`_real_run` lets the transport start its own loop thread; stop it
+        afterwards, or the thread outlives the test (and a later test that
+        counts transport threads finds it)."""
+        self._real = []
+        yield
+        for t in self._real:
+            loop, thread = getattr(t, "_loop", None), getattr(t, "_thread", None)
+            if loop is not None and loop.is_running():
+                loop.call_soon_threadsafe(loop.stop)
+            if thread is not None:
+                thread.join(timeout=5)
+
     def _transport(self, data_text):
         import asyncio
         from android_bridge import transport as T
@@ -431,6 +445,7 @@ class TestTheTransport:
         asyncio.run, which let exceptions through that the real one turns
         into "unexpected_error" (and hid the bug below)."""
         import threading
+        self._real.append(t)
         t._lock = threading.RLock()
         t._closed = False
         t._loop = None

@@ -9,6 +9,8 @@ import sys
 import threading
 import time
 
+import pytest
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
@@ -24,7 +26,9 @@ class _Client:
         self.sent.append((str(mto), mbody, mtype))
 
 
-def _transport():
+@pytest.fixture
+def transport():
+    """A transport with its real loop thread, stopped again afterwards."""
     t = T.XmppTransport.__new__(T.XmppTransport)
     t._loop = None
     t._thread = None
@@ -35,11 +39,13 @@ def _transport():
     t._connected.set()
     t._frag_seq = 0
     t._ensure_loop()
-    return t
+    yield t
+    t._loop.call_soon_threadsafe(t._loop.stop)
+    t._thread.join(timeout=5)
 
 
-def test_a_room_send_from_the_loop_thread_does_not_deadlock():
-    t = _transport()
+def test_a_room_send_from_the_loop_thread_does_not_deadlock(transport):
+    t = transport
     done = threading.Event()
     took = []
 
@@ -57,7 +63,7 @@ def test_a_room_send_from_the_loop_thread_does_not_deadlock():
     assert t._client.sent == [("room@conference.x", "body", "groupchat")]
 
 
-def test_a_send_from_another_thread_still_waits_for_completion():
-    t = _transport()
+def test_a_send_from_another_thread_still_waits_for_completion(transport):
+    t = transport
     t.send_room_message("room@conference.x", "body")
     assert t._client.sent == [("room@conference.x", "body", "groupchat")]

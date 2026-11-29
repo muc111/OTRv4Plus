@@ -162,7 +162,8 @@ class TestTheScreen:
     """Compose compiles only in CI; the wiring is read from source."""
 
     @pytest.fixture(scope="class")
-    def screen(self):
+    @staticmethod
+    def screen():
         with open(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/"
                                "android/ui/RoomsScreen.kt"), encoding="utf-8") as fh:
             return fh.read()
