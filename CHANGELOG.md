@@ -4,7 +4,42 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 
 ---
 
-## Android 0.7.0-experimental.rc.212-untested — 2026-11-29 — on `dev`, not yet tested
+## Android 0.7.0-experimental.rc.213-untested — 2026-11-29 — on `dev`, not yet tested
+
+The last build tested on devices is rc.194; rc.207 to rc.212 are not yet
+tested, and this one builds on them. A security audit
+(docs/SECURITY_AUDIT_2026-11-29.md) and its fixes. **Try on a phone:** open
+a received JPEG, PNG, GIF and WebP, and sign up on a server that shows a
+CAPTCHA.
+
+- **One forged message could stop a conversation.** Sent before the first
+  real message of a session, by the server or anyone it lets use your
+  contact's address, it was rejected but left behind a key your contact
+  never had, and from then on nothing they sent could be read until OTR was
+  restarted. A message's key is now taken only once the message checks out.
+- **Received pictures are opened in a sealed-off process**, as PDFs already
+  were: no permissions, no access to the app's files or keys, no network.
+  Picture formats are read by the phone's own native code, which is where
+  attacks by picture have lived (the 2023 WebP flaw was used through
+  messengers). The sign-up CAPTCHA, which comes from a server that has not
+  proved anything yet, is opened the same way.
+- **Terminal clients: a stored SMP passphrase can no longer be guessed
+  without limit.** Every SMP answered automatically told the asker whether
+  their guess was right, and a new session gave them three more tries.
+  After three wrong answers in a row, auto-respond now pauses for that
+  contact and says so; their next SMP waits for you. Storing the passphrase
+  again turns it back on.
+- **SMP accepts each proof in one form only**, as libotr does.
+- **Checked against every published advisory:** all 904 locked Rust crate
+  versions, the app's Python packages and the Android and desktop
+  libraries. One new advisory (curve25519-dalek, published the same day) is
+  in a crate the app does not build; the lock moved to the fixed version
+  where it can.
+- **Every CI run now sends hostile input to the encryption core**: mutated
+  messages and junk at every entry point a contact's or server's bytes
+  reach. The audit ran about 160 million of these calls without a crash.
+
+## Android 0.7.0-experimental.rc.212-untested — 2026-11-29 — on `dev`, superseded by rc.213
 
 The last build tested on devices is rc.194; rc.207 to rc.211 are not yet
 tested, and this one builds on them. Nothing on screen changes.
