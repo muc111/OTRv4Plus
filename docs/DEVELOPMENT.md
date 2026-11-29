@@ -50,6 +50,25 @@ OTRv4+ has two layers:
    | `otrv4plus_irc_fragment.py` | The IRC fragment format (`?OTRv4|...`) |
    | `otrv4plus_config.py`, `otrv4plus_logging.py`, `otrv4plus_debug.py` | Settings, the log and protocol trace, the debug switches (`FLAGS`) |
 
+   The XMPP client's class, `OTRv4PlusXMPP` in `otrv4plus_xmpp.py`, keeps
+   the session itself: starting OTR, sending, and receiving (`_on_message`,
+   `_handle_otr_in_async`). The rest comes from one mixin per module:
+
+   | Module | What it holds |
+   |---|---|
+   | `otrv4plus_xmpp_commands.py` | What a typed line does: `dispatch_line`, its command families, `/help` |
+   | `otrv4plus_xmpp_contacts.py` | The roster, `/people`, blocking, `/ping`, `/status` |
+   | `otrv4plus_xmpp_presence.py` | Presence, delivery receipts, contact requests, bounces |
+   | `otrv4plus_xmpp_trust.py` | Fingerprints pinned on first use, and SMP |
+   | `otrv4plus_xmpp_connection.py` | The stream: keepalive, sign-in failures, reconnecting |
+   | `otrv4plus_xmpp_files.py`, `otrv4plus_xmpp_trade.py` | File transfer and voice notes; tips and courier trades |
+   | `otrv4plus_xmpp_admin.py`, `otrv4plus_xmpp_tui.py` | `/admin`; the inline terminal UI |
+   | `otrv4plus_termsync.py` | Carbons, history, blocking, replies and reactions |
+
+   A mixin module does not import the client. What it needs from it (the
+   engine, the SMP tag) is handed over by `bind_engine()`, which
+   `otrv4plus_xmpp.py` calls once those exist.
+
 The Rust core (`Rust/src`) is about 18,000 lines, including tests, across:
 
 | File | Responsibility |

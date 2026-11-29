@@ -41,7 +41,7 @@ def _commands(method):
 def _claims(family, line):
     self = mock.MagicMock()
     with mock.patch.object(xmpp._tasks, "spawn"), \
-            mock.patch.object(xmpp.threading, "Thread"), \
+            mock.patch("threading.Thread"), \
             mock.patch("builtins.print"):
         try:
             return bool(getattr(CLS, family)(self, "bob@example.i2p", line))
@@ -53,8 +53,8 @@ def test_the_families_are_the_ones_dispatch_line_asks():
     src = inspect.getsource(CLS.dispatch_line)
     for family in FAMILIES:
         assert "self.%s" % family in src, family
-    assert {n for n in vars(CLS) if n.startswith("_dispatch_")} == set(FAMILIES) | {
-        "_dispatch_pending"}
+    defined = {n for k in CLS.__mro__ for n in vars(k) if n.startswith("_dispatch_")}
+    assert defined == set(FAMILIES) | {"_dispatch_pending"}
 
 
 @pytest.mark.filterwarnings("ignore:coroutine .* was never awaited")

@@ -12,11 +12,11 @@ the same rule, at the source.
 import os
 import pathlib
 import re
+from source_of import client_source  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 KOTLIN = os.path.join(ROOT, "android", "app", "src", "main", "java", "org", "otrv4plus",
                       "android", "crypto", "DeniableChat.kt")
-TERMINAL = os.path.join(ROOT, "client", "otrv4plus_xmpp.py")
 PROPERTY = ("pending external audit", "no longer proves", "could have forged",
             "deniable messaging", "until it does", "unlinked", "past messages are deniable",
             # the labels (owner, 2026-10-27): the button names the mechanism
@@ -45,7 +45,7 @@ def test_the_apps_words_state_no_property():
 
 
 def test_the_terminal_words_state_no_property_and_name_the_residuals():
-    src = pathlib.Path(TERMINAL).read_text(encoding="utf-8")
+    src = client_source()
     help_text = src[src.index('"  /deniable [jid]'):src.index('"  /smp start')]
     words = _flat(" ".join(re.findall(r'"((?:[^"\\]|\\.)*)"', help_text)).replace("\\n", " "))
     for phrase in PROPERTY:

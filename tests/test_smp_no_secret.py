@@ -16,9 +16,10 @@ Two separate problems, fixed together because they meet at the same prompt.
    is supplied by an explicit local command, and these tests hold that line.
 """
 
-from source_of import irc_and_engine_source, open_irc_and_engine  # noqa: E402,F401
+from source_of import client_files, irc_and_engine_source, open_irc_and_engine  # noqa: E402,F401
 import ast
 import inspect
+import pathlib
 import os
 import sys
 import textwrap
@@ -172,14 +173,15 @@ class TestRemoteInputCannotBecomeASecret:
         `test_no_remote_input_capture.py`, which walks the inbound handlers
         transitively rather than checking a hand-maintained allow-list.
         """
-        xmpp = pytest.importorskip("otrv4plus_xmpp")
+        pytest.importorskip("otrv4plus_xmpp")
         callers = []
-        tree = ast.parse(inspect.getsource(xmpp))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.FunctionDef):
-                continue
-            if _calls_named(node, "_request_smp_secret"):
-                callers.append(node.name)
+        for path in client_files():           # the client and its mixins
+            tree = ast.parse(pathlib.Path(path).read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.FunctionDef):
+                    continue
+                if _calls_named(node, "_request_smp_secret"):
+                    callers.append(node.name)
         assert callers, "nothing prompts for the secret any more"
         assert set(callers) == {"_dispatch_smp"}, (
             "the secret prompt is armed from %s; only the user's own typed "

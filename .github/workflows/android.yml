@@ -92,6 +92,8 @@ on:
       - "client/otrv4plus_xmpp_trust.py"
       - "client/otrv4plus_xmpp_trade.py"
       - "client/otrv4plus_xmpp_files.py"
+      - "client/otrv4plus_xmpp_commands.py"
+      - "client/otrv4plus_xmpp_contacts.py"
       - "client/otrv4plus_host.py"
       - "client/otrv4plus_tunnels.py"
       - "client/otrv4plus_xmpp_presence.py"

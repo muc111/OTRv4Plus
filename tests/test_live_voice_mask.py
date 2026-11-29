@@ -26,6 +26,7 @@ for p in (ROOT, os.path.join(ROOT, "client")):
         sys.path.insert(0, p)
 
 import otrv4plus_audio as A  # noqa: E402
+from source_of import client_source  # noqa: E402
 
 otrv4_core = pytest.importorskip("otrv4_core")
 if not hasattr(otrv4_core, "LiveVoiceMask"):
@@ -171,7 +172,7 @@ def test_the_apps_switch_and_ask():
 
 
 def test_the_terminal_has_mask():
-    src = pathlib.Path(os.path.join(ROOT, "client", "otrv4plus_xmpp.py")).read_text(encoding="utf-8")
+    src = client_source()
     assert 'lstrip in ("/mask", "/mask on", "/mask off")' in src
     assert "/mask [on|off]" in src
 

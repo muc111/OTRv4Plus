@@ -478,6 +478,8 @@ val syncPythonSources by tasks.registering(Copy::class) {
             "otrv4plus_xmpp_trust.py",
             "otrv4plus_xmpp_trade.py",
             "otrv4plus_xmpp_files.py",
+            "otrv4plus_xmpp_commands.py",
+            "otrv4plus_xmpp_contacts.py",
             "otrv4plus_host.py",
             "otrv4plus_tunnels.py",
             "otrv4plus_xmpp_presence.py",
