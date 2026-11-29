@@ -53,9 +53,9 @@ extension-module = ["pyo3/extension-module"]
 # enable it: Termux gets Opus from `opuslib` over Termux's libopus.so.
 # Not cryptography -- a codec. It holds no key.
 android-opus = ["dep:otrv4-opus-codec"]
-# OTRv4Plus group chat: MLS (RFC 9420) on the core's PQ crypto. A separate
-# crate for the same reason as opus-codec: one PQClean FFI call needs
-# `unsafe`, and this crate keeps #![forbid(unsafe_code)].
+# OTRv4Plus group chat: MLS (RFC 9420) on the core's PQ crypto, in a crate of
+# its own. It once held a PQClean FFI call and so `unsafe`; it now uses the
+# pure-Rust ml-kem and, like this crate, has #![forbid(unsafe_code)].
 mls = ["dep:otrv4-mls"]
 
 pq-rust = [

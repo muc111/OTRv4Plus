@@ -20,4 +20,5 @@ ignore = [
   "RUSTSEC-2026-0331",  # libcrux-kem 0.0.9: as above, not built
   "RUSTSEC-2026-0387",  # crypto-bigint 0.5.5: built only by the reference-interop TEST feature
   "RUSTSEC-2026-0459",  # libsqlite3-sys 0.35.0: openmls's optional SQLite storage, not built
+  "RUSTSEC-2026-0620",  # curve25519-dalek 4.1.3: AVX-512 backend only; reference providers (tests), never in the app
 ]
