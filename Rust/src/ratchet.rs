@@ -613,9 +613,11 @@ impl DoubleRatchet {
             )));
         }
 
-        if self.dh_pub_remote.is_none() {
-            self.dh_pub_remote = Some(header.dh_pub);
-        }
+        // The peer's first ratchet key is recorded below, after the message
+        // authenticates. Recording it here let one forged message, sent
+        // before the first genuine one, pin a key the peer never had: every
+        // genuine message after it was then routed as a new DH step, failed,
+        // and the session could not receive again (audit 2026-11-29, F1).
 
         // Skipped-key path: peek, authenticate, and only then consume. The
         // previous code removed the key before decrypting, so a forged
@@ -704,6 +706,9 @@ impl DoubleRatchet {
         self.chain_key_recv = next_ck;
         next_ck.zeroize();
 
+        if self.dh_pub_remote.is_none() {
+            self.dh_pub_remote = Some(header.dh_pub);   // F1: only once authenticated
+        }
         self.msg_num_recv = header.msg_num.checked_add(1)
             .ok_or_else(|| RatchetError::Protocol("Message counter overflow".into()))?;
         self.seen.insert(&header.dh_pub, header.msg_num);
@@ -1920,6 +1925,28 @@ mod tests {
         // And the session keeps working afterwards.
         let third = a.encrypt(b"third").unwrap();
         assert_eq!(deliver(&mut b, &third).unwrap(), b"third");
+    }
+
+    /// Audit 2026-11-29, F1: the first message a session receives fixes the
+    /// peer's ratchet key, and a forgery sent before it used to fix it
+    /// instead. The forgery was rejected, but the key it named stayed, so the
+    /// genuine first message (under the peer's real key) was taken for a DH
+    /// step it never made, failed, and so did everything after it.
+    #[test]
+    fn a_forged_first_message_does_not_fix_the_peers_key() {
+        let (mut a, mut b) = pair();
+        let good = a.encrypt(b"first").unwrap();
+
+        let mut forged = a.encrypt(b"x").unwrap();
+        forged.header[..56].copy_from_slice(&[0x5A; 56]);   // a key Alice never had
+        assert!(deliver(&mut b, &forged).is_err(), "forgery must be rejected");
+        assert!(b.dh_pub_remote.is_none(), "a rejected message named the peer's key");
+        assert!(b.is_new_dh(&good.header),
+                "with no key yet, the router sends the first message the same-DH way");
+
+        assert_eq!(deliver(&mut b, &good).unwrap(), b"first");
+        assert_eq!(b.dh_pub_remote, Some([0xAA; 56]), "fixed by the message that authenticated");
+        assert!(!b.is_new_dh(&a.encrypt(b"second").unwrap().header));
     }
 
     /// RT-1, the skip_keys variant: a forged message claiming a distant

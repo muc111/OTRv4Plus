@@ -2085,17 +2085,21 @@ class RustBackedDoubleRatchet:
                     pt, _mkmac = self._decrypt_new_dh(
                         header_bytes, ciphertext, nonce, tag, kem_ek, kem_ct)
                 else:
-
+                    first_remote = None
                     if self.dh_ratchet_remote_pub is None:
-                        dh_pub_h = self._rust.header_dh_pub(header_bytes)
-                        if dh_pub_h is not None:
-
-                            self.dh_ratchet_remote = None
-                            self.dh_ratchet_remote_pub = dh_pub_h
+                        first_remote = self._rust.header_dh_pub(header_bytes)
 
                     _res = self._rust.decrypt_same_dh(
                         header_bytes, ciphertext, nonce, tag, **self._item_args(kem_ek, kem_ct))
                     pt, _mkmac = _res["plaintext"], _res["mac_key"]
+
+                    # The peer's first ratchet key, taken only from a message
+                    # that authenticated: taken before, one forged message
+                    # pinned a key the peer never had and the session could
+                    # not receive again (audit 2026-11-29, F1).
+                    if first_remote is not None:
+                        self.dh_ratchet_remote = None
+                        self.dh_ratchet_remote_pub = first_remote
 
                 _did_dh_ratchet_recv = (
                     is_new_dh and self.dh_ratchet_remote_pub is not None and pt is not None
