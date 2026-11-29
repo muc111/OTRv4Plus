@@ -127,6 +127,18 @@
             android:exported="false" />
 
         <!--
+          Decodes received pictures and the sign-up CAPTCHA
+          (ui/ImageDecodeService.kt), for the same reason as the PDF renderer:
+          JPEG, PNG, GIF and WebP are parsed by native code a sender reaches
+          (CVE-2023-4863 was libwebp). Isolated, private, raw pixels back.
+        -->
+        <service
+            android:name=".ui.ImageDecodeService"
+            android:process=":image"
+            android:isolatedProcess="true"
+            android:exported="false" />
+
+        <!--
           Lets the user hand a diagnostic report to an app of their choosing.
 
           exported=false and grantUriPermissions=true is the pair that matters:

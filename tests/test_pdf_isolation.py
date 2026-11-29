@@ -50,7 +50,10 @@ def test_python_never_starts_in_the_isolated_process():
 
 
 def test_what_comes_back_is_bounded_raw_pixels():
-    client = _read(JAVA, "ui", "IsolatedPdf.kt")
+    # The bounded read is shared with the picture decoder (IsolatedRenderer).
+    client = _read(JAVA, "ui", "IsolatedRenderer.kt")
+    assert "IsolatedRenderer(context, PdfRenderService::class.java)" in _read(
+        JAVA, "ui", "IsolatedPdf.kt")
     assert "w !in 1..maxSide || h !in 1..maxSide" in client
     assert "readFully(pixels)" in client and "copyPixelsFromBuffer" in client
     assert "BitmapFactory" not in client, "the app must not decode an image the renderer made"

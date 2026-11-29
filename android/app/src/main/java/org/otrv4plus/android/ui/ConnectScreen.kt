@@ -571,6 +571,10 @@ private fun ConnectOutcome(model: ConnectionViewModel) {
     }
 }
 
+
+/** The longest side a CAPTCHA picture is decoded to. */
+private const val CAPTCHA_MAX_SIDE = 1024
+
 /**
  * The server's CAPTCHA, shown inline. The image is the bytes the server sent
  * over the connection already open ([RegistrationCaptcha.imageBase64]) -- the
@@ -585,12 +589,19 @@ private fun CaptchaPrompt(
     onCancel: () -> Unit,
 ) {
     var answer by rememberSaveable { mutableStateOf("") }
-    val bitmap = remember(captcha.imageBase64) {
-        runCatching {
-            val bytes = android.util.Base64.decode(
-                captcha.imageBase64, android.util.Base64.DEFAULT)
-            android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        }.getOrNull()
+    // The server's picture is decoded in ImageDecodeService's isolated
+    // process: a sign-up is reached before the server has proved anything.
+    val context = LocalContext.current
+    var decoding by remember(captcha.imageBase64) { mutableStateOf(true) }
+    val bitmap by produceState<android.graphics.Bitmap?>(null, captcha.imageBase64) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val bytes = android.util.Base64.decode(
+                    captcha.imageBase64, android.util.Base64.DEFAULT)
+                IsolatedImage(context.applicationContext).use { it.decodeBytes(bytes, CAPTCHA_MAX_SIDE) }
+            }.getOrNull()
+        }
+        decoding = false
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Create the account", style = MaterialTheme.typography.titleSmall)
@@ -598,10 +609,13 @@ private fun CaptchaPrompt(
                  "Type the characters shown in the image to prove you are a person."
              },
              style = MaterialTheme.typography.bodySmall)
-        if (bitmap != null) {
-            Image(bitmap = bitmap.asImageBitmap(),
+        val shown = bitmap
+        if (shown != null) {
+            Image(bitmap = shown.asImageBitmap(),
                   contentDescription = "CAPTCHA challenge image",
                   modifier = Modifier.fillMaxWidth().height(96.dp))
+        } else if (decoding) {
+            Text("Loading the CAPTCHA image…", style = MaterialTheme.typography.bodySmall)
         } else {
             // Decoding failed (an image type the phone cannot show): there is
             // nothing to look at, so do not pretend there is.

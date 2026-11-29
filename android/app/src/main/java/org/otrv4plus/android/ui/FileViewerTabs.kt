@@ -2,7 +2,6 @@
 // Copyright (C) 2025-2026 muc111
 package org.otrv4plus.android.ui
 
-import android.graphics.BitmapFactory
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -42,17 +41,12 @@ internal data class ViewerFacts(
  * header, never a full decode.
  */
 internal fun readViewerFacts(path: String, name: String, kind: SafeView.Kind,
-                             pdfFindings: Set<PdfScan.Finding>): ViewerFacts {
+                             pdfFindings: Set<PdfScan.Finding>,
+                             size: Pair<Int, Int>? = null): ViewerFacts {
     val file = File(path)
-    var width: Int? = null
-    var height: Int? = null
-    if (kind == SafeView.Kind.IMAGE) {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        runCatching { BitmapFactory.decodeFile(path, bounds) }
-        width = bounds.outWidth.takeIf { it > 0 }
-        height = bounds.outHeight.takeIf { it > 0 }
-    }
-    val facts = FileFacts.basic(name, kind.label, file, width, height).toMutableList()
+    // A picture's size is read by ImageDecodeService (isolated), not here.
+    val facts = FileFacts.basic(name, kind.label, file, size?.first, size?.second)
+        .toMutableList()
     var hidden: HiddenData.Report? = null
     if (kind == SafeView.Kind.IMAGE) {
         runCatching {
