@@ -812,6 +812,22 @@ impl SmpState {
         (c_b, d)
     }
 
+    /// A proof's challenge or response as the peer sent it must be a value
+    /// in [0, q) in at most the size of q (audit 2026-11-29, H1), as libotr
+    /// requires of exponents. Without this a response padded with extra
+    /// leading bytes still verified (`pad_be_384` keeps the low 384 bytes),
+    /// so one proof had many accepted encodings. That gave a forger nothing
+    /// (the value used is the same), but nothing in SMP should accept a
+    /// field it would never send.
+    fn check_scalar(bytes: &[u8]) -> Result<()> {
+        if bytes.len() > SMP_SCALAR_BYTES
+            || num_bigint::BigUint::from_bytes_be(bytes) >= *SMP_ORDER
+        {
+            return Err(OtrError::SmpRange);
+        }
+        Ok(())
+    }
+
     fn verify_zkp(version: u8, c_bytes: &[u8], d_bytes: &[u8], base_val: &[u8]) -> Result<()> {
         Self::verify_zkp_custom_base(version, c_bytes, d_bytes, base_val, &SMP_GEN)
     }
@@ -823,6 +839,8 @@ impl SmpState {
         base_val: &[u8],
         base:     &num_bigint::BigUint,
     ) -> Result<()> {
+        Self::check_scalar(c_bytes)?;
+        Self::check_scalar(d_bytes)?;
         let c  = num_bigint::BigUint::from_bytes_be(c_bytes);
         let bv = num_bigint::BigUint::from_bytes_be(base_val);
         let gd = Self::mod_exp(base, d_bytes, &SMP_PRIME);
@@ -1551,6 +1569,10 @@ impl SmpState {
         let g2 = Self::mod_exp(&g2b_big, self.a2.expose(), &SMP_PRIME);
         let g3 = Self::mod_exp(&g3b_big, self.a3.expose(), &SMP_PRIME);
 
+        Self::check_scalar(cp)
+            .and(Self::check_scalar(d5))
+            .and(Self::check_scalar(d6))
+            .map_err(|e| self.fail_and_zeroize(e))?;
         let cp_n = num_bigint::BigUint::from_bytes_be(cp);
         let d5_n = num_bigint::BigUint::from_bytes_be(d5);
         let d6_n = num_bigint::BigUint::from_bytes_be(d6);
@@ -2166,6 +2188,42 @@ mod tests {
         if let Some(t) = Instant::now().checked_sub(Duration::from_secs(RETRY_COOLDOWN_SECS + 1)) {
             s.lifecycle.last_failure = Some(t);
         }
+    }
+
+    /// H1 (audit 2026-11-29): a response is accepted in one encoding only.
+    /// `d + q` used to verify exactly as `d` does (g has order q, so
+    /// g^(d+q) = g^d), and so did `d` behind 385 bytes of zero padding.
+    #[test]
+    fn a_proof_response_has_exactly_one_accepted_encoding() {
+        let (sid, fa, fb) = (b"sid-h1", b"fp-a", b"fp-b");
+        let (mut a, _) = classical_pair();
+        a.set_secret(b"same secret", sid, fa, fb);
+        let m1 = a.generate_smp1(None).expect("smp1");
+        let (fields, end) = SmpState::decode_group_elems(&m1[1..], 6).expect("decode");
+        assert_eq!(end, m1.len() - 1, "a classical SMP1 is six fields");
+
+        let rebuild = |d2: Vec<u8>| {
+            let mut f: Vec<Vec<u8>> = fields.clone();
+            f[2] = d2;
+            let refs: Vec<&[u8]> = f.iter().map(|v| v.as_slice()).collect();
+            let mut out = vec![m1[0]];
+            out.extend_from_slice(&SmpState::encode_group_elems(&refs));
+            out
+        };
+        let answer = |msg: &[u8]| {
+            let (_, mut b) = classical_pair();
+            b.set_secret(b"same secret", sid, fb, fa);
+            b.process_smp1_generate_smp2(msg)
+        };
+
+        assert!(answer(&rebuild(fields[2].clone())).is_ok(), "the honest SMP1");
+        let d2 = num_bigint::BigUint::from_bytes_be(&fields[2]);
+        let plus_q = (d2 + &*SMP_ORDER).to_bytes_be();
+        assert!(plus_q.len() <= SMP_SCALAR_BYTES);
+        assert!(answer(&rebuild(plus_q)).is_err(), "d + q verified like d");
+        let mut padded = vec![0u8; SMP_SCALAR_BYTES + 1 - fields[2].len()];
+        padded.extend_from_slice(&fields[2]);
+        assert!(answer(&rebuild(padded)).is_err(), "a padded d verified");
     }
 
     #[test]
