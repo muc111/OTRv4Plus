@@ -2654,7 +2654,7 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
                 else:
                     print(_SMP + f" could not start with {peer}")
 
-            self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_run()))
+            self.loop.call_soon_threadsafe(lambda: _tasks.spawn(_run()))
         except Exception as e:
             print(_SMP + f" start error: {e}")
 

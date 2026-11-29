@@ -484,7 +484,7 @@ class FilesMixin:
             "call",
             on_yes=lambda: (None if self._voice_blocked_by_tofu(peer) else
                             asyncio.ensure_future(vm.answer_call(peer))),
-            on_no=lambda: asyncio.ensure_future(vm.reject_call(peer)),
+            on_no=lambda: _tasks.spawn(vm.reject_call(peer)),
             still_open=still_open)
 
     # -- viewing and playing received files -----------------------------------

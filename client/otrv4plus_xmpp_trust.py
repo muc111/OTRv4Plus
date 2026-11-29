@@ -15,6 +15,7 @@ import os
 import sys
 
 import otrv4plus_smpflow as _smpflow
+import otrv4plus_tasks as _tasks
 import otrv4plus_voice as _voice
 from otrv4plus_term import print, _sanitise  # noqa: A004 (the client's print)
 
@@ -675,7 +676,7 @@ class TrustMixin:
                 print(_SMP + " Nothing to answer; the request may have expired.")
                 self._smp_flows.get(peer).reset()
 
-        self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(_run()))
+        self.loop.call_soon_threadsafe(lambda: _tasks.spawn(_run()))
 
     @staticmethod
     def _validate_smp_secret(secret: str):

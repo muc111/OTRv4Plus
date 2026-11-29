@@ -1061,7 +1061,7 @@ class TermuxGroups:
         loop = getattr(self.host, "loop", None)
         if loop is None:
             return
-        loop.call_later(delay, lambda: asyncio.ensure_future(
+        loop.call_later(delay, lambda: _tasks.spawn(
             self._rejoin_one(room, attempt)))
 
     def on_room_rejected(self, room: str, condition: str = "") -> bool:

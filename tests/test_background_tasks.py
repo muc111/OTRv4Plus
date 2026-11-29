@@ -84,7 +84,8 @@ class _ClosedLoop:
 
 def test_nothing_starts_a_task_and_drops_it():
     """Every ensure_future / create_task whose result is thrown away goes
-    through spawn instead."""
+    through spawn instead: as a statement of its own, or as the body of a
+    lambda handed to call_soon / call_later, which drop what it returns."""
     offenders = []
     for folder in ("client", "android_bridge"):
         for name in sorted(os.listdir(os.path.join(ROOT, folder))):
@@ -93,8 +94,14 @@ def test_nothing_starts_a_task_and_drops_it():
                 continue
             tree = ast.parse(pathlib.Path(path).read_text(encoding="utf-8"))
             for node in ast.walk(tree):
-                if (isinstance(node, ast.Expr) and isinstance(node.value, ast.Call)
-                        and isinstance(node.value.func, ast.Attribute)
-                        and node.value.func.attr in ("ensure_future", "create_task")):
+                if isinstance(node, ast.Expr):
+                    launched = node.value
+                elif isinstance(node, ast.Lambda):
+                    launched = node.body
+                else:
+                    continue
+                if (isinstance(launched, ast.Call)
+                        and isinstance(launched.func, ast.Attribute)
+                        and launched.func.attr in ("ensure_future", "create_task")):
                     offenders.append("%s/%s:%d" % (folder, name, node.lineno))
     assert not offenders, offenders
