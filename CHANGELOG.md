@@ -4,7 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 
 ---
 
-## Android 0.7.0-experimental.rc.211-untested — 2026-11-27 — on `dev`, not yet tested
+## Android 0.7.0-experimental.rc.212-untested — 2026-11-29 — on `dev`, not yet tested
+
+The last build tested on devices is rc.194; rc.207 to rc.211 are not yet
+tested, and this one builds on them. Nothing on screen changes.
+
+- **Four more pieces of background work are held until they finish**, in
+  the terminal XMPP client: starting an SMP check, answering one a peer
+  started once you type the passphrase, rejoining a group room after a
+  drop, and turning down a call. They were started from a callback that
+  let go of them, the case rc.210 missed. The test that guards against it
+  now looks for that case too.
+- **The terminal XMPP client is easier to find your way around.** Its typed
+  commands and `/help` are in `otrv4plus_xmpp_commands.py`, its contacts
+  (`/roster`, `/people`, blocking, `/ping`, `/status`) in
+  `otrv4plus_xmpp_contacts.py`; `docs/DEVELOPMENT.md` lists every module
+  the client is made of. Moved, not changed.
+- **Tests:** two test files left the Android transport's worker thread
+  running after they finished, which made an unrelated test fail when it
+  ran after them; one fixture and one fake were written in ways pytest and
+  slixmpp warn about.
+
+## Android 0.7.0-experimental.rc.211-untested — 2026-11-27 — on `dev`, superseded by rc.212
 
 The last build tested on devices is rc.194; rc.207 to rc.210 are not yet
 tested, and this one builds on them.
