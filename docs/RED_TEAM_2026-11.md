@@ -223,7 +223,9 @@ assumes otherwise.
 6. **A seized, unlocked phone shows everything on it.** The app lock and
    wipe exist for the locked case.
 7. **A picture you open from a contact is decoded by the phone's own
-   codec, inside the app.** It takes an accepted file and a tap, from someone
+   codec, inside the app.** *Fixed in rc.213: pictures and the sign-up
+   CAPTCHA are decoded in an isolated process
+   ([SECURITY_AUDIT_2026-11-29.md](SECURITY_AUDIT_2026-11-29.md), F3).* It takes an accepted file and a tap, from someone
    whose key you hold, but a contact's phone can be compromised too. PDFs are
    already rendered in an isolated process; images (JPEG, PNG, GIF, WebP) are
    not yet.
