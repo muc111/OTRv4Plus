@@ -372,8 +372,22 @@ class SessionSmpMixin:
             self._smp_failed("secrets did not match")
         return None
 
+    def _smp_store_report(self, verified: bool) -> bool:
+        """Tell the auto-respond store how a run it answered ended (audit
+        2026-11-29, F2). True when this failure paused auto-respond. A run
+        answered with a passphrase the user typed has no reporter."""
+        report = getattr(self, "_smp_store_result", None)
+        self._smp_store_result = None
+        if report is None:
+            return False
+        try:
+            return bool(report(verified))
+        except Exception:
+            return False
+
     def _smp_verified(self, detail: str) -> None:
         """Rust reported the run verified: mark the session and say so."""
+        self._smp_store_report(True)
         self.auto_smp_completed = True
         self.auto_smp_started = False
         self.security_level = UIConstants.SecurityLevel.SMP_VERIFIED
@@ -389,6 +403,7 @@ class SessionSmpMixin:
 
     def _smp_failed(self, detail: str) -> None:
         """Rust reported the secrets differ: nothing is verified."""
+        paused = self._smp_store_report(False)
         self.auto_smp_started = False
         self.auto_smp_completed = False
         self.smp_step = 0
@@ -401,6 +416,17 @@ class SessionSmpMixin:
             color="red",
             final=True,
         )
+        if paused:
+            self.tracer.trace(self.peer, "SMP", "AUTO_RESPOND", "PAUSED",
+                              "failed runs in a row")
+            self._smp_progress_notify(
+                0, 4,
+                "Auto-respond is paused for this contact: the stored passphrase "
+                "did not match several times in a row, which is what someone "
+                "guessing it looks like. Their next SMP will wait for you. "
+                "Store the passphrase again (/smp-secret) to turn it back on.",
+                role=None, color="yellow",
+            )
 
     def _smp_on_abort(self, tlv: "OTRv4TLV") -> None:
         """The peer aborted. Ends the run, except a finished one."""
@@ -915,6 +941,7 @@ class SessionSmpMixin:
                     raw[i] = 0
                 del raw
 
+        self._smp_store_result = None     # typed by the user: not counted (F2)
         self._bind_smp_secret(_fill)
 
     def set_smp_secret_from_store(self, store, peer: str) -> bool:

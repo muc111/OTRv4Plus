@@ -3016,11 +3016,26 @@ class SMPAutoRespondStorage:
     here (`bind_smp_secret`); tests/test_wipe_and_exit.py holds that.
 
     `secrets_path=None` keeps the store in memory only.
+
+    AN ANSWERED SMP IS A GUESS FOR WHOEVER ASKED (audit 2026-11-29, F2). Each
+    run tells the asker whether their passphrase matched, and a new session
+    brings a new SMP engine with its attempt limit reset. Someone holding a
+    session under the contact's address with a key of their own -- the server,
+    or an impostor at first contact or after a key change -- could otherwise
+    start session after session and have every guess answered. So the store
+    counts the runs it answered for each peer: after
+    AUTO_RESPOND_FAILURE_LIMIT "no match" results in a row it stops binding
+    that peer's passphrase, the next SMP waits for the user, and storing the
+    passphrase again (the user's own act) starts the count afresh. A match
+    resets it. Runs the user answers by hand are not counted.
     """
+
+    AUTO_RESPOND_FAILURE_LIMIT = 3
 
     def __init__(self, secrets_path: Optional[str] = None, *, memory_only: bool = False):
         import otrv4_core as _core
         self._lock = threading.RLock()
+        self._failures: Dict[str, int] = {}
         self.secrets_path = None if memory_only else (
             secrets_path or os.path.expanduser("~/.otrv4plus/smp_secrets.json"))
         if self.secrets_path:
@@ -3039,9 +3054,14 @@ class SMPAutoRespondStorage:
                   "/smp-secret." % moved, file=sys.stderr)
 
     def set_secret(self, peer: str, secret) -> None:
-        """Store `secret` (str, or a bytearray this zeroes) for `peer`."""
+        """Store `secret` (str, or a bytearray this zeroes) for `peer`.
+
+        The user storing it is also the user turning auto-respond back on
+        after it paused (see the class doc).
+        """
         with self._lock:
             self._store.set(peer, secret)
+            self._failures.pop(peer, None)
 
     def has_secret(self, peer: str) -> bool:
         with self._lock:
@@ -3058,13 +3078,35 @@ class SMPAutoRespondStorage:
     def bind_into(self, peer: str, session) -> bool:
         """Bind `peer`'s stored passphrase into `session`'s Rust SMP engine.
 
-        False when none is stored. The passphrase goes store -> vault -> SMP
-        inside Rust.
+        False when none is stored, or while auto-respond for `peer` is paused
+        after failed runs (the class doc). The passphrase goes store -> vault
+        -> SMP inside Rust. The session reports the run's result back through
+        `note_result`, so only runs this store answered are counted.
         """
         with self._lock:
-            if not self._store.has(peer):
+            if not self._store.has(peer) or self.is_paused(peer):
                 return False
-            return bool(session.set_smp_secret_from_store(self._store, peer))
+            bound = bool(session.set_smp_secret_from_store(self._store, peer))
+            if bound:
+                session._smp_store_result = (
+                    lambda verified, _peer=peer: self.note_result(_peer, verified))
+            return bound
+
+    def is_paused(self, peer: str) -> bool:
+        """Auto-respond for `peer` stopped after failed runs."""
+        with self._lock:
+            return self._failures.get(peer, 0) >= self.AUTO_RESPOND_FAILURE_LIMIT
+
+    def note_result(self, peer: str, verified: bool) -> bool:
+        """The result of a run this store answered. True when this failure
+        is the one that pauses auto-respond for `peer`."""
+        with self._lock:
+            if verified:
+                self._failures.pop(peer, None)
+                return False
+            count = self._failures.get(peer, 0) + 1
+            self._failures[peer] = count
+            return count == self.AUTO_RESPOND_FAILURE_LIMIT
 
     def clear_memory(self) -> None:
         """Forget every passphrase in memory (the file is the wipe's job)."""
