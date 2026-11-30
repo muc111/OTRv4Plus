@@ -384,6 +384,10 @@ ClientProfiles list `DENIABLE_VERSION` (`0x52`):
    apps, if the open session is the one whose key changed, its key is pinned in
    place of the old one instead.
 
+**Reflection.** A receiver MUST refuse a DAKE1 or DAKE2 whose profile carries
+its own identity key, and a DAKE3 MUST NOT verify under a ring of one key
+repeated (rc.215).
+
 **Policy: a clean break.** An implementation refuses a peer whose profile lacks
 `0x50` (the v2 ratchet, §5) or `0x52` (`old_protocol`): the responder before
 answering DAKE1, the initiator before sending DAKE3. A v2 build (`0x50`,

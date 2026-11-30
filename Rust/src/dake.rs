@@ -445,7 +445,9 @@ impl DakeState {
         // R7). A v2 initiator's DAKE1 fails here.
         if off != data.len() { return Err(OtrError::WireFormat); }
 
-        self.peer_identity_pub = Self::extract_identity_from_profile(profile_slice)?;
+        let peer = Self::extract_identity_from_profile(profile_slice)?;
+        Self::refuse_our_own_identity(&peer, &self.our_identity_pub)?;
+        self.peer_identity_pub = peer;
         self.peer_profile_bytes = Some(profile_slice.to_vec());
         // The responder's transcript STARTS at the peer's DAKE1. On glare
         // this object may already have sent its own DAKE1; that message is
@@ -616,7 +618,12 @@ impl DakeState {
             return Err(OtrError::AeadDecrypt);
         }
 
-        self.peer_identity_pub = Self::extract_identity_from_profile(profile_slice)?;
+        let peer = Self::extract_identity_from_profile(profile_slice)?;
+        if let Err(e) = Self::refuse_our_own_identity(&peer, &self.our_identity_pub) {
+            self.peer_profile_bytes = None;
+            return Err(e);
+        }
+        self.peer_identity_pub = peer;
         // peer_profile_bytes already stored before DH (line above).
         self.transcript.extend_from_slice(data);
         let session_keys = Self::derive_session_keys(&mixed_secret, &brace_key, &ssid)?;
@@ -730,6 +737,15 @@ impl DakeState {
         Ok(id)
     }
 
+    /// A handshake whose peer presents our own identity key is refused (rc.215
+    /// review of v3). Nobody legitimate is us: it is a reflection of our own
+    /// profile, and its DAKE3 ring would hold one key twice. The attacker
+    /// who reflects could not finish the handshake anyway (it needs our
+    /// prekey or identity secret); this stops it at the first message.
+    fn refuse_our_own_identity(peer: &[u8; ED448_PUB_SIZE], ours: &[u8; ED448_PUB_SIZE]) -> Result<()> {
+        if peer == ours { Err(OtrError::Dake("the peer presents our own identity key")) } else { Ok(()) }
+    }
+
     /// A profile is valid strictly before its expiry second, as in
     /// `ClientProfile.decode` (`expires <= now` is refused).
     fn check_profile_expiry(expires: u64, now: u64) -> Result<()> {
@@ -811,6 +827,8 @@ pub fn verify_dake3(
         return Err(OtrError::WireFormat);
     }
     if data[0] != MSG_DAKE3 { return Err(OtrError::WireFormat); }
+    // A ring of one key repeated is no ring (refused on DAKE1 as well).
+    if initiator_pub == responder_pub { return Err(OtrError::SignatureInvalid); }
     let sigma = &data[1..];
     let msg = kdf::kdf_1(usage::AUTH_I_MSG, transcript, 64);
     if !crate::ring_sig::ring_verify_bytes(initiator_pub, responder_pub, &msg, sigma) {
@@ -1651,6 +1669,35 @@ mod deniable_handshake_tests {
         d2[1 + X448_PUB_SIZE + 10] ^= 0x01;           // inside the ML-KEM ciphertext
         assert!(i.s.process_dake2(&d2, None).is_err(),
                 "a changed ciphertext gives other keys, so the MAC fails");
+    }
+
+    /// A reflection of our own profile is refused at once, in either role,
+    /// and a DAKE3 under a ring of one key twice never verifies.
+    #[test]
+    fn a_peer_presenting_our_own_identity_is_refused() {
+        let (mut i, mut r) = (party(0x41, 1), party(0x41, 2));   // the same identity
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        assert!(r.s.process_dake1(&d1).is_err(), "our own profile in a DAKE1");
+
+        // The initiator meets its own profile in a DAKE2 whose MAC is right:
+        // a twin holding our identity and prekey answers our DAKE1 (its own
+        // check is disabled here, so the DAKE2's check is what is tested).
+        let (mut i2, mut twin) = (party(0x41, 3), party(0x41, 4));
+        let d1 = i2.s.generate_dake1(&i2.profile.clone()).expect("dake1");
+        twin.s.our_identity_pub = [0x77; ED448_PUB_SIZE];
+        twin.s.process_dake1(&d1).expect("the twin answers");
+        let (d2, _) = twin.s.generate_dake2(&twin.profile.clone(), None).expect("dake2");
+        match i2.s.process_dake2(&d2, None) {
+            Err(OtrError::Dake(m)) => assert!(m.contains("our own identity"), "{m}"),
+            other => panic!("our own profile in a DAKE2 must be refused by name: {:?}",
+                            other.map(|_| ())),
+        }
+        assert!(i2.s.peer_profile_bytes.is_none(), "nothing kept from it");
+
+        let x = run();
+        let t = [x.d1.clone(), x.d2.clone()].concat();
+        let id = x.i.s.our_identity_pub;
+        assert!(verify_dake3(&t, &x.d3, &id, &id).is_err(), "a ring of one key twice");
     }
 
     /// The clean break: each message in v2's shape is refused.

@@ -166,6 +166,44 @@ those already decided in the `audit.toml` files (each checked again to be
 outside the shipped build). The APK's Python packages and the Android app's
 direct dependencies: none.
 
+## Addendum: the v3 handshake (rc.214), reviewed for rc.215
+
+rc.214 removed the ML-DSA-87 signatures from the 1:1 handshake (SPEC §4.3).
+This pass asks of the new handshake what an attacker would.
+
+- **Who authenticates whom.** The responder: the DAKE2 MAC is keyed from
+  `dh3`, which needs the private half of the prekey in the responder's
+  profile, and the profile's Ed448 signature (checked in Rust) binds that
+  prekey to the identity. The initiator: the ring signature over
+  `KDF_1(0x05, DAKE1 || DAKE2)`, under the two identity keys.
+- **Unknown key share / misbinding.** Swapping the initiator's profile in
+  DAKE1 changes `dh2` on one side only, so the initiator's MAC check fails;
+  the ring signature covers both profiles. Held.
+- **Replay.** Every message is bound to the other side's fresh ephemeral
+  X448 and ML-KEM keys. A DAKE3 from another handshake is refused
+  (`tests/test_dake3_rust_authority.py`). Held.
+- **Key-compromise impersonation.** With the responder's identity key, an
+  attacker can make a ring signature the responder accepts (the price of a
+  2-member ring) but cannot compute the session keys without the initiator's
+  prekey or the responder's ephemeral, so the session is unusable to them.
+  With the responder's prekey, an attacker can pose as the responder; the
+  prekey is sealed in the same record as the identity key, so this is the
+  same event as losing the identity. Stated, not changed.
+- **Reflection (fixed).** A DAKE1 or DAKE2 carrying our own identity key was
+  processed. The attacker could not finish the handshake, but nothing
+  legitimate is us and a ring of one key twice is no ring: both are now
+  refused, and `verify_dake3` refuses such a ring.
+  Test: `dake::deniable_handshake_tests::a_peer_presenting_our_own_identity_is_refused`
+  (fails without the check).
+- **Hostile input.** `tests/hostile_core.py` gains a `dake` target: mutated
+  real DAKE1, DAKE2 and DAKE3 against the Rust state machines, with a check
+  that no DAKE3 but the genuine one verifies. About 1.9 million calls here (four 10-minute runs against a release build): no panic, and no forged DAKE3 verified. CI repeats a
+  short pass. The advisory `old_protocol` hint, which reads an
+  unauthenticated message, never raises
+  (`tests/test_deniable_handshake_v3.py`).
+- **Not post-quantum.** Authentication is classical (SPEC §10.1). That is
+  the decision of rc.214, not a finding.
+
 ## Not fixed, or not covered
 
 1. **That two identities talked was provable** (above). Closed in rc.214 by

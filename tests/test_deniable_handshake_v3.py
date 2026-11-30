@@ -178,3 +178,25 @@ def test_a_malformed_v3_dake1_is_refused_without_a_reason_given():
     a, b = E._manager(), E._manager()
     assert b.handle_incoming_message(A, _v2_shaped(_dake1(a), versions_byte=0x52)) is None
     assert b.take_pq_refusal(A) is None
+
+
+def test_the_old_protocol_hint_never_raises_on_hostile_bytes():
+    """It reads an unauthenticated message after Rust refused it: any input
+    gives True or False, nothing else."""
+    import base64
+    import random
+    rnd = random.Random(7)
+    a = E._manager()
+    genuine = otr._safe_b64decode(_dake1(a)[7:].strip())
+    for n in range(3000):
+        if n % 3 == 0:
+            raw = rnd.randbytes(rnd.choice([0, 1, 2, 57, 1625, 1626, 1627, 1700, 5000]))
+        else:
+            raw = bytearray(genuine[:rnd.randrange(len(genuine) + 1)])
+            for _ in range(rnd.choice([1, 4, 16])):
+                if raw:
+                    raw[rnd.randrange(len(raw))] = rnd.randrange(256)
+            raw = bytes(raw)
+        wire = "?OTRv4 " + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+        for msg in (wire, wire + "!", "?OTRv4 ", "?OTRv4 " + "=" * 5, raw[:20].hex()):
+            assert otr._note_old_protocol_shape(a, B, msg) in (True, False)

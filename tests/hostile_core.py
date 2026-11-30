@@ -4,9 +4,9 @@
 
 The core is built with `panic = "abort"`: a panic on peer input ends the
 whole app, which is how a memory-safe crash bug becomes a remote kill switch.
-This throws mutated real messages and junk at the ratchet, file transfer,
-SMP, signature and KEM checks, call media, group chat, the Opus decoder and
-the `.otrv` container, and reports any panic (pyo3's PanicException, or the
+This throws mutated real messages and junk at the handshake (DAKE1-3, v3),
+the ratchet, file transfer, SMP, signature and KEM checks, call media, group
+chat, the Opus decoder and the `.otrv` container, and reports any panic (pyo3's PanicException, or the
 process dying of a signal, which the caller sees). An ordinary exception --
 ValueError and the like -- is the right answer to bad input and is only
 counted.
@@ -93,6 +93,60 @@ class Hostile:
 
 def _b(x):
     return bytes(x) if isinstance(x, (bytes, bytearray, list)) else x
+
+
+def _engine():
+    """The client engine, for real handshake messages to mutate (the core
+    has no profile builder of its own)."""
+    client = os.path.join(os.path.dirname(HERE), "client")
+    if client not in sys.path:
+        sys.path.insert(0, client)
+    import otrv4plus
+    return otrv4plus
+
+
+def dake(h, until):
+    """Protocol v3's handshake (rc.214): DAKE1 to a responder, DAKE2 to an
+    initiator that sent DAKE1, DAKE3 to a responder that sent DAKE2 -- each
+    a mutation of a genuine message, or junk. A failed message leaves the
+    state where it was, so one pair takes many."""
+    E = _engine()
+
+    def adapter(initiator):
+        return E.RustDAKEAdapter(client_profile=E.ClientProfile(),
+                                 explicit_initiator=initiator, logger=E.NullLogger())
+
+    def raw(msg):
+        return bytes(E._safe_b64decode(msg[7:].strip()))
+
+    while time.time() < until:
+        E._dake1_rate_limiter.reset("alice")
+        a, b = adapter(True), adapter(False)
+        d1 = a.generate_dake1()
+        if not b.process_dake1(d1, peer_key="alice"):
+            continue
+        d2 = b.generate_dake2()
+        waiting = adapter(True)                  # a second initiator, still in SENT_DAKE1
+        waiting.generate_dake1()
+        if not a.process_dake2(d2):
+            continue
+        d1, d2, d3 = raw(d1), raw(d2), raw(a.generate_dake3())
+        fresh = adapter(False)._rust
+
+        def dake3(m):
+            b._rust.process_dake3(m)
+            return True                           # verified: b is established
+
+        for _ in range(40):
+            h.call("process_dake1", fresh.process_dake1, h.either(d1, 0.8))
+            h.call("process_dake2", waiting._rust.process_dake2_output, h.either(d2, 0.8), None)
+            m3 = h.either(d3, 0.8)
+            if h.call("process_dake3", dake3, m3):
+                if m3 != d3:                      # a "mutation" can leave the bytes as they were
+                    h.findings.append(("process_dake3", "accepted",
+                                       "a DAKE3 other than the genuine one verified"))
+                break                             # established: a new pair
+            h.call("py_ring_verify", C.py_ring_verify, h.junk(57), h.junk(57), h.junk(), h.junk())
 
 
 def ratchet(h, until):
@@ -243,7 +297,8 @@ def container(h, until):
             h.call("otrv_import_file", C.otrv_import_file, b"pw-long-enough", src, dst)
 
 
-TARGETS = {f.__name__: f for f in (ratchet, files, smp, verify, voice, mls, opus, container)}
+TARGETS = {f.__name__: f for f in (dake, ratchet, files, smp, verify, voice, mls, opus,
+                                   container)}
 
 
 def main(target, seconds, seed):

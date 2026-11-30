@@ -20,7 +20,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SECONDS = float(os.environ.get("OTRV4PLUS_HOSTILE_SECONDS", "3"))
 
 
-@pytest.mark.parametrize("target", ["ratchet", "files", "smp", "verify", "voice",
+@pytest.mark.parametrize("target", ["dake", "ratchet", "files", "smp", "verify", "voice",
                                     "mls", "opus", "container"])
 def test_no_hostile_input_panics_the_core(target):
     done = subprocess.run(
