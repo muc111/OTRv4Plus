@@ -394,8 +394,13 @@ pub fn unseal_identity_under(
 // ── SmpSecretStore ───────────────────────────────────────────────────────────
 
 /// Current on-disk format: MAGIC || nonce(12) || AES-256-GCM(ct || tag).
-const STORE_MAGIC: &[u8] = b"OTRV4SMP\x02";
-const STORE_AAD: &[u8] = b"otrv4plus.smp-autorespond.v2";
+/// v3 (rc.215): each record also carries the auto-respond failure count
+/// (audit 2026-11-29, F2), so a restart no longer gives an asker three more
+/// guesses. v2 files are read (count 0) and rewritten as v3 on the next save.
+const STORE_MAGIC: &[u8] = b"OTRV4SMP\x03";
+const STORE_AAD: &[u8] = b"otrv4plus.smp-autorespond.v3";
+const STORE_MAGIC_V2: &[u8] = b"OTRV4SMP\x02";
+const STORE_AAD_V2: &[u8] = b"otrv4plus.smp-autorespond.v2";
 /// The format `SMPAutoRespondStorage` wrote: salt(16) || nonce(12) || ct||tag,
 /// key = Argon2id(seed, salt; t=3, m=64 MiB, p=4), AAD below, plaintext JSON.
 const LEGACY_AAD: &[u8] = b"smp_secrets_v1";
@@ -529,6 +534,9 @@ pub struct SmpSecretStore {
     path: Option<PathBuf>,
     seed_path: Option<PathBuf>,
     entries: BTreeMap<String, SecretVec>,
+    /// Runs this store answered in a row that did not match, per peer. Only
+    /// peers with a stored passphrase have one; sealed with them.
+    failures: BTreeMap<String, u8>,
     legacy_unreadable: Option<String>,
     migrated: bool,
 }
@@ -554,7 +562,9 @@ impl SmpSecretStore {
             Err(e) => return Err(PyOSError::new_err(format!("store unreadable: {:?}", e.kind()))),
         };
         let parsed = if blob.starts_with(STORE_MAGIC) {
-            self.open_current(&blob)
+            self.open_current(&blob, STORE_MAGIC, STORE_AAD, true)
+        } else if blob.starts_with(STORE_MAGIC_V2) {
+            self.open_current(&blob, STORE_MAGIC_V2, STORE_AAD_V2, false)
         } else {
             let r = self.open_legacy(&blob);
             if r.is_some() {
@@ -564,7 +574,12 @@ impl SmpSecretStore {
         };
         match parsed {
             Some(entries) => {
-                self.entries = entries.into_iter().collect();
+                for (peer, _secret, count) in &entries {
+                    if *count > 0 {
+                        self.failures.insert(peer.clone(), *count);
+                    }
+                }
+                self.entries = entries.into_iter().map(|(p, sec, _)| (p, sec)).collect();
                 if self.migrated {
                     // Rewrite in the current format now, so the legacy file --
                     // and its Python-era key derivation -- stops existing.
@@ -584,16 +599,18 @@ impl SmpSecretStore {
         }
     }
 
-    fn open_current(&self, blob: &[u8]) -> Option<Vec<(String, SecretVec)>> {
-        let body = &blob[STORE_MAGIC.len()..];
+    fn open_current(
+        &self, blob: &[u8], magic: &[u8], aad_tail: &[u8], counted: bool,
+    ) -> Option<Vec<(String, SecretVec, u8)>> {
+        let body = &blob[magic.len()..];
         if body.len() < NONCE_LEN + TAG_LEN {
             return None;
         }
         let key = self.store_key().ok()?;
         let cipher = Aes256Gcm::new_from_slice(key.expose_slice()).ok()?;
         let nonce: [u8; NONCE_LEN] = body[..NONCE_LEN].try_into().ok()?;
-        let mut aad = STORE_MAGIC.to_vec();
-        aad.extend_from_slice(STORE_AAD);
+        let mut aad = magic.to_vec();
+        aad.extend_from_slice(aad_tail);
         let pt = Zeroizing::new(
             cipher
                 .decrypt(&Nonce::from(nonce), Payload { msg: &body[NONCE_LEN..], aad: &aad })
@@ -610,12 +627,19 @@ impl SmpSecretStore {
             i += 2;
             let secret = SecretVec::from_slice(pt.get(i..i + sl)?);
             i += sl;
-            out.push((peer, secret));
+            let count = if counted {
+                let c = *pt.get(i)?;
+                i += 1;
+                c
+            } else {
+                0
+            };
+            out.push((peer, secret, count));
         }
         Some(out)
     }
 
-    fn open_legacy(&self, blob: &[u8]) -> Option<Vec<(String, SecretVec)>> {
+    fn open_legacy(&self, blob: &[u8]) -> Option<Vec<(String, SecretVec, u8)>> {
         if blob.len() < LEGACY_SALT_LEN + NONCE_LEN + TAG_LEN {
             return None;
         }
@@ -632,7 +656,7 @@ impl SmpSecretStore {
                 )
                 .ok()?,
         );
-        parse_legacy_json(&pt)
+        parse_legacy_json(&pt).map(|v| v.into_iter().map(|(p, s)| (p, s, 0)).collect())
     }
 
     fn save(&self) -> PyResult<()> {
@@ -646,6 +670,7 @@ impl SmpSecretStore {
             pt.extend_from_slice(peer.as_bytes());
             pt.extend_from_slice(&(secret.len() as u16).to_be_bytes());
             pt.extend_from_slice(secret.expose());
+            pt.push(*self.failures.get(peer).unwrap_or(&0));
         }
         let key = self.store_key()?;
         let cipher = Aes256Gcm::new_from_slice(key.expose_slice())
@@ -687,6 +712,7 @@ impl SmpSecretStore {
             path,
             seed_path,
             entries: BTreeMap::new(),
+            failures: BTreeMap::new(),
             legacy_unreadable: None,
             migrated: false,
         };
@@ -718,6 +744,8 @@ impl SmpSecretStore {
             return Err(PyValueError::new_err("secret length out of range"));
         }
         self.entries.insert(peer.to_string(), value);
+        // Storing it is the user's own act: auto-respond starts afresh.
+        self.failures.remove(peer);
         self.save()
     }
 
@@ -727,10 +755,36 @@ impl SmpSecretStore {
 
     fn remove(&mut self, peer: &str) -> PyResult<bool> {
         let had = self.entries.remove(peer).is_some();
+        self.failures.remove(peer);
         if had {
             self.save()?;
         }
         Ok(had)
+    }
+
+    /// Runs this store answered for `peer`, in a row, that did not match.
+    fn failures(&self, peer: &str) -> u8 {
+        *self.failures.get(peer).unwrap_or(&0)
+    }
+
+    /// Record the result of a run this store answered for `peer`, sealed
+    /// at once (audit 2026-11-29, F2): a match resets the count, a miss adds
+    /// one. Returns the new count. A peer with nothing stored has no count.
+    fn note_result(&mut self, peer: &str, verified: bool) -> PyResult<u8> {
+        if !self.entries.contains_key(peer) {
+            return Ok(0);
+        }
+        let before = self.failures(peer);
+        let after = if verified { 0 } else { before.saturating_add(1) };
+        if after == 0 {
+            self.failures.remove(peer);
+        } else {
+            self.failures.insert(peer.to_string(), after);
+        }
+        if after != before {
+            self.save()?;
+        }
+        Ok(after)
     }
 
     fn peers(&self) -> Vec<String> {
@@ -759,11 +813,13 @@ impl SmpSecretStore {
     /// the caller's decision (Wipe & Exit destroys the directory).
     fn clear_memory(&mut self) {
         self.entries.clear();
+        self.failures.clear();
     }
 
     /// Forget everything, in memory and on disk.
     fn clear(&mut self) -> PyResult<()> {
         self.entries.clear();
+        self.failures.clear();
         self.save()
     }
 
@@ -807,6 +863,74 @@ pub(crate) mod tests {
         let mut r = [0u8; 8];
         crate::os_random::fill(&mut r);
         std::env::temp_dir().join(format!("kek-{}-{}", tag, r.iter().map(|b| format!("{:02x}", b)).collect::<String>())).join("k.dek")
+    }
+
+    fn empty_store_at(path: PathBuf) -> SmpSecretStore {
+        let seed_path = path.parent().unwrap().join(".smp_seed");
+        SmpSecretStore {
+            path: Some(path), seed_path: Some(seed_path), entries: BTreeMap::new(),
+            failures: BTreeMap::new(), legacy_unreadable: None, migrated: false,
+        }
+    }
+
+    fn sealed(store: &SmpSecretStore, magic: &[u8], aad_tail: &[u8], pt: &[u8]) -> Vec<u8> {
+        let key = store.store_key().unwrap();
+        let cipher = Aes256Gcm::new_from_slice(key.expose_slice()).unwrap();
+        let nonce = [9u8; NONCE_LEN];
+        let mut aad = magic.to_vec();
+        aad.extend_from_slice(aad_tail);
+        let ct = cipher.encrypt(&Nonce::from(nonce), Payload { msg: pt, aad: &aad }).unwrap();
+        [magic, &nonce[..], &ct[..]].concat()
+    }
+
+    fn record(peer: &str, secret: &[u8]) -> Vec<u8> {
+        let mut r = (peer.len() as u16).to_be_bytes().to_vec();
+        r.extend_from_slice(peer.as_bytes());
+        r.extend_from_slice(&(secret.len() as u16).to_be_bytes());
+        r.extend_from_slice(secret);
+        r
+    }
+
+    /// rc.215: the store's v3 format seals each peer's auto-respond failure
+    /// count with its passphrase (audit 2026-11-29, F2). A v2 file still
+    /// opens, with no count, and the count survives a reopen.
+    #[test]
+    fn a_v2_store_opens_and_the_v3_count_survives_a_reopen() {
+        // The seed file is wrapped when a KEK is installed: hold the lock the
+        // KEK tests take, with none installed, so they cannot swap it mid-test.
+        let _g = KEK_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        uninstall();
+        let path = tmp_key_path("smpstore").with_file_name("smp_secrets.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut store = empty_store_at(path.clone());
+        let v2 = sealed(&store, STORE_MAGIC_V2, STORE_AAD_V2, &record("alice@x", b"pw"));
+        fs::write(&path, &v2).unwrap();
+        store.load().unwrap();
+        assert!(store.has("alice@x"));
+        assert_eq!(store.failures("alice@x"), 0);
+
+        assert_eq!(store.note_result("alice@x", false).unwrap(), 1);
+        assert_eq!(store.note_result("alice@x", false).unwrap(), 2);
+        assert_eq!(store.note_result("nobody@x", false).unwrap(), 0, "nothing stored, no count");
+        assert!(fs::read(&path).unwrap().starts_with(STORE_MAGIC), "rewritten as v3");
+
+        let mut again = empty_store_at(path.clone());
+        again.load().unwrap();
+        assert_eq!(again.failures("alice@x"), 2, "the count is sealed with the passphrase");
+        assert_eq!(again.note_result("alice@x", true).unwrap(), 0, "a match resets it");
+        let mut third = empty_store_at(path.clone());
+        third.load().unwrap();
+        assert_eq!(third.failures("alice@x"), 0);
+
+        // A v3 record whose count byte is missing is not a store.
+        let mut cut = record("alice@x", b"pw");
+        let truncated = sealed(&third, STORE_MAGIC, STORE_AAD, &cut);
+        assert!(third.open_current(&truncated, STORE_MAGIC, STORE_AAD, true).is_none());
+        cut.push(3);
+        let whole = sealed(&third, STORE_MAGIC, STORE_AAD, &cut);
+        let opened = third.open_current(&whole, STORE_MAGIC, STORE_AAD, true).unwrap();
+        assert_eq!(opened[0].2, 3);
+        let _ = fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

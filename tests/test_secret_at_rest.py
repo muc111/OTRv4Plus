@@ -124,7 +124,7 @@ class TestTheLegacyStoreMigratesInRust:
         store = otr.SMPAutoRespondStorage(path)
         assert sorted(store.peers()) == ["alice@example.i2p", "bob@example.i2p"]
         assert store._store.migrated
-        assert pathlib.Path(path).read_bytes().startswith(b"OTRV4SMP\x02"), (
+        assert pathlib.Path(path).read_bytes().startswith(b"OTRV4SMP\x03"), (
             "the legacy file was not rewritten in the current format")
         assert sorted(otr.SMPAutoRespondStorage(path).peers()) == [
             "alice@example.i2p", "bob@example.i2p"]

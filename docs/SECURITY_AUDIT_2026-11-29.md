@@ -174,9 +174,12 @@ direct dependencies: none.
    Post-quantum authentication that stays deniable (KEM-based) still needs
    review. In the same release group chats stopped being offered as
    deniable.
-2. **The auto-respond count is kept in memory.** Restarting the terminal
-   client starts it again, so an attacker gets three more guesses each time
-   the user restarts. Persisting it in the passphrase store would close that.
+2. **The auto-respond count was kept in memory.** Restarting the terminal
+   client started it again, so an attacker got three more guesses each time
+   the user restarted. **Fixed in rc.215:** the count is sealed in the
+   passphrase store with the passphrase (store format v3; v2 files still
+   open). Tests: `at_rest::tests::a_v2_store_opens_and_the_v3_count_survives_a_reopen`,
+   `tests/test_smp_auto_respond_budget.py::test_a_restart_keeps_auto_respond_paused`.
 3. **Your own profile picture** is decoded in the app's process when you pick
    it (`OwnAvatar.kt`). You chose the file; nobody sent it. Contacts'
    pictures never reach a native decoder (a bounded PNG decoder in Python).

@@ -2895,7 +2895,10 @@ class SMPAutoRespondStorage:
     AUTO_RESPOND_FAILURE_LIMIT "no match" results in a row it stops binding
     that peer's passphrase, the next SMP waits for the user, and storing the
     passphrase again (the user's own act) starts the count afresh. A match
-    resets it. Runs the user answers by hand are not counted.
+    resets it. Runs the user answers by hand are not counted. The count is
+    sealed in the store beside the passphrase (rc.215), so restarting the
+    client does not hand out three more guesses; a memory-only store keeps
+    it for the run.
     """
 
     AUTO_RESPOND_FAILURE_LIMIT = 3
@@ -2903,7 +2906,6 @@ class SMPAutoRespondStorage:
     def __init__(self, secrets_path: Optional[str] = None, *, memory_only: bool = False):
         import otrv4_core as _core
         self._lock = threading.RLock()
-        self._failures: Dict[str, int] = {}
         self.secrets_path = None if memory_only else (
             secrets_path or os.path.expanduser("~/.otrv4plus/smp_secrets.json"))
         if self.secrets_path:
@@ -2928,8 +2930,7 @@ class SMPAutoRespondStorage:
         after it paused (see the class doc).
         """
         with self._lock:
-            self._store.set(peer, secret)
-            self._failures.pop(peer, None)
+            self._store.set(peer, secret)          # resets the count (Rust)
 
     def has_secret(self, peer: str) -> bool:
         with self._lock:
@@ -2963,18 +2964,14 @@ class SMPAutoRespondStorage:
     def is_paused(self, peer: str) -> bool:
         """Auto-respond for `peer` stopped after failed runs."""
         with self._lock:
-            return self._failures.get(peer, 0) >= self.AUTO_RESPOND_FAILURE_LIMIT
+            return self._store.failures(peer) >= self.AUTO_RESPOND_FAILURE_LIMIT
 
     def note_result(self, peer: str, verified: bool) -> bool:
         """The result of a run this store answered. True when this failure
         is the one that pauses auto-respond for `peer`."""
         with self._lock:
-            if verified:
-                self._failures.pop(peer, None)
-                return False
-            count = self._failures.get(peer, 0) + 1
-            self._failures[peer] = count
-            return count == self.AUTO_RESPOND_FAILURE_LIMIT
+            count = self._store.note_result(peer, bool(verified))
+            return not verified and count == self.AUTO_RESPOND_FAILURE_LIMIT
 
     def clear_memory(self) -> None:
         """Forget every passphrase in memory (the file is the wipe's job)."""

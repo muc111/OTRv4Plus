@@ -13,6 +13,8 @@ answered, until one matched and the client marked them verified.
 The store now counts the runs it answered. After three "no match" results in
 a row it stops answering for that contact; the next SMP waits for the user.
 Storing the passphrase again turns it back on; a match resets the count.
+Since rc.215 the count is sealed in the store with the passphrase, so a
+restart of the client does not hand out three more guesses.
 """
 import os
 import sys
@@ -126,3 +128,41 @@ def test_a_passphrase_the_user_typed_is_not_counted():
     start = src.index("    def set_smp_secret(self, secret: str):")
     body = src[start:src.index("    def set_smp_secret_from_store", start)]
     assert "self._smp_store_result = None" in body
+
+
+def test_a_restart_keeps_auto_respond_paused(bob_mgr):
+    """Audit 2026-11-29, not-fixed item 2: the count was kept in memory, so
+    each restart gave the asker three more guesses."""
+    attacker = _manager()
+    store = bob_mgr.smp_storage
+    assert store.secrets_path, "the fixture's store is persistent"
+    for n in range(store.AUTO_RESPOND_FAILURE_LIMIT):
+        _guess(attacker, bob_mgr, "wrong guess %d" % n)
+    assert store.is_paused(ALICE)
+    reopened = otr.SMPAutoRespondStorage(store.secrets_path)
+    assert reopened.has_secret(ALICE)
+    assert reopened.is_paused(ALICE), "a restart handed out more guesses"
+    reopened.set_secret(ALICE, SECRET)        # the user's own act
+    assert not otr.SMPAutoRespondStorage(store.secrets_path).is_paused(ALICE)
+
+
+def test_a_count_below_the_limit_survives_a_restart_too(bob_mgr):
+    attacker = _manager()
+    store = bob_mgr.smp_storage
+    _guess(attacker, bob_mgr, "wrong once")
+    _guess(attacker, bob_mgr, "wrong twice")
+    reopened = otr.SMPAutoRespondStorage(store.secrets_path)
+    assert not reopened.is_paused(ALICE)
+    assert reopened.note_result(ALICE, False), "the third miss pauses it"
+    assert otr.SMPAutoRespondStorage(store.secrets_path).is_paused(ALICE)
+
+
+def test_the_count_is_sealed_not_written_beside_the_store(bob_mgr):
+    attacker = _manager()
+    store = bob_mgr.smp_storage
+    _guess(attacker, bob_mgr, "wrong once")
+    directory = os.path.dirname(store.secrets_path)
+    for name in os.listdir(directory):
+        with open(os.path.join(directory, name), "rb") as fh:
+            data = fh.read()
+        assert ALICE.encode() not in data, "%s names the contact" % name
