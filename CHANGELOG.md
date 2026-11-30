@@ -4,6 +4,33 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 
 ---
 
+## Android 0.7.0-experimental.rc.215-untested — 2026-11-30 — hardening after protocol v3
+
+Client 10.32.1, Rust core 0.15.0, desktop 0.16.1. Talks to rc.214 (the
+protocol is unchanged); the last build tested on devices is still rc.194.
+**Try on a phone:** set a JPEG, a HEIC and a portrait photo as your profile
+picture.
+
+- **Your own profile picture is opened in the sealed-off process** too,
+  like every received picture since rc.213. It may be a picture someone
+  sent you that you saved; picture formats are read by native code, and
+  now none is read where your keys are. HEIC and the photo's orientation
+  still work.
+- **Terminal clients: a restart no longer resets the SMP guess limit.**
+  After three wrong auto-answered guesses, auto-respond pauses for that
+  contact; the count was kept in memory, so restarting gave the asker three
+  more. It is now sealed with the stored passphrase.
+- **A handshake that presents your own identity is refused.** Someone
+  bouncing your own profile back at you could not finish a handshake, but
+  it was processed; now it is refused at the first message.
+- **The leftover long-term ML-DSA key code is gone from the core.** Nothing
+  used it since rc.214; a function that could open such a key from a file
+  is attack surface with no use. A key file an earlier build stored is
+  still not read, and Wipe & Exit still removes it.
+- **Hostile input now reaches the handshake** (v3): mutated real handshake
+  messages against the core, in CI and in a long run here
+  (docs/SECURITY_AUDIT_2026-11-29.md, addendum).
+
 ## Android 0.7.0-experimental.rc.214-untested — 2026-11-29 — protocol v3: a deniable handshake
 
 Client 10.32.0, Rust core 0.14.0, desktop 0.16.0. The last build tested on
