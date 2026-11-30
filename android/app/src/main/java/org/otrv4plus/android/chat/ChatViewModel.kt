@@ -882,11 +882,13 @@ class ChatViewModel : ViewModel() {
     /** As [setOwnAvatar], with the picture made by [make] on a background
      *  thread: the PNG, or our own sentence saying why not (never an
      *  exception's text). */
-    fun setOwnAvatarFrom(make: () -> Pair<ByteArray?, String>) {
+    fun setOwnAvatarFrom(make: suspend () -> Pair<ByteArray?, String>) {
         if (this.core == null) { avatarStatus = "Connect first."; return }
         avatarStatus = "Preparing your picture…"
         viewModelScope.launch {
-            val (png, refusal) = withContext(Dispatchers.Default) {
+            // IO: the picture is decoded in the isolated process (OwnAvatar),
+            // and waiting on it is a blocking binder call.
+            val (png, refusal) = withContext(Dispatchers.IO) {
                 runCatching { make() }.getOrDefault(null to "That picture could not be used.")
             }
             if (png != null) setOwnAvatar(png)

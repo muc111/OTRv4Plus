@@ -4,6 +4,7 @@ package org.otrv4plus.android.ui
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.net.Uri
 import android.os.IBinder
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
@@ -15,6 +16,8 @@ import java.io.File
  * the bounded read of the pixels are [IsolatedRenderer]'s.
  */
 class IsolatedImage(context: Context) : IsolatedRenderer(context, ImageDecodeService::class.java) {
+
+    private val resolver = context.contentResolver
 
     /** The picture in [file], at most [maxSide] on its longer side; null if not shown. */
     suspend fun decodeFile(file: File, maxSide: Int = ImageDecodeService.MAX_SIDE): Bitmap? =
@@ -32,6 +35,16 @@ class IsolatedImage(context: Context) : IsolatedRenderer(context, ImageDecodeSer
         }.start()
         return read.use { decodeFrom(it, maxSide) }
     }
+
+    /**
+     * The user's own picture at [uri] (OwnAvatar): any format the phone
+     * reads, the right way up, at most [maxSide] on its longer side. Only a
+     * descriptor of the file crosses over; the app decodes nothing.
+     */
+    suspend fun decodeOwn(uri: Uri, maxSide: Int): Bitmap? =
+        resolver.openFileDescriptor(uri, "r")?.use { input ->
+            decodeFrom(input, maxSide, ImageDecodeService.DECODE_ANY)
+        }
 
     /** The picture's width and height as its header states them, or null. */
     suspend fun bounds(file: File): Pair<Int, Int>? {
@@ -54,7 +67,9 @@ class IsolatedImage(context: Context) : IsolatedRenderer(context, ImageDecodeSer
         }
     }
 
-    private suspend fun decodeFrom(input: ParcelFileDescriptor, maxSide: Int): Bitmap? {
+    private suspend fun decodeFrom(
+        input: ParcelFileDescriptor, maxSide: Int, code: Int = ImageDecodeService.DECODE,
+    ): Bitmap? {
         val service: IBinder = bind() ?: return null
         val (read, write) = ParcelFileDescriptor.createPipe()
         val data = Parcel.obtain()
@@ -63,7 +78,7 @@ class IsolatedImage(context: Context) : IsolatedRenderer(context, ImageDecodeSer
             data.writeFileDescriptor(input.fileDescriptor)
             data.writeInt(maxSide)
             data.writeFileDescriptor(write.fileDescriptor)
-            if (!service.transact(ImageDecodeService.DECODE, data, reply, 0)) return null
+            if (!service.transact(code, data, reply, 0)) return null
             write.close()
             if (reply.readInt() <= 0) return null
             readPixels(read, maxSide)

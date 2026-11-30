@@ -180,9 +180,14 @@ direct dependencies: none.
    passphrase store with the passphrase (store format v3; v2 files still
    open). Tests: `at_rest::tests::a_v2_store_opens_and_the_v3_count_survives_a_reopen`,
    `tests/test_smp_auto_respond_budget.py::test_a_restart_keeps_auto_respond_paused`.
-3. **Your own profile picture** is decoded in the app's process when you pick
-   it (`OwnAvatar.kt`). You chose the file; nobody sent it. Contacts'
-   pictures never reach a native decoder (a bounded PNG decoder in Python).
+3. **Your own profile picture** was decoded in the app's process when you
+   picked it (`OwnAvatar.kt`). You chose the file, but it may be a picture
+   someone sent that you saved. **Fixed in rc.215:** it goes to the isolated
+   decoder too (`ImageDecodeService`, `DECODE_ANY`), which reads any format
+   the phone can and turns it upright; the app only crops and re-encodes
+   pixels. Contacts' pictures never reach a native decoder (a bounded PNG
+   decoder in Python). Test: `tests/test_image_isolation.py`. Needs a phone
+   test: set a JPEG, a HEIC and a portrait photo as your picture.
 4. **libopus** (C) decodes call audio. Only a contact can reach it: frames
    are authenticated before they are decoded. It took millions of hostile
    frames here without a crash, and is fuzzed continuously upstream; this is

@@ -21,12 +21,11 @@ JAVA = os.path.join(ROOT, "android", "app", "src", "main", "java", "org", "otrv4
 UI = os.path.join(JAVA, "ui")
 
 #: Files that may decode an image format in the app's own process, and why.
+#: Only the isolated service: since rc.215 the user's own profile picture is
+#: decoded there too (audit 2026-11-29, not-fixed item 3), because a picked
+#: file may be a picture someone sent and the user saved.
 IN_PROCESS_DECODERS = {
-    # The isolated service itself.
     "ImageDecodeService.kt",
-    # The user's OWN profile picture, picked from their own gallery: the
-    # user chose the file, nobody sent it. Recorded in the audit as residual.
-    "OwnAvatar.kt",
 }
 
 
@@ -88,3 +87,21 @@ def test_python_never_starts_in_any_isolated_process():
     assert "fun isolatedProcess()" in src
     on_create = src[src.index("override fun onCreate()"):]
     assert on_create.index("if (isolatedProcess()) return") < on_create.index("Python.start(")
+
+
+def test_the_users_own_picture_is_decoded_in_the_isolated_process():
+    own = _read(UI, "OwnAvatar.kt")
+    code = "\n".join(l for l in own.splitlines() if not l.lstrip().startswith(("*", "//", "/*")))
+    assert "IsolatedImage(context.applicationContext).use { it.decodeOwn(uri," in code
+    assert "ExifInterface" not in code, "the app parses the picture's metadata itself"
+    client = _read(UI, "IsolatedImage.kt")
+    assert "decodeFrom(input, maxSide, ImageDecodeService.DECODE_ANY)" in client
+    assert 'resolver.openFileDescriptor(uri, "r")' in client
+    service = _read(UI, "ImageDecodeService.kt")
+    assert "DECODE, DECODE_ANY ->" in service
+    any_ = service[service.index("private fun decodeAny("):service.index("private fun upright(")]
+    assert "ImageDecoder.ALLOCATOR_SOFTWARE" in any_
+    assert "w.toLong() * h <= MAX_PIXELS" in any_ and "w0.toLong() * h0 > MAX_PIXELS" in any_
+    assert "upright(decoded, bytes)" in any_, "8.x pictures come out on their side"
+    model = _read(JAVA, "chat", "ChatViewModel.kt")
+    assert "fun setOwnAvatarFrom(make: suspend () -> Pair<ByteArray?, String>)" in model
