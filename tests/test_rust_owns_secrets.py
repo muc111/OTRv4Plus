@@ -310,10 +310,12 @@ class TestAtRestKeysAreReadByRustOnly:
         store = core.SmpSecretStore(None)
         store.set("a@x", "a long passphrase")
         public = {n for n in dir(store) if not n.startswith("_")}
-        assert public == {"bind_into", "clear", "clear_memory", "has",
-                          "legacy_unreadable", "migrated", "peers",
+        # failures / note_result (rc.215): the auto-respond count, an int.
+        assert public == {"bind_into", "clear", "clear_memory", "failures", "has",
+                          "legacy_unreadable", "migrated", "note_result", "peers",
                           "persistent", "remove", "set"}, public
         assert "a long passphrase" not in repr(store)
+        assert store.failures("a@x") == 0 and store.note_result("a@x", False) == 1
         dek_api = {n for n in dir(core.FileDek) if not n.startswith("_")}
         assert dek_api == {"destroyed", "load_or_create", "open", "seal", "zeroize"}, dek_api
 

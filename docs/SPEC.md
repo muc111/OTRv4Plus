@@ -1,6 +1,6 @@
 # OTRv4+ Protocol Specification
 
-**Version:** 10.32.0
+**Version:** 10.32.1
 **Status:** Draft / Research Prototype
 **Repository:** github.com/muc111/OTRv4Plus
 
