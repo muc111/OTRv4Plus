@@ -201,14 +201,6 @@ class ChatViewModel : ViewModel() {
         return groupMembers[jid].orEmpty()
     }
 
-    /** room -> who our earlier keys there wait for (F4). */
-    private val groupKeysWaiting = mutableMapOf<String, List<String>>()
-
-    fun groupKeysWaiting(jid: String): List<String> {
-        observe()
-        return groupKeysWaiting[jid].orEmpty()
-    }
-
     private fun groupCall(label: String,
                           onOk: (org.otrv4plus.android.bridge.RoomOutcome) -> Unit = {},
                           onFail: (org.otrv4plus.android.bridge.RoomOutcome) -> Unit = {},
@@ -552,23 +544,6 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    /** F4: a new signing key here, and our earlier ones published. */
-    fun makeGroupDeniable(room: String) {
-        val c = core ?: return
-        val state = this.state ?: return
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching { c.makeGroupDeniable(room) }.getOrElse {
-                    org.otrv4plus.android.bridge.RoomOutcome(false, "group_failed", "")
-                }
-            }
-            state.note(org.otrv4plus.android.crypto.GroupDeniable.apply(
-                outcome.ok, outcome.code, state, room))
-            refreshGroupMembers(room)
-            revision++
-        }
-    }
-
     /** Forget the group's keys on this phone and leave its room. */
     fun leaveSecureGroup(room: String) {
         groupCall("Leaving $room") { it.leaveSecureGroup(room) }
@@ -603,9 +578,6 @@ class ChatViewModel : ViewModel() {
                     ?: (org.otrv4plus.android.bridge.RoomOutcome(false, "group_failed", "") to emptyList())
             }
             if (outcome.ok) groupMembers[room] = members
-            groupKeysWaiting[room] = withContext(Dispatchers.IO) {
-                runCatching { c.groupKeysWaiting(room) }.getOrDefault(emptyList())
-            }
             revision++
         }
     }

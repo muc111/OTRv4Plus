@@ -944,7 +944,9 @@ class TestKeysPublishedReachTheTerminal:
         assert "chose to end this chat and publish its keys" in out, out[-600:]
         assert "PUBLISHED:" not in out, "the signal itself is never shown"
 
-    def test_the_apps_publish_group_keys_is_said_on_the_terminal(self, world):
+    def test_an_older_apps_publish_group_keys_is_said_on_the_terminal(self, world):
+        """The button is gone since rc.214; a member on an older build can
+        still have pressed it, and the terminal says so."""
         w = world
 
         async def go():
@@ -959,7 +961,9 @@ class TestKeysPublishedReachTheTerminal:
             for _ in range(3):
                 await w.server.pump()
             assert w.b.groups.groups.is_secure(ROOM)
-            w.c.app.groups.make_deniable(ROOM)
+            from android_bridge.groups import GROUP_KEYS_MARK
+            g = w.c.app.groups
+            g._post(ROOM, bytes(g._client.encrypt(ROOM.encode(), GROUP_KEYS_MARK.encode())))
             for _ in range(3):
                 await w.server.pump()
 

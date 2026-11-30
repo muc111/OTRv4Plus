@@ -611,15 +611,8 @@ internal fun GroupEndButtons(model: ChatViewModel, jid: String) {
     // Group calls are among verified members only: this sends our key to each
     // member over OTRv4+; SMP with a member (in their chat) completes it.
     TextButton(onClick = { model.verifyGroupMembers(jid) }) { Text("Verify members (for calls)") }
-    val waitingFor = model.groupKeysWaiting(jid)
-    val groupKeys = org.otrv4plus.android.crypto.GroupDeniable
-    TextButton(onClick = { asking = "deniable" }, enabled = groupKeys.canPublish(waitingFor)) {
-        Text(if (groupKeys.canPublish(waitingFor)) org.otrv4plus.android.crypto.GroupDeniable.ACTION
-             else groupKeys.waiting(waitingFor.size))
-    }
-    if (!groupKeys.canPublish(waitingFor)) {
-        Text(groupKeys.waitingLine(waitingFor), style = MaterialTheme.typography.bodySmall)
-    }
+    // No "Publish Group Keys" (removed in rc.214, owner: group chats are not
+    // offered as deniable; 1:1 chats are). docs/DENIABILITY_LAYERS.md.
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = { asking = "leave" }) { Text("Leave group") }
         if (model.canDeleteGroup(jid)) {
@@ -628,18 +621,7 @@ internal fun GroupEndButtons(model: ChatViewModel, jid: String) {
             }
         }
     }
-    if (asking == "deniable") {
-        val text = org.otrv4plus.android.crypto.GroupDeniable
-        androidx.compose.material3.AlertDialog(
-            onDismissRequest = { asking = "" },
-            title = { Text(text.TITLE) },
-            text = { Text(text.BODY) },
-            confirmButton = {
-                TextButton(onClick = { model.makeGroupDeniable(jid); asking = "" }) { Text(text.CONFIRM) }
-            },
-            dismissButton = { TextButton(onClick = { asking = "" }) { Text("Cancel") } },
-        )
-    } else if (asking.isNotEmpty()) {
+    if (asking.isNotEmpty()) {
         val delete = asking == "delete"
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { asking = "" },

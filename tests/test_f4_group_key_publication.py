@@ -7,11 +7,16 @@ releasing MAC keys, you publish a secret signing key after a time delay,
 allowing forgery of past signatures but not future ones". Each rekey already
 replaced a member's signing key; the old one was wiped, so everything it
 signed stayed verifiable for ever. Now Rust keeps it and, after
-REVEAL_DELAY_SECONDS (at once for "Make Group Deniable"), publishes it to the
-group. The keys never reach Python: Rust builds the publication and, on
-receipt, checks it and reports fingerprints only. Real MLS clients
-(test_secure_groups.World); the cryptographic claims are proven in Rust
-(`retired_key_tests`).
+REVEAL_DELAY_SECONDS, publishes it to the group. The keys never reach
+Python: Rust builds the publication and, on receipt, checks it and reports
+fingerprints only. Real MLS clients (test_secure_groups.World); the
+cryptographic claims are proven in Rust (`retired_key_tests`).
+
+rc.214 (owner): "remove the button for releasing keys / deniability in group
+chats if we are making 1:1 fully deniability and group chats aren't". The
+"Publish Group Keys" action is gone from both apps and the engine; the
+automatic publication after each rekey is unchanged, and a group key
+release from a member on an older build is still honoured.
 """
 from __future__ import annotations
 
@@ -54,19 +59,19 @@ def test_a_rekey_retires_the_old_key_and_maintain_publishes_it_after_the_delay()
     assert _published_to(b) == [a.jid] and _published_to(c) == [a.jid]
 
 
-def test_make_group_deniable_publishes_as_soon_as_the_rotation_lands():
-    w, (a, b) = _group(2)
-    old = a.groups._client.own_fingerprint(ROOM.encode())
-    assert a.groups.make_deniable(ROOM) == "rotating"
-    assert a.groups._client.own_fingerprint(ROOM.encode()) != old, "rotated"
-    assert _retired(a) == 0, "and published at once"
-    assert _published_to(b) == [a.jid]
-    assert "keys_published_ours" in a.changes()
+def _publish_now(members):
+    """A rekey of the first member, and the delay passed: its retired key
+    goes (the automatic publication, the only one since rc.214)."""
+    a = members[0]
+    now = _clocked(members)
+    a.groups.rekey(ROOM)
+    now[0] += a.groups.REVEAL_DELAY_SECONDS + 1
+    return a.groups.maintain()
 
 
 def test_the_group_carries_on_after_a_publication():
     w, (a, b, c) = _group(3)
-    a.groups.make_deniable(ROOM)
+    assert "published:" + ROOM in _publish_now([a, b, c])
     a.groups.send(ROOM, "after")
     b.groups.send(ROOM, "and back")
     assert ("alice@x.i2p", "after", True) in b.texts()
@@ -75,7 +80,8 @@ def test_the_group_carries_on_after_a_publication():
 
 def test_a_publication_is_never_shown_as_text():
     w, (a, b) = _group(2)
-    a.groups.make_deniable(ROOM)
+    _publish_now([a, b])
+    assert _published_to(b) == [a.jid]
     assert b.texts() == [] and a.texts() == []
 
 
@@ -94,19 +100,10 @@ def test_only_fingerprints_come_out_of_rust():
             return ev
 
     b.groups._client = Spy()
-    a.groups.make_deniable(ROOM)
+    _publish_now([a, b])
     [ev] = [e for e in seen if e.get("kind") == "keys_revealed"]
     assert set(ev) == {"kind", "sender", "fingerprints"}
     assert all(len(bytes(f)) == 64 for f in ev["fingerprints"]), "SHA-512 fingerprints"
-
-
-def test_refused_while_a_change_of_ours_is_on_its_way():
-    w, (a, b) = _group(2)
-    w.room.drop_next = 1                       # the rekey does not come back
-    a.groups.rekey(ROOM)
-    with pytest.raises(GroupError) as err:
-        a.groups.make_deniable(ROOM)
-    assert err.value.code == "commit_pending"
 
 
 def test_a_client_from_before_hides_it():
@@ -142,31 +139,21 @@ def _src(*parts):
     return with_parts(os.path.join(root, *parts))
 
 
-def test_the_controller_and_the_desktop_host_offer_it():
-    import types
+def test_no_app_offers_publish_group_keys():
+    """Removed in rc.214: not in the engine, the controller, the desktop
+    host, or either app (tests/test_deniable_wording.py checks the UI)."""
     from android_bridge.connection import ConnectionController
+    from android_bridge.groups import SecureGroups
     from desktop_bridge.host import CONTROLLER_OPS
-    calls = []
-    ctl = ConnectionController.__new__(ConnectionController)
-    ctl._app = types.SimpleNamespace(groups=types.SimpleNamespace(
-        make_deniable=lambda room: calls.append(room) or "rotating"))
-    out = ctl.make_group_deniable(ROOM)
-    assert out["ok"] and calls == [ROOM]
-    assert CONTROLLER_OPS["make_group_deniable"] == ("room",)
-
-
-def test_both_apps_ask_first_and_clear_the_history_after():
-    android_core = "android/app/src/main/java/org/otrv4plus/android/bridge/ChaquopyOtrCore.kt"
-    desktop_core = "desktop/src/main/kotlin/org/otrv4plus/desktop/engine/DesktopCore.kt"
-    for core_path in (android_core, desktop_core):
-        assert '"make_group_deniable"' in _src(*core_path.split("/"))
-    for ui in ("android/app/src/main/java/org/otrv4plus/android/ui/ConversationGroupUi.kt",
-               "desktop/src/main/kotlin/org/otrv4plus/desktop/ui/GroupPane.kt"):
-        src = _src(*ui.split("/"))
-        assert "GroupDeniable.ACTION" in src and "text.BODY" in src and "text.CONFIRM" in src
-    for model in ("android/app/src/main/java/org/otrv4plus/android/chat/ChatViewModel.kt",
-                  "desktop/src/main/kotlin/org/otrv4plus/desktop/AppModel.kt"):
-        assert "GroupDeniable.apply(" in _src(*model.split("/"))
+    assert not hasattr(SecureGroups, "make_deniable")
+    assert not hasattr(ConnectionController, "make_group_deniable")
+    assert not hasattr(ConnectionController, "group_publication_waiting")
+    assert "make_group_deniable" not in CONTROLLER_OPS
+    assert "group_publication_waiting" not in CONTROLLER_OPS
+    for core_path in ("android/app/src/main/java/org/otrv4plus/android/bridge/ChaquopyOtrCore.kt",
+                      "desktop/src/main/kotlin/org/otrv4plus/desktop/engine/DesktopCore.kt"):
+        src = _src(*core_path.split("/"))
+        assert '"make_group_deniable"' not in src and '"group_publication_waiting"' not in src
 
 
 # ── publication waits for every member (F4 containment, option A) ──────────
@@ -196,11 +183,11 @@ def _published_traced():
     return [ev for ev in TRACE.events() if ev["event"] == "keys_published_ours"]
 
 
-def test_publish_group_keys_waits_for_a_member_who_is_offline():
+def test_publication_waits_for_a_member_who_is_offline():
     w, (a, b, c) = _group(3)
     since = _offline(w, c)
     traced = len(_published_traced())
-    assert a.groups.make_deniable(ROOM) == "rotating"
+    assert "published:" + ROOM not in _publish_now([a, b, c])
     assert _retired(a) == 1, "kept: Carol has not seen the new key"
     assert not _published_to(b)
     assert a.groups.keys_waiting(ROOM) == [c.jid]
@@ -238,25 +225,6 @@ def test_each_member_acknowledges_another_members_rotation_and_shows_nothing():
     assert a.groups.keys_waiting(ROOM) == []
 
 
-def test_the_apps_show_who_the_keys_wait_for():
-    import types
-    from android_bridge.connection import ConnectionController
-    from desktop_bridge.host import CONTROLLER_OPS
-    ctl = ConnectionController.__new__(ConnectionController)
-    ctl._app = types.SimpleNamespace(groups=types.SimpleNamespace(
-        keys_waiting=lambda room: ["carol@x.i2p"]))
-    assert ctl.group_publication_waiting(ROOM)["value"] == ["carol@x.i2p"]
-    assert CONTROLLER_OPS["group_publication_waiting"] == ("room",)
-    for core_path in ("android/app/src/main/java/org/otrv4plus/android/bridge/ChaquopyOtrCore.kt",
-                      "desktop/src/main/kotlin/org/otrv4plus/desktop/engine/DesktopCore.kt"):
-        assert '"group_publication_waiting"' in _src(*core_path.split("/"))
-    for ui in ("android/app/src/main/java/org/otrv4plus/android/ui/ConversationGroupUi.kt",
-               "desktop/src/main/kotlin/org/otrv4plus/desktop/ui/GroupPane.kt"):
-        src = _src(*ui.split("/"))
-        assert "enabled = groupKeys.canPublish(waitingFor)" in src
-        assert "groupKeys.waitingLine(waitingFor)" in src
-
-
 def test_an_acknowledgement_that_could_not_go_is_sent_by_maintain():
     """An acknowledgement refused when it was due (a commit of ours pending
     at that moment, as after re-adding a queued member) stays owed, and
@@ -271,31 +239,27 @@ def test_an_acknowledgement_that_could_not_go_is_sent_by_maintain():
     assert ROOM not in b.groups._ack_owed
 
 
-# ── every member's copy goes, on the button (owner, 2026-10-27) ────────────
+# ── a member on an older build pressed the button (before rc.214) ───────────
 
 def _cleared(m):
     from android_bridge.events import KeysPublished
     return [e for e in m.events if isinstance(e, KeysPublished)]
 
 
-def test_publish_group_keys_clears_every_members_copy_once_the_keys_are_out():
+def _older_build_marks(m):
+    """What an app before rc.214 posted once its Publish Group Keys was done."""
+    from android_bridge.groups import GROUP_KEYS_MARK
+    m.groups._post(ROOM, bytes(m.groups._client.encrypt(ROOM.encode(),
+                                                         GROUP_KEYS_MARK.encode())))
+
+
+def test_an_older_builds_key_release_still_clears_every_members_copy():
     w, (a, b, c) = _group(3)
-    a.groups.make_deniable(ROOM)
-    [ours] = _cleared(a)
-    assert ours.peer == ROOM and ours.group and ours.by == "" and ours.before_ms > 0
+    _older_build_marks(a)
     for m in (b, c):
         [theirs] = _cleared(m)
         assert theirs.peer == ROOM and theirs.group and theirs.by == a.jid
     assert a.texts() == [] and b.texts() == [] and c.texts() == [], "never shown"
-
-
-def test_the_members_copies_wait_until_the_keys_are_published():
-    w, (a, b, c) = _group(3)
-    since = _offline(w, c)
-    a.groups.make_deniable(ROOM)
-    assert _cleared(a) == [] and _cleared(b) == [], "the keys wait for Carol"
-    _back(w, c, since)
-    assert len(_cleared(a)) == 1 and len(_cleared(b)) == 1 and len(_cleared(c)) == 1
 
 
 def test_an_automatic_publication_clears_nothing():

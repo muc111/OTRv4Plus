@@ -146,19 +146,6 @@ internal class ChaquopyGroups(private val handles: BridgeHandles) : SecureGroups
         return outcomeOf(result)
     }
 
-    /** "Make Group Deniable" (F4): see SecureGroups.make_deniable. */
-    override fun makeGroupDeniable(room: String): RoomOutcome {
-        val result = call("make_group_deniable", room) ?: return notPrepared()
-        return outcomeOf(result)
-    }
-
-    /** Who our earlier group keys wait for (F4): see SecureGroups.keys_waiting. */
-    override fun groupKeysWaiting(room: String): List<String> {
-        val result = call("group_publication_waiting", room) ?: return emptyList()
-        if (!outcomeOf(result).ok) return emptyList()
-        return listValue(result)?.asList()?.map { it.toString() } ?: emptyList()
-    }
-
     override fun leaveSecureGroup(room: String): RoomOutcome {
         val result = call("leave_secure_group", room) ?: return notPrepared()
         return outcomeOf(result)
@@ -213,8 +200,6 @@ interface SecureGroupsApi {
     fun removeFailedGroupMembers(room: String): RoomOutcome
     fun verifyGroupMembers(room: String): RoomOutcome
     fun deleteSecureGroup(room: String): RoomOutcome
-    fun makeGroupDeniable(room: String): RoomOutcome
-    fun groupKeysWaiting(room: String): List<String>
     fun leaveSecureGroup(room: String): RoomOutcome
     fun groupMembers(room: String): Pair<RoomOutcome, List<GroupMember>>
     fun secureGroups(): List<String>

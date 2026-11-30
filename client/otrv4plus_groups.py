@@ -439,8 +439,9 @@ class TermuxGroups:
             self._activate(ev.peer, only_if_idle=True)
             self._sound("message")
         elif isinstance(ev, KeysPublished):
-            # Publish Group Keys was pressed and the keys are out: the apps
-            # remove the group's earlier messages. The terminal keeps none.
+            # Publish Group Keys was pressed in an app before rc.214 and the
+            # keys are out: the apps remove the group's earlier messages. The
+            # terminal keeps none.
             p("[group %s] %s published %s group keys; earlier messages are "
               "removed in the apps (this terminal keeps none)"
               % (ev.peer[:64], ev.by or "you", "their" if ev.by else "your"))

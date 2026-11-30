@@ -78,7 +78,9 @@ __all__ = ["SecureGroups", "GroupError", "ROOM_PREFIX", "SIGNAL_PREFIX",
 ROOM_PREFIX = "?OTRv4MLS1:"
 SIGNAL_PREFIX = "?OTRv4-MLS:"
 #: A group message saying "I pressed Publish Group Keys and my keys are out"
-#: (F4): each member removes the group's messages from before it. Behind the
+#: (F4): each member removes the group's messages from before it. This build
+#: no longer has the button (rc.214) and never sends it; one from an earlier
+#: build is still honoured, so its history goes as that member asked. Behind the
 #: group verification prefix on purpose, as REVEAL_MAGIC is: an app from
 #: before it hands it to the verification handler, which drops anything that
 #: is not its JSON, rather than showing it as a line.
@@ -502,8 +504,9 @@ class SecureGroups:
     AUTO_REKEY_SECONDS = _env_int("OTRV4PLUS_MLS_REKEY_SECONDS", 30 * 60, 60, 30 * 86400)
     #: F4 (epochal signatures): a signing key a rekey retired is published to
     #: the group this long after the rekey landed -- by `maintain` -- so what
-    #: it signed can no longer be proven ours. "Make Group Deniable" publishes
-    #: as soon as its rekey lands. Never the key in use.
+    #: it signed is no longer bound to us by that key alone. Never the key in
+    #: use. Not offered as deniability: group chats are not (rc.214;
+    #: docs/DENIABILITY_LAYERS.md).
     REVEAL_DELAY_SECONDS = _env_int("OTRV4PLUS_MLS_REVEAL_SECONDS", 10 * 60, 0, 30 * 86400)
     #: A member whose leaf has not been refreshed by a commit of theirs for
     #: this long is removed by the next member that notices (owner decision
@@ -571,16 +574,9 @@ class SecureGroups:
         self._since_rekey: Dict[str, List[float]] = {}
         #: room -> when a rekey of ours last retired a key not yet published (F4).
         self._retired_at: Dict[str, float] = {}
-        #: Rooms whose retired keys go as soon as every member is past the
-        #: rotation (F4); kept until none wait.
-        self._reveal_now: set = set()
         #: room -> who removed us from it (the committer of the commit that
         #: did): a "group deleted" notice from them ends it here too.
         self._removed_by: Dict[str, str] = {}
-        #: room -> when we pressed Publish Group Keys (ms): once those keys
-        #: are out, GROUP_KEYS_MARK tells the members, and each removes what
-        #: came before it.
-        self._history_due: Dict[str, int] = {}
         #: Rooms owing an acknowledgement of another member's rotation (F4)
         #: that could not go yet (a commit of ours was pending).
         self._ack_owed: set = set()
@@ -2199,31 +2195,6 @@ class SecureGroups:
             self.save()
         self._post_commit(room, commit)
 
-    def make_deniable(self, room: str) -> str:
-        """"Publish Group Keys" (F4, epochal signatures): rotate our signing
-        key now, and publish the retired keys -- this one and any earlier --
-        as soon as every other member has acknowledged the rotation
-        (`keys_waiting`); a member still in the old epoch would otherwise
-        accept a message signed with a published key. After that, any member
-        could have produced what those keys signed. Returns "rotating".
-        Refused while a change of ours is still on its way."""
-        with self._lock:
-            client = self._need()
-            if not client.has_group(room.encode()):
-                raise GroupError("not_a_group")
-            if client.has_pending_commit(room.encode()) or room in self._unconfirmed:
-                raise GroupError("commit_pending")
-            self._reveal_now.add(room)
-            self._history_due[room] = int(time.time() * 1000)
-        try:
-            self.rekey(room)
-        except ValueError:
-            with self._lock:
-                self._reveal_now.discard(room)
-                self._history_due.pop(room, None)
-            raise GroupError("commit_pending")
-        return "rotating"
-
     def publish_retired(self, room: str) -> int:
         """Post our retired signing keys for [room] to the room (F4): one
         message per few keys, each built and encrypted in Rust -- the private
@@ -2243,7 +2214,6 @@ class SecureGroups:
                     # waiting keep their time and their request.
                     if not int(client.retired_count(room.encode())):
                         self._retired_at.pop(room, None)
-                        self._reveal_now.discard(room)
                     if sent:
                         self.save()
                     break
@@ -2253,29 +2223,7 @@ class SecureGroups:
             # What a device test reads (PHYSICAL_TEST_PLAN §8): a count only.
             _TRACE.record("groups", "keys_published_ours", "info", messages=sent)
             self._emit(GroupChanged(peer=room, change="keys_published_ours"))
-        self._mark_history(room)
         return sent
-
-    def _mark_history(self, room: str) -> None:
-        """Publish Group Keys pressed and every key of ours out: tell the
-        members (GROUP_KEYS_MARK), and remove what came before here too."""
-        with self._lock:
-            due = self._history_due.get(room)
-            client = self._client
-            if due is None or client is None or self._wiped:
-                return
-            if not client.has_group(room.encode()):
-                self._history_due.pop(room, None)
-                return
-            if int(client.retired_count(room.encode())):
-                return                          # some still wait for members
-            try:
-                wire = bytes(client.encrypt(room.encode(), GROUP_KEYS_MARK.encode()))
-            except ValueError:
-                return                          # a commit of ours is pending
-            self._history_due.pop(room, None)
-        self._post(room, wire)
-        self._emit(KeysPublished(peer=room, before_ms=due, group=True, by=""))
 
     def keys_waiting(self, room: str) -> List[str]:
         """Who our retired keys for [room] wait for (F4): members not yet
@@ -2306,10 +2254,7 @@ class SecureGroups:
 
     def _after_ack(self, room: str) -> None:
         """A member acknowledged: keys may now be publishable."""
-        if room in self._reveal_now:
-            self.publish_retired(room)
-        else:
-            self._publish_due(room)
+        self._publish_due(room)
 
     def _publish_due(self, room: str) -> bool:
         """`maintain`'s part of F4: publish once REVEAL_DELAY_SECONDS have
@@ -2427,8 +2372,9 @@ class SecureGroups:
                     self.stats.malformed += 1
                 event = None
             elif kind == "application" and text == GROUP_KEYS_MARK:
-                # A member pressed Publish Group Keys and its keys are out:
-                # what we have of the group until now goes. Never shown.
+                # A member on a build before rc.214 pressed Publish Group
+                # Keys and its keys are out: what we have of the group until
+                # now goes, as before. Never shown.
                 event = KeysPublished(peer=room, before_ms=int(time.time() * 1000),
                                       group=True, by=sender)
             elif kind == "application" and text.startswith("\x00OTRv4GC1:"):
@@ -2486,8 +2432,6 @@ class SecureGroups:
             self._flush_held(room)
         if kind == "commit":
             self._send_ack(room)
-        if kind == "commit" and ev.get("ours") and room in self._reveal_now:
-            self.publish_retired(room)
         if kind == "acknowledged" or (kind == "application" and not own):
             self._after_ack(room)
         if vcontrol is not None and self._verify_handler is not None:
