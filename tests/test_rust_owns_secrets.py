@@ -83,14 +83,12 @@ class TestTheLeakingMethodsAreGone:
         assert _public(kp) == {"encap_key", "spent", "zeroize"}
         assert len(bytes(kp.encap_key)) == 1568
 
-    def test_an_mldsa_handle_exposes_only_its_public_half(self):
-        h = core.MlDsa87KeyHandle()
-        assert _public(h) == {"public_bytes", "sign", "zeroize", "destroyed"}
-        sig = bytes(h.sign(b"m"))
-        assert core.mldsa87_verify(bytes(h.public_bytes), b"m", sig)
-        h.zeroize()
-        with pytest.raises(RuntimeError):
-            h.sign(b"m")
+    def test_no_long_term_ml_dsa_key_can_be_made_sealed_or_opened(self):
+        """Protocol v3 (rc.214) has no long-term ML-DSA key; rc.215 removed
+        the handle and the sealing functions that served it."""
+        for gone in ("MlDsa87KeyHandle", "seal_mldsa_identity_under",
+                     "unseal_mldsa_identity_under"):
+            assert not hasattr(core, gone), gone
 
 
 # ---------------------------------------------------------------------------

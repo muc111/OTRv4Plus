@@ -260,7 +260,7 @@ Updated at Android 0.6.0, when the ratchet DH, the brace KEM, the voice agreemen
 | Ratchet DH shared secrets | Rust | computed from `X448KeyHandle`s inside the ratchet | yes, on drop |
 | Brace ML-KEM decapsulation key and shared secret | Rust | `MlKem1024Keypair` / `SecretBytes<32>` | yes, on drop |
 | Voice X448 / ML-KEM shared secrets | Rust | `RustVoiceAgreement` | yes, on drop |
-| ML-DSA-87 DAKE signing key | Rust | `MlDsa87KeyHandle` (`SecretVec`) | yes, on drop |
+| ML-DSA-87 SMP signing key (per run; the DAKE's long-term key was removed with v3) | Rust | inside `smp.rs` (`Zeroizing`) | yes, on drop |
 | Per-message MAC key | Rust → Python | `bytes`, published after use by OTRv4 design | no, and not secret for long |
 | SMP passphrase (typed) | Python → Rust | `str` → `bytearray` → Rust | the `str` cannot be |
 | Account password | Python | `str` | **no** |

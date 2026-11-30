@@ -195,7 +195,6 @@ def _check_rust_requirements():
         "generate_x448_keypair",
         "verify_ed448_sig",
         "mldsa87_verify",
-        "MlDsa87KeyHandle",
         "MlKem1024Keypair",
         "MessageMacKey",
     ]

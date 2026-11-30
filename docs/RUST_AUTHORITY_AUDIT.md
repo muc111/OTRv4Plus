@@ -25,7 +25,7 @@ remediation.
 | Ring signature (Auth-I) | `ring_sig.rs`, via `Ed448KeyHandle.ring_sign` in `key_handles.rs` |
 | Double ratchet, brace KEM rotation, replay/skip window | `ratchet.rs` (`RustDoubleRatchet`), `header.rs` |
 | SMP (hybrid PQ, state machine, secret binding, vault) | `smp.rs` (`RustSMP`), `smp_vault.rs` (`RustSMPVault`), `at_rest.rs` (`SmpSecretStore`) |
-| Primitives | `key_handles.rs` (X448, Ed448), `mlkem.rs`, `mldsa.rs` (`MlDsa87KeyHandle`), `kdf.rs` (SHAKE-256), `aead.rs` (AES-256-GCM), `secure_mem.rs` (zeroize) |
+| Primitives | `key_handles.rs` (X448, Ed448), `mlkem.rs`, `mldsa.rs` (raw helpers for SMP), `kdf.rs` (SHAKE-256), `aead.rs` (AES-256-GCM), `secure_mem.rs` (zeroize) |
 | Voice security | `voice.rs` (`RustVoiceKex`, `RustVoiceAgreement`, `RustVoiceRoot`, `RustVoiceCipher`) |
 | File-transfer security | `filetransfer.rs` (`RustFileSender`, `RustFileReceiver`) |
 | Identity at rest (Termux) | `identity.rs`, `at_rest.rs` (`FileDek`) |

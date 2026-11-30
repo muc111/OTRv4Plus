@@ -139,7 +139,7 @@ recovered authenticated media in 51 s.
 | SMP ML-DSA-87 signing key (hybrid) | Rust heap. ZeroizeOnDrop. |
 | SMP `pq_binding_key` (hybrid) | Rust `SecretBytes<32>`. ZeroizeOnDrop, wiped per step. |
 | Ratchet ML-KEM-1024 keys and secrets (v2) | Rust, inside the ratchet; a decapsulation key is spent only after the message carrying its answer authenticates. |
-| Long-term ML-DSA-87 identity (v2) | Rust `MlDsa87KeyHandle`; sealed inside Rust under the identity key beside the Ed448 identity. Public bytes only exposed. |
+| No long-term ML-DSA-87 identity (v3, rc.214) | Removed with the v2 handshake signatures; rc.215 removed the Rust handle and its sealing. A `.mldsa` record from v2 is not read; Wipe & Exit removes it. |
 | Voice root, media keys and exchange secrets | Rust `RustVoiceKex` / `RustVoiceAgreement` / `RustVoiceCipher` (v10.13.2): `SecretBytes`, no getters. |
 
 No long-term private key material appears on the Python heap as `bytes` or `bytearray` during normal session operation, and no key material transits an OpenSSL-backed Python object. Voice used to be the exception (its keys were Python `bytearray`s and its X448 key an OpenSSL object); since v10.13.2 its exchange and media keys are Rust handles as in the table, and [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md) lists what crossed the boundary and when it stopped.

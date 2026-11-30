@@ -40,7 +40,7 @@ not retain (`android_bridge/app.py`, `bind_smp_secret`).
 |---|---|---|---|
 | X448 (DAKE, ratchet DH, voice) | `ed448-goldilocks-plus` | `key_handles.rs`, `ratchet.rs`, `dake.rs`, `voice.rs` | `X448KeyHandle` (no private getter); DH outputs never |
 | ML-KEM-1024 (DAKE, brace KEM, voice) | `ml-kem` | `mlkem.rs`, `dake.rs`, `ratchet.rs`, `voice.rs` | `MlKem1024Keypair`; shared secrets never |
-| ML-DSA-87 (DAKE authentication) | `ml-dsa` | `mldsa.rs` | `MlDsa87KeyHandle`; signatures and public keys |
+| ML-DSA-87 (SMP binding; not in the DAKE since v3) | `ml-dsa` | `mldsa.rs` | per-run keys inside `smp.rs`; signatures and public keys |
 | Ed448 (identity, profile signatures, ring signature) | `ed448-goldilocks-plus` | `key_handles.rs`, `ring_sig.rs` | `Ed448KeyHandle` (no seed getter) |
 | OTRv4 KDF, SHAKE-256 / SHA3 | `sha3` | `kdf.rs`, `dake.rs`, `ratchet.rs` | derived keys never |
 | AES-256-GCM (messages, media, files, at-rest) | `aes-gcm` | `ratchet.rs`, `voice.rs`, `filetransfer.rs`, `aead.rs`, `identity.rs` | ciphertext; keys only for at-rest storage (see residuals) |

@@ -127,7 +127,7 @@ def _rust_core_info() -> Dict[str, Any]:
         "Ed448KeyHandle", "X448KeyHandle", "RustDAKE", "RustSMP", "RustSMPVault",
         "RustDoubleRatchet", "generate_ed448_keypair", "generate_x448_keypair",
         "verify_ed448_sig", "mldsa87_verify", "py_ring_verify",
-        "MlDsa87KeyHandle", "MlKem1024Keypair", "MessageMacKey",
+        "MlKem1024Keypair", "MessageMacKey",
         "RustVoiceKex", "RustVoiceCipher",
     ]
     present = [name for name in required if hasattr(otrv4_core, name)]
