@@ -72,11 +72,9 @@ object FailureText {
         // Owner, 2026-10-24: a 1:1 message is never sent unencrypted.
         "waiting_for_contact" to "Not sent yet: they are not a contact, so a contact request was sent. Your message waits, and goes encrypted (OTRv4+) as soon as they accept.",
         "plaintext_refused" to "Not sent yet: this contact's app is not offering OTRv4+ encryption right now. Your message waits and goes only once an encrypted session is up; it is never sent unencrypted.",
-        // A2: the same identity without, or with another, post-quantum key is
-        // what an attacker able to forge the classical key looks like.
-        "pq_v2_required" to "Encryption with this contact was refused: their app is too old for this one's security requirements. Both of you need this version or newer.",
-        "pq_downgrade" to "Encryption with this contact was refused: their app did not prove its post-quantum key this time. Ask them in person whether they reinstalled or went back to an older version.",
-        "pq_key_changed" to "Encryption with this contact was refused: their post-quantum key has changed. Ask them in person whether they reinstalled before trusting them again.",
+        // Protocol v3 (deniable handshake) is a clean break: an older app is
+        // refused, never talked to with less.
+        "old_protocol" to "Encryption with this contact was refused: their app runs an older version of the protocol. Both of you need this version or newer.",
         "smp_not_produced" to "The verification could not be started. Try again.",
         "smp_respond_failed" to "Your verification answer could not be sent. Try again.",
         "smp_resume_failed" to "The verification could not be continued. Ask them to start it again.",

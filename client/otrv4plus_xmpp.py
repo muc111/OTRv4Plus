@@ -1886,7 +1886,7 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         print("\n" + "-" * 60)
         print(
             f"[secure] OTR session with {peer} is ENCRYPTED "
-            "(X448 + ML-KEM-1024 + ML-DSA-87)."
+            "(X448 + ML-KEM-1024, deniable handshake)."
         )
         print(f"  Your fingerprint  : {_colorize(_fmt_fp(local_fp), 'green')}")
         print(f"  Their fingerprint : {_colorize(_fmt_fp(remote_fp), 'yellow')}")

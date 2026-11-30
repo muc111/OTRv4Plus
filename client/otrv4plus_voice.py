@@ -307,7 +307,7 @@ class RateLimiter:
         sufficiently wide flood can push a real peer out and buy itself a
         fresh allowance. That is acceptable: reaching this function at all
         requires an established OTR session, which costs the attacker an
-        ML-KEM exchange, an ML-DSA signature and a ring signature per JID —
+        ML-KEM exchange and a ring signature per JID —
         far more than it costs us. Unbounded memory is the worse failure.
         """
         cutoff = now - 60.0
@@ -4303,7 +4303,7 @@ class VoiceCallManager:
 
         otrv4plus_xmpp hands this manager asyncio.get_event_loop() -- the same
         loop slixmpp runs on. Media sendto, AEAD verify and decrypt for every
-        inbound frame, XMPP TLS and XML, OTR handling including ML-DSA-87
+        inbound frame, XMPP TLS and XML, OTR handling including ring-signature
         verification, and rekey key generation all execute on that one thread,
         and the GIL means none of it overlaps.
 

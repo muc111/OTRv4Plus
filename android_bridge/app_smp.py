@@ -246,10 +246,9 @@ class SmpMixin:
                                default=False))
 
     def reset_trust(self, peer: str) -> bool:
-        """Forget the contact's pinned fingerprint and post-quantum key, so
-        the next handshake pins what it sees: the deliberate way past a
-        `pq_downgrade` / `pq_key_changed` refusal (A2). The user is asked
-        first, on the screen, to check with the contact in person.
+        """Forget the contact's pinned fingerprint, so the next handshake
+        pins what it sees: the deliberate way past a changed key. The user is
+        asked first, on the screen, to check with the contact in person.
 
         P1: if the open session is the one whose key changed, its keys are
         the ones the user checked: they are pinned at once, both halves, and

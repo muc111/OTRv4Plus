@@ -25,20 +25,20 @@ const ED448_PUB_SIZE: usize = 57;
 const X448_PUB_SIZE:  usize = 56;
 const MLKEM_EK_SIZE:  usize = 1568;
 const MLKEM_CT_SIZE:  usize = 1568;
-const MLDSA_PUB_SIZE: usize = 2592;
-const MLDSA_SIG_SIZE: usize = 4627;
 
-/// Capability byte in the signed ClientProfile version list: "authenticates
-/// with ML-DSA-87 in both directions" (SPEC §4.3, audit A2). When both
-/// profiles list it, the initiator MUST commit its ML-DSA key in DAKE1, the
-/// responder MUST commit and sign in DAKE2, and DAKE3 is then signed too.
-pub const PQ_AUTH_VERSION: u8 = 0x51;
-
-/// Does this signed-profile encoding list version `v`?
-fn profile_lists(profile: &[u8], v: u8) -> bool {
-    let Some(&count) = profile.get(1) else { return false };
-    profile.get(2..2 + count as usize).is_some_and(|vs| vs.contains(&v))
-}
+/// Capability byte in the signed ClientProfile version list: "this
+/// handshake carries no long-term signature" (protocol v3, 2026-11-29).
+///
+/// DAKE1-3 hold no ML-DSA key or signature. The initiator authenticates with
+/// the Ed448 ring signature in DAKE3 and the responder implicitly, through
+/// its prekey (signed into its profile) in the DAKE2 MAC: either party could
+/// have produced the whole transcript, so it proves to nobody else that the
+/// two talked. ML-KEM-1024 stays in the key derivation, so what was said
+/// stays post-quantum confidential; authentication is classical, as in
+/// Signal's PQXDH. v2 (ML-DSA-87 signatures under long-term keys, byte 0x51)
+/// is refused: its peers by the version policy (client/otrv4+.py,
+/// `_refuse_old_protocol`), its messages by the exact lengths below.
+pub const DENIABLE_VERSION: u8 = 0x52;
 const MAC_SIZE:       usize = 64;
 
 const RING_SIGMA_SIZE: usize = 228;
@@ -63,7 +63,6 @@ pub struct Dakeresult {
 
     #[pyo3(get, set)] pub ssid: Option<Vec<u8>>,
     #[pyo3(get, set)] pub remote_identity_pub: Option<Vec<u8>>,
-    #[pyo3(get, set)] pub remote_mldsa_pub: Option<Vec<u8>>,
     #[pyo3(get, set)] pub remote_profile_bytes: Option<Vec<u8>>,
 
     pub consumed: bool,
@@ -71,7 +70,7 @@ pub struct Dakeresult {
 
 #[pymethods]
 impl Dakeresult {
-    #[new] fn new() -> Self { Self { success: false, error: None, dake2_bytes: None, root_key: None, chain_key_a: None, chain_key_b: None, brace_key: None, mac_key: None, ssid: None, remote_identity_pub: None, remote_mldsa_pub: None, remote_profile_bytes: None, consumed: false } }
+    #[new] fn new() -> Self { Self { success: false, error: None, dake2_bytes: None, root_key: None, chain_key_a: None, chain_key_b: None, brace_key: None, mac_key: None, ssid: None, remote_identity_pub: None, remote_profile_bytes: None, consumed: false } }
 
     // ── Getters / setters with consumption guard ───────────────
     #[getter] fn consumed(&self) -> bool { self.consumed }
@@ -212,12 +211,10 @@ pub struct DakeOutput {
     // Public material - exposed via #[pyo3(get)].  These are NOT secrets:
     //   ssid is a session identifier (8 bytes) public to both parties
     //   remote_identity_pub is the peer's Ed448 long-term identity key
-    //   remote_mldsa_pub is the peer's optional ML-DSA-87 long-term key
     //   remote_profile_bytes is the peer's signed client profile blob
     //   dake2_bytes is the wire message to send (only populated on generate)
     #[pyo3(get)] pub ssid:                 [u8; 8],
     #[pyo3(get)] pub remote_identity_pub:  Vec<u8>,
-    #[pyo3(get)] pub remote_mldsa_pub:     Option<Vec<u8>>,
     #[pyo3(get)] pub remote_profile_bytes: Vec<u8>,
     #[pyo3(get)] pub dake2_bytes:          Option<Vec<u8>>,
 }
@@ -303,7 +300,6 @@ impl DakeOutput {
     pub(crate) fn from_keys_and_public(
         keys:                  DakeSessionKeys,
         remote_identity_pub:   Vec<u8>,
-        remote_mldsa_pub:      Option<Vec<u8>>,
         remote_profile_bytes:  Vec<u8>,
         dake2_bytes:           Option<Vec<u8>>,
     ) -> Self {
@@ -312,16 +308,11 @@ impl DakeOutput {
             inner: Mutex::new(Some(keys)),
             ssid,
             remote_identity_pub,
-            remote_mldsa_pub,
             remote_profile_bytes,
             dake2_bytes,
         }
     }
 }
-
-/// Signs the DAKE3 transcript with the initiator's ML-DSA-87 key, which
-/// stays behind the closure (see `DakeState::generate_dake3`).
-pub type MldsaSigner<'a> = &'a dyn Fn(&[u8]) -> Result<Vec<u8>>;
 
 #[derive(ZeroizeOnDrop)]
 pub struct DakeState {
@@ -329,8 +320,6 @@ pub struct DakeState {
     our_identity_pub:  [u8; ED448_PUB_SIZE],
     our_prekey_priv:   SecretBytes<56>,
     our_prekey_pub:    [u8; X448_PUB_SIZE],
-    our_mldsa_priv:    Option<SecretVec>,
-    our_mldsa_pub:     Option<Vec<u8>>,
     our_eph_x448_priv: SecretBytes<56>,
     our_eph_x448_pub:  [u8; X448_PUB_SIZE],
 
@@ -340,12 +329,9 @@ pub struct DakeState {
     peer_identity_pub: [u8; ED448_PUB_SIZE],
     peer_eph_x448_pub: [u8; X448_PUB_SIZE],
     peer_mlkem_ek:     [u8; MLKEM_EK_SIZE],
-    peer_mldsa_pub:    Option<Vec<u8>>,
     peer_profile_bytes: Option<Vec<u8>>,
 
     #[zeroize(skip)] pub our_profile_bytes: Vec<u8>,
-    /// The peer's ML-DSA key verified a signature over this handshake.
-    #[zeroize(skip)] peer_mldsa_verified: bool,
     session_keys:      Option<DakeSessionKeys>,
     transcript:        Vec<u8>,
 
@@ -364,14 +350,12 @@ impl DakeState {
     /// Zeroize every secret field in place and move to `Failed`.
     ///
     /// The identity and prekey copies, the ephemeral X448 scalar, the ML-KEM
-    /// decapsulation key, the ML-DSA key, the transcript and any derived
+    /// decapsulation key, the transcript and any derived
     /// session keys. Public fields are left: they are public. A wiped
     /// handshake can go nowhere -- every phase check fails from `Failed`.
     pub fn wipe(&mut self) {
         self.our_identity_priv.zeroize();
         self.our_prekey_priv.zeroize();
-        if let Some(k) = self.our_mldsa_priv.as_mut() { k.zeroize(); }
-        self.our_mldsa_priv = None;
         self.our_eph_x448_priv.zeroize();
         self.our_mlkem_sk.zeroize();
         self.session_keys = None;
@@ -388,7 +372,6 @@ impl DakeState {
     pub fn new(
         identity_priv: &[u8; 57], identity_pub: &[u8; ED448_PUB_SIZE],
         prekey_priv:   &[u8; 56], prekey_pub:   &[u8; X448_PUB_SIZE],
-        mldsa_priv:    Option<&[u8]>, mldsa_pub: Option<&[u8]>,
         sender_tag:    u32,
     ) -> Result<Self> {
         let (eph_priv, eph_pub) = Self::generate_x448_ephemeral()?;
@@ -403,12 +386,11 @@ impl DakeState {
         Ok(Self {
             our_identity_priv: SecretBytes::new(ip), our_identity_pub: ipub,
             our_prekey_priv: SecretBytes::new(pp), our_prekey_pub: ppub,
-            our_mldsa_priv: mldsa_priv.map(SecretVec::from_slice), our_mldsa_pub: mldsa_pub.map(|b| b.to_vec()),
             our_eph_x448_priv: eph_priv, our_eph_x448_pub: eph_pub,
             our_mlkem_sk: SecretVec::from_slice(&sk), our_mlkem_ek: mlek,
             peer_identity_pub: [0u8; ED448_PUB_SIZE], peer_eph_x448_pub: [0u8; X448_PUB_SIZE],
-            peer_mlkem_ek: [0u8; MLKEM_EK_SIZE], peer_mldsa_pub: None, peer_profile_bytes: None,
-            our_profile_bytes: Vec::new(), peer_mldsa_verified: false,
+            peer_mlkem_ek: [0u8; MLKEM_EK_SIZE], peer_profile_bytes: None,
+            our_profile_bytes: Vec::new(),
             session_keys: None, transcript: Vec::new(),
             phase: DakePhase::Idle, is_initiator: false, sender_tag, receiver_tag: 0,
             wiped: false,
@@ -416,7 +398,7 @@ impl DakeState {
     }
 
     // ── DAKE1 ────────────────────────────────────────────────
-    pub fn generate_dake1(&mut self, client_profile: &[u8], mldsa_pub: Option<&[u8]>) -> Result<Vec<u8>> {
+    pub fn generate_dake1(&mut self, client_profile: &[u8]) -> Result<Vec<u8>> {
         self.refuse_if_wiped()?;
         if self.phase != DakePhase::Idle { return Err(OtrError::Dake("wrong phase")); }
         self.is_initiator = true;
@@ -427,13 +409,6 @@ impl DakeState {
         msg.extend_from_slice(&self.our_eph_x448_pub);
         msg.extend_from_slice(&self.our_mlkem_ek);
         msg.extend_from_slice(client_profile);
-        // R7: declare presence explicitly, as assemble_dake3 already does.
-        // DAKE1 carries no MAC, so an optional trailing field detected by
-        // length alone can be fabricated by anyone on the path.
-        match mldsa_pub.or(self.our_mldsa_pub.as_deref()) {
-            Some(p) => { msg.push(0x01); msg.extend_from_slice(p); }
-            None    => { msg.push(0x00); }
-        }
         self.transcript.extend_from_slice(&msg);
         self.phase = DakePhase::SentDake1;
         Ok(msg)
@@ -441,7 +416,7 @@ impl DakeState {
 
     pub fn process_dake1(&mut self, data: &[u8]) -> Result<()> {
         self.refuse_if_wiped()?;
-        // Wire: type | X448_pub(56) | MLKEM_ek(1568) | profile(var) | [MLDSA_pub(2592)]
+        // Wire: type | X448_pub(56) | MLKEM_ek(1568) | profile(var), nothing after
         // R9: derive the bound instead of hand-computing a +3 margin. The
         // profile's version count lives at DAKE1_FIXED_PREFIX + 1, and with
         // panic = "abort" in the release profile an off-by-one here is a
@@ -465,27 +440,10 @@ impl DakeState {
         if off + prof_size > data.len() { return Err(OtrError::WireFormat); }
         let profile_slice = &data[off..off + prof_size];
         off += prof_size;
-
-        // R7: presence is declared, never inferred from the remaining
-        // length. Appending 2592 arbitrary bytes to an unauthenticated DAKE1
-        // used to fabricate a peer ML-DSA commitment, which then made
-        // process_dake3 demand a signature the genuine initiator never sends
-        // — an unauthenticated remote denial of session establishment for
-        // the cost of padding and no key material.
-        self.peer_mldsa_pub = match data.get(off) {
-            None | Some(0x00) => None,
-            Some(0x01) => {
-                off += 1;
-                if data.len() - off < MLDSA_PUB_SIZE {
-                    return Err(OtrError::TooShort { need: off + MLDSA_PUB_SIZE, got: data.len() });
-                }
-                let pk = data[off..off + MLDSA_PUB_SIZE].to_vec();
-                off += MLDSA_PUB_SIZE;
-                let _ = off;
-                Some(pk)
-            }
-            Some(_) => return Err(OtrError::WireFormat),
-        };
+        // Exactly the profile, nothing after it. DAKE1 carries no MAC, so a
+        // trailing field would be anyone's to add (v2's ML-DSA key was one:
+        // R7). A v2 initiator's DAKE1 fails here.
+        if off != data.len() { return Err(OtrError::WireFormat); }
 
         self.peer_identity_pub = Self::extract_identity_from_profile(profile_slice)?;
         self.peer_profile_bytes = Some(profile_slice.to_vec());
@@ -500,47 +458,16 @@ impl DakeState {
     }
 
     // ── DAKE2 ────────────────────────────────────────────────
+    /// DAKE2: the responder's ephemeral key, the ML-KEM ciphertext and its
+    /// profile, under a MAC keyed from the shared secrets. No signature: the
+    /// responder is authenticated by its prekey, which only it can use.
     pub fn generate_dake2(
         &mut self, client_profile: &[u8], our_prekey_priv: Option<&[u8]>,
-        mldsa_pub: Option<&[u8]>,
-    ) -> Result<(Vec<u8>, DakeSessionKeys)> {
-        self.generate_dake2_signed(client_profile, our_prekey_priv, mldsa_pub, None)
-    }
-
-    /// Both signed profiles list PQ_AUTH_VERSION: ML-DSA both ways, mandatory.
-    pub fn pq_auth(&self) -> bool {
-        profile_lists(&self.our_profile_bytes, PQ_AUTH_VERSION)
-            && self.peer_profile_bytes.as_deref()
-                   .is_some_and(|p| profile_lists(p, PQ_AUTH_VERSION))
-    }
-
-    /// Whether the peer's ML-DSA key has verified a signature over this
-    /// handshake: the responder's in DAKE2 (initiator side, when `pq_auth`),
-    /// the initiator's in DAKE3 (responder side).
-    pub fn peer_mldsa_verified(&self) -> bool { self.peer_mldsa_verified }
-
-    /// The message the responder's ML-DSA signature covers: the peer's DAKE1
-    /// (the transcript so far) and DAKE2 up to the signature.
-    fn auth_r_pq_msg(&self, dake2_prefix: &[u8]) -> Vec<u8> {
-        let mut m = Vec::with_capacity(self.transcript.len() + dake2_prefix.len());
-        m.extend_from_slice(&self.transcript);
-        m.extend_from_slice(dake2_prefix);
-        kdf::kdf_1(usage::AUTH_R_PQ_MSG, &m, 64)
-    }
-
-    /// DAKE2, with the responder's ML-DSA-87 signature when `pq_auth` (A2).
-    pub fn generate_dake2_signed(
-        &mut self, client_profile: &[u8], our_prekey_priv: Option<&[u8]>,
-        mldsa_pub: Option<&[u8]>, mldsa_sign: Option<MldsaSigner<'_>>,
     ) -> Result<(Vec<u8>, DakeSessionKeys)> {
         self.refuse_if_wiped()?;
         if self.phase != DakePhase::ReceivedDake1 { return Err(OtrError::Dake("wrong phase")); }
         if self.our_profile_bytes.is_empty() {
             self.our_profile_bytes = client_profile.to_vec();
-        }
-        let pq_auth = self.pq_auth();
-        if pq_auth && self.peer_mldsa_pub.is_none() {
-            return Err(OtrError::Dake("v2 peer committed no ML-DSA-87 key in DAKE1"));
         }
         let prekey_priv_bytes = our_prekey_priv.unwrap_or(self.our_prekey_priv.expose());
 
@@ -572,32 +499,17 @@ impl DakeState {
 
         // Build the wire BEFORE computing MAC, so the MAC covers exactly what
         // will be sent.  The parser (process_dake2) MACs over data[..off]
-        // where off is everything before the MAC - i.e. the full wire body
-        // including any ML-DSA pub.  We must match that on the writer side.
-        let mldsa_to_send: Option<&[u8]> = mldsa_pub.or(self.our_mldsa_pub.as_deref());
+        // where off is everything before the MAC - i.e. the full wire body.
 
         let mut wire_body = Vec::new();
         wire_body.push(MSG_DAKE2);
         wire_body.extend_from_slice(&self.our_eph_x448_pub);
         wire_body.extend_from_slice(&ct);
         wire_body.extend_from_slice(client_profile);
-        if let Some(p) = mldsa_to_send {
-            wire_body.extend_from_slice(p);
-        }
-        if pq_auth {
-            if mldsa_to_send.is_none() {
-                return Err(OtrError::Dake("v2 needs our ML-DSA-87 key in DAKE2"));
-            }
-            let sign = mldsa_sign
-                .ok_or(OtrError::Dake("v2 needs an ML-DSA-87 signer for DAKE2"))?;
-            let sig = sign(&self.auth_r_pq_msg(&wire_body))?;
-            if sig.len() != MLDSA_SIG_SIZE { return Err(OtrError::MlDsa); }
-            wire_body.extend_from_slice(&sig);
-        }
 
         // ── CRITICAL FIX (Patch-3.5): MAC over the actual wire body bytes ──
         // The previous version MACed over (transcript || eph_pub || ct ||
-        // client_profile), excluding both MSG_DAKE2 and the ML-DSA pub.  The
+        // client_profile), excluding MSG_DAKE2.  The
         // parser MACs over data[..off] which IS the full wire body.  These
         // disagreed and caused MAC verification to fail.
         let mac = kdf::hmac_sha3_512(&mac_key, &wire_body);
@@ -654,30 +566,8 @@ impl DakeState {
         let profile_slice = &data[off..off + prof_size];
         off += prof_size;
 
-        // ── Optional ML‑DSA‑87 public key (no flag byte) ──────
-        // With pq_auth (both profiles list PQ_AUTH_VERSION) the key and the
-        // responder's signature are mandatory and their length is exact.
-        let peer_lists_pq_auth = profile_lists(profile_slice, PQ_AUTH_VERSION);
-        let pq_auth = peer_lists_pq_auth
-            && profile_lists(&self.our_profile_bytes, PQ_AUTH_VERSION);
-        if data.len() < off + MAC_SIZE {
-            return Err(OtrError::TooShort { need: off + MAC_SIZE, got: data.len() });
-        }
-        let mac_start = data.len() - MAC_SIZE;
-        let mut pq_sig: Option<(usize, usize)> = None;
-        if pq_auth {
-            if mac_start - off != MLDSA_PUB_SIZE + MLDSA_SIG_SIZE {
-                return Err(OtrError::Dake("v2 responder's ML-DSA-87 key or signature missing"));
-            }
-            self.peer_mldsa_pub = Some(data[off..off + MLDSA_PUB_SIZE].to_vec());
-            off += MLDSA_PUB_SIZE;
-            pq_sig = Some((off, off + MLDSA_SIG_SIZE));
-            off += MLDSA_SIG_SIZE;
-        } else if mac_start > off && mac_start - off >= MLDSA_PUB_SIZE {
-            self.peer_mldsa_pub = Some(data[off..off + MLDSA_PUB_SIZE].to_vec());
-            off += MLDSA_PUB_SIZE;
-        }
-
+        // Exactly the profile, then the MAC. A v2 responder's DAKE2 (its
+        // ML-DSA key and signature before the MAC) fails here.
         if off + MAC_SIZE != data.len() {
             return Err(OtrError::WireFormat);
         }
@@ -727,15 +617,6 @@ impl DakeState {
         }
 
         self.peer_identity_pub = Self::extract_identity_from_profile(profile_slice)?;
-        if let Some((a, b)) = pq_sig {
-            let pk = self.peer_mldsa_pub.clone().ok_or(OtrError::MlDsa)?;
-            let msg = self.auth_r_pq_msg(&data[..a]);
-            if let Err(e) = Self::mldsa_verify(&pk, &msg, &data[a..b]) {
-                self.peer_profile_bytes = None;
-                return Err(e);
-            }
-            self.peer_mldsa_verified = true;
-        }
         // peer_profile_bytes already stored before DH (line above).
         self.transcript.extend_from_slice(data);
         let session_keys = Self::derive_session_keys(&mixed_secret, &brace_key, &ssid)?;
@@ -744,9 +625,9 @@ impl DakeState {
     }
 
     // ── DAKE3 & helpers (unchanged) ───────────────────────────
-    pub fn assemble_dake3(&self, sigma: &[u8], mldsa_sig: Option<&[u8]>) -> Result<Vec<u8>> {
+    pub fn assemble_dake3(&self, sigma: &[u8]) -> Result<Vec<u8>> {
+        if sigma.len() != RING_SIGMA_SIZE { return Err(OtrError::WireFormat); }
         let mut msg = vec![MSG_DAKE3]; msg.extend_from_slice(sigma);
-        match mldsa_sig { Some(s) => { msg.push(0x01); msg.extend_from_slice(s); } None => msg.push(0x00), }
         Ok(msg)
     }
     /// The Auth-I message both DAKE3 signatures cover:
@@ -761,14 +642,9 @@ impl DakeState {
     /// Initiator: sign and build DAKE3 from this handshake's own transcript.
     ///
     /// The ring signature uses the identity key this state already holds
-    /// (A1 = ours, A2 = the responder's). An ML-DSA-87 signature is
-    /// included exactly when the responder committed an ML-DSA key; it is
-    /// then mandatory at the responder (audit H2), so a missing signer is an
-    /// error here rather than a DAKE3 the peer is certain to refuse.
-    pub fn generate_dake3(
-        &mut self,
-        mldsa_sign: Option<MldsaSigner<'_>>,
-    ) -> Result<Vec<u8>> {
+    /// (A1 = ours, A2 = the responder's), so the responder could have made
+    /// it too. It is the only signature in the handshake.
+    pub fn generate_dake3(&mut self) -> Result<Vec<u8>> {
         self.refuse_if_wiped()?;
         if !self.is_initiator || self.phase != DakePhase::ReceivedDake2 {
             return Err(OtrError::Dake("wrong phase"));
@@ -778,37 +654,22 @@ impl DakeState {
             self.our_identity_priv.expose(), &self.our_identity_pub,
             &self.peer_identity_pub, &msg,
         ).map_err(OtrError::Dake)?;
-        let mldsa_sig = match (&self.peer_mldsa_pub, mldsa_sign) {
-            (Some(_), Some(sign)) => Some(sign(&msg)?),
-            (Some(_), None) => {
-                return Err(OtrError::Dake("peer committed ML-DSA-87 but no signer was given"))
-            }
-            (None, _) => None,
-        };
-        let dake3 = self.assemble_dake3(&sigma, mldsa_sig.as_deref())?;
+        let dake3 = self.assemble_dake3(&sigma)?;
         self.transcript.extend_from_slice(&dake3);
         self.phase = DakePhase::Established;
         Ok(dake3)
     }
 
     /// Responder: verify DAKE3 and, only if it verifies, become established.
-    /// Returns whether the peer was also authenticated with ML-DSA-87.
-    pub fn process_dake3(&mut self, data: &[u8]) -> Result<bool> {
+    pub fn process_dake3(&mut self, data: &[u8]) -> Result<()> {
         self.refuse_if_wiped()?;
         if self.is_initiator || self.phase != DakePhase::SentDake2 {
             return Err(OtrError::Dake("wrong phase"));
         }
-        let hybrid = verify_dake3(
-            &self.transcript, data, &self.peer_identity_pub, &self.our_identity_pub,
-            self.peer_mldsa_pub.as_deref(),
-        )?;
-        if self.pq_auth() && !hybrid {
-            return Err(OtrError::Dake("v2 initiator did not sign DAKE3 with ML-DSA-87"));
-        }
-        self.peer_mldsa_verified = hybrid;
+        verify_dake3(&self.transcript, data, &self.peer_identity_pub, &self.our_identity_pub)?;
         self.transcript.extend_from_slice(data);
         self.phase = DakePhase::Established;
-        Ok(hybrid)
+        Ok(())
     }
 
     // ── utility functions ──────────────────────────────────────
@@ -902,15 +763,6 @@ impl DakeState {
     fn mlkem_decapsulate(sk: &[u8], ct: &[u8]) -> Result<zeroize::Zeroizing<Vec<u8>>> {
         crate::mlkem::raw_decapsulate(sk, ct).ok_or(OtrError::MlKem)
     }
-    fn mldsa_verify(pub_key: &[u8], msg: &[u8], sig: &[u8]) -> Result<()> {
-        // FIPS 204 ML-DSA-87, empty context (crate::mldsa). A malformed key
-        // or signature, and an invalid signature, are all an auth failure.
-        if crate::mldsa::raw_verify(pub_key, msg, sig) {
-            Ok(())
-        } else {
-            Err(OtrError::SignatureInvalid)
-        }
-    }
     fn x448_dh(priv_bytes: &[u8], pub_bytes: &[u8;56]) -> Result<zeroize::Zeroizing<[u8;56]>> {
         // RFC 7748 X448; refuses a low-order peer key and an all-zero result.
         // The shared secret stays in its Zeroizing wrapper, so it is wiped on
@@ -939,7 +791,6 @@ impl DakeState {
     pub fn get_transcript(&self) -> &[u8] { &self.transcript }
     pub fn get_peer_identity_pub(&self) -> &[u8; ED448_PUB_SIZE] { &self.peer_identity_pub }
     pub fn get_our_identity_pub(&self)  -> &[u8; ED448_PUB_SIZE] { &self.our_identity_pub }
-    pub fn get_peer_mldsa_pub(&self) -> Option<&Vec<u8>> { self.peer_mldsa_pub.as_ref() }
     pub fn get_peer_profile_bytes(&self) -> Option<&Vec<u8>> { self.peer_profile_bytes.as_ref() }
 }
 
@@ -950,50 +801,22 @@ impl DakeState {
 /// Verify a DAKE3 against the transcript it must sign (DAKE1 || DAKE2).
 ///
 /// The one DAKE3 verifier. `initiator_pub` signed with A1 = itself and
-/// A2 = `responder_pub`. If the initiator committed an ML-DSA-87 key, its
-/// signature is mandatory: the ring signature covers the transcript but not
-/// the flag byte, so without this a MITM strips post-quantum authentication
-/// by flipping 0x01 to 0x00 (audit H2). Returns whether ML-DSA verified.
+/// A2 = `responder_pub`. A DAKE3 is the type byte and the ring signature,
+/// exactly: a v2 DAKE3 (with its ML-DSA flag and signature) fails here.
 pub fn verify_dake3(
     transcript: &[u8], data: &[u8],
     initiator_pub: &[u8; ED448_PUB_SIZE], responder_pub: &[u8; ED448_PUB_SIZE],
-    initiator_mldsa_pub: Option<&[u8]>,
-) -> Result<bool> {
-    if data.len() < 1 + RING_SIGMA_SIZE + 1 {
-        return Err(OtrError::TooShort { need: 1 + RING_SIGMA_SIZE + 1, got: data.len() });
+) -> Result<()> {
+    if data.len() != 1 + RING_SIGMA_SIZE {
+        return Err(OtrError::WireFormat);
     }
     if data[0] != MSG_DAKE3 { return Err(OtrError::WireFormat); }
-    let sigma = &data[1..1 + RING_SIGMA_SIZE];
-    let off = 1 + RING_SIGMA_SIZE;
-    let flag = data[off];
+    let sigma = &data[1..];
     let msg = kdf::kdf_1(usage::AUTH_I_MSG, transcript, 64);
-
-    let hybrid = match (flag, initiator_mldsa_pub) {
-        (0x00, Some(_)) => {
-            return Err(OtrError::Dake("ML-DSA signature stripped: peer committed a PQ key"))
-        }
-        (0x00, None) => {
-            if data.len() != off + 1 { return Err(OtrError::WireFormat); }
-            false
-        }
-        (0x01, Some(pk)) => {
-            let start = off + 1;
-            if data.len() != start + MLDSA_SIG_SIZE {
-                return Err(OtrError::TooShort { need: start + MLDSA_SIG_SIZE, got: data.len() });
-            }
-            DakeState::mldsa_verify(pk, &msg, &data[start..])?;
-            true
-        }
-        // A signature from a key that was never committed authenticates
-        // nothing and is refused rather than ignored.
-        (0x01, None) => return Err(OtrError::MlDsa),
-        _ => return Err(OtrError::WireFormat),
-    };
-
     if !crate::ring_sig::ring_verify_bytes(initiator_pub, responder_pub, &msg, sigma) {
         return Err(OtrError::SignatureInvalid);
     }
-    Ok(hybrid)
+    Ok(())
 }
 
 #[pyclass(name = "RustDAKE")]
@@ -1003,10 +826,10 @@ pub struct PyDake { inner: DakeState }
 impl PyDake {
     #[cfg(feature = "raw-key-test-api")]
     #[new]
-    #[pyo3(signature = (is_initiator, our_profile_bytes, our_ik_bytes, our_prekey_bytes, mldsa_priv=None, mldsa_pub=None, sender_tag=0))]
+    #[pyo3(signature = (is_initiator, our_profile_bytes, our_ik_bytes, our_prekey_bytes, sender_tag=0))]
     fn new(
         is_initiator: bool, our_profile_bytes: &[u8], our_ik_bytes: &[u8], our_prekey_bytes: &[u8],
-        mldsa_priv: Option<&[u8]>, mldsa_pub: Option<&[u8]>, sender_tag: u32,
+        sender_tag: u32,
     ) -> PyResult<Self> {
         let vc = if our_profile_bytes.len() > 1 { our_profile_bytes[1] as usize } else { return Err(PyErr::from(OtrError::TooShort{need:2,got:our_profile_bytes.len()})) };
         let hl = 2 + vc;
@@ -1015,7 +838,7 @@ impl PyDake {
         let ipriv: &[u8;57] = our_ik_bytes.try_into().map_err(|_|PyErr::from(OtrError::TooShort{need:57,got:our_ik_bytes.len()}))?;
         let ppriv: &[u8;56] = our_prekey_bytes.try_into().map_err(|_|PyErr::from(OtrError::TooShort{need:56,got:our_prekey_bytes.len()}))?;
         let ppub: &[u8;56] = our_profile_bytes[hl+57..hl+57+56].try_into().map_err(|_|PyErr::from(OtrError::TooShort{need:56,got:our_profile_bytes.len().saturating_sub(hl+57)}))?;
-        let mut inner = DakeState::new(ipriv, ipub, ppriv, ppub, mldsa_priv, mldsa_pub, sender_tag).map_err(PyErr::from)?;
+        let mut inner = DakeState::new(ipriv, ipub, ppriv, ppub, sender_tag).map_err(PyErr::from)?;
         inner.is_initiator = is_initiator;
         inner.our_profile_bytes = our_profile_bytes.to_vec();
         Ok(Self { inner })
@@ -1052,14 +875,12 @@ impl PyDake {
     /// GC.
     #[cfg(feature = "raw-key-test-api")]
     #[staticmethod]
-    #[pyo3(signature = (is_initiator, our_profile_bytes, our_ik_bytes, our_prekey_bytes, mldsa_priv=None, mldsa_pub=None, sender_tag=0))]
+    #[pyo3(signature = (is_initiator, our_profile_bytes, our_ik_bytes, our_prekey_bytes, sender_tag=0))]
     fn new_from_bytearrays<'py>(
         is_initiator: bool,
         our_profile_bytes: &[u8],
         our_ik_bytes: &Bound<'py, PyByteArray>,
         our_prekey_bytes: &Bound<'py, PyByteArray>,
-        mldsa_priv: Option<&[u8]>,
-        mldsa_pub: Option<&[u8]>,
         sender_tag: u32,
     ) -> PyResult<Self> {
         use pyo3::exceptions::PyValueError;
@@ -1112,7 +933,7 @@ impl PyDake {
         // ── Construct DakeState (copies bytes into SecretBytes<N>) ──
         let mut inner = DakeState::new(
             ipriv_arr, ipub, ppriv_arr, ppub,
-            mldsa_priv, mldsa_pub, sender_tag,
+            sender_tag,
         ).map_err(PyErr::from)?;
         inner.is_initiator = is_initiator;
         inner.our_profile_bytes = our_profile_bytes.to_vec();
@@ -1164,7 +985,7 @@ impl PyDake {
     /// defensively.
     #[cfg(feature = "raw-key-test-api")]
     #[staticmethod]
-    #[pyo3(signature = (is_initiator, our_profile_bytes, unsigned_body, our_ik_bytes, our_prekey_bytes, mldsa_priv=None, mldsa_pub=None, sender_tag=0))]
+    #[pyo3(signature = (is_initiator, our_profile_bytes, unsigned_body, our_ik_bytes, our_prekey_bytes, sender_tag=0))]
     // Nine arguments, and clippy is right that seven is usually the limit.
     // They are not incidental here: each one is a distinct field of the
     // OTRv4 wire message this function constructs, and the alternative --
@@ -1181,8 +1002,6 @@ impl PyDake {
         unsigned_body: &[u8],
         our_ik_bytes: &Bound<'py, PyByteArray>,
         our_prekey_bytes: &Bound<'py, PyByteArray>,
-        mldsa_priv: Option<&[u8]>,
-        mldsa_pub: Option<&[u8]>,
         sender_tag: u32,
     ) -> PyResult<(Self, Py<PyBytes>)> {
         use pyo3::exceptions::PyValueError;
@@ -1248,7 +1067,7 @@ impl PyDake {
         // ── Construct DakeState (copies bytes into SecretBytes<N>) ──
         let mut inner = DakeState::new(
             ipriv_arr, ipub, ppriv_arr, ppub,
-            mldsa_priv, mldsa_pub, sender_tag,
+            sender_tag,
         ).map_err(PyErr::from)?;
         inner.is_initiator = is_initiator;
         inner.our_profile_bytes = our_profile_bytes.to_vec();
@@ -1289,7 +1108,7 @@ impl PyDake {
     /// later operations (e.g., ring signing) can use the same key
     /// material without re-extracting.
     #[staticmethod]
-    #[pyo3(signature = (is_initiator, our_profile_bytes, unsigned_body, ed448_handle, x448_handle, mldsa_priv=None, mldsa_pub=None, sender_tag=0))]
+    #[pyo3(signature = (is_initiator, our_profile_bytes, unsigned_body, ed448_handle, x448_handle, sender_tag=0))]
     // Nine arguments, and clippy is right that seven is usually the limit.
     // They are not incidental here: each one is a distinct field of the
     // OTRv4 wire message this function constructs, and the alternative --
@@ -1306,8 +1125,6 @@ impl PyDake {
         unsigned_body: &[u8],
         ed448_handle: &Bound<'py, crate::key_handles::Ed448KeyHandle>,
         x448_handle:  &Bound<'py, crate::key_handles::X448KeyHandle>,
-        mldsa_priv: Option<&[u8]>,
-        mldsa_pub: Option<&[u8]>,
         sender_tag: u32,
     ) -> PyResult<(Self, Py<PyBytes>)> {
         use pyo3::exceptions::PyValueError;
@@ -1374,7 +1191,7 @@ impl PyDake {
         // ── Construct DakeState ──
         let mut inner = DakeState::new(
             ipriv_arr, ipub, ppriv_arr, ppub,
-            mldsa_priv, mldsa_pub, sender_tag,
+            sender_tag,
         ).map_err(PyErr::from)?;
         inner.is_initiator = is_initiator;
         inner.our_profile_bytes = our_profile_bytes.to_vec();
@@ -1423,11 +1240,11 @@ impl PyDake {
         Ok(PyBytes::new(py, &sig_bytes_arr).unbind())
     }
 
-    #[pyo3(signature = (our_profile_bytes = None, mldsa_pub_bytes = None))]
-    fn generate_dake1<'py>(&mut self, py: Python<'py>, our_profile_bytes: Option<&[u8]>, mldsa_pub_bytes: Option<&[u8]>) -> PyResult<Bound<'py, PyBytes>> {
+    #[pyo3(signature = (our_profile_bytes = None))]
+    fn generate_dake1<'py>(&mut self, py: Python<'py>, our_profile_bytes: Option<&[u8]>) -> PyResult<Bound<'py, PyBytes>> {
         let profile = match our_profile_bytes { Some(p) => p.to_vec(), None => self.inner.our_profile_bytes.clone() };
         if profile.is_empty() { return Err(PyErr::from(OtrError::Internal)); }
-        Ok(PyBytes::new(py, &self.inner.generate_dake1(&profile, mldsa_pub_bytes).map_err(PyErr::from)?))
+        Ok(PyBytes::new(py, &self.inner.generate_dake1(&profile).map_err(PyErr::from)?))
     }
 
     /// Process DAKE1 – no profile extraction needed in Python.
@@ -1437,7 +1254,6 @@ impl PyDake {
             Ok(()) => {
                 rb.setattr("success", true)?;
                 rb.setattr("remote_identity_pub", self.inner.get_peer_identity_pub().to_vec())?;
-                rb.setattr("remote_mldsa_pub", self.inner.get_peer_mldsa_pub().cloned())?;
                 rb.setattr("remote_profile_bytes", self.inner.get_peer_profile_bytes().cloned())?;
             }
             Err(e) => { rb.setattr("success", false)?; rb.setattr("error", e.to_string())?; }
@@ -1446,10 +1262,10 @@ impl PyDake {
     }
 
     #[cfg(feature = "legacy-dake-keys")]
-    fn generate_dake2<'py>(&mut self, py: Python<'py>, our_prekey_priv_bytes: Option<&[u8]>, mldsa_pub_bytes: Option<&[u8]>) -> PyResult<Py<PyAny>> {
+    fn generate_dake2<'py>(&mut self, py: Python<'py>, our_prekey_priv_bytes: Option<&[u8]>) -> PyResult<Py<PyAny>> {
         if self.inner.our_profile_bytes.is_empty() { return Err(PyErr::from(OtrError::Internal)); }
         let profile = self.inner.our_profile_bytes.clone();
-        let (msg, keys) = self.inner.generate_dake2(&profile, our_prekey_priv_bytes, mldsa_pub_bytes).map_err(PyErr::from)?;
+        let (msg, keys) = self.inner.generate_dake2(&profile, our_prekey_priv_bytes).map_err(PyErr::from)?;
         let robj = Py::new(py, Dakeresult::success())?; let rb = robj.bind(py);
         rb.setattr("dake2_bytes", msg)?;
         rb.setattr("root_key", keys.root_key.expose())?;
@@ -1466,35 +1282,24 @@ impl PyDake {
     /// Call output.consume_into_ratchet(ad, is_initiator) to move the keys
     /// into a RustDoubleRatchet.  This closes the Critical Exposure Window
     /// for callers that use this path instead of generate_dake2.
-    #[pyo3(signature = (our_prekey_priv_bytes = None, mldsa_pub_bytes = None, mldsa_handle = None))]
+    #[pyo3(signature = (our_prekey_priv_bytes = None))]
     fn generate_dake2_output(
         &mut self,
         our_prekey_priv_bytes: Option<&[u8]>,
-        mldsa_pub_bytes:       Option<&[u8]>,
-        mldsa_handle: Option<PyRef<'_, crate::mldsa::MlDsa87KeyHandle>>,
     ) -> PyResult<DakeOutput> {
         if self.inner.our_profile_bytes.is_empty() {
             return Err(PyErr::from(OtrError::Internal));
         }
         let profile = self.inner.our_profile_bytes.clone();
-        let signer = mldsa_handle.as_ref().map(|h| {
-            move |m: &[u8]| h.sign_internal(m).map_err(|_| OtrError::MlDsa)
-        });
-        let (msg, keys) = match &signer {
-            Some(f) => self.inner.generate_dake2_signed(
-                &profile, our_prekey_priv_bytes, mldsa_pub_bytes,
-                Some(f as &dyn Fn(&[u8]) -> Result<Vec<u8>>)),
-            None => self.inner.generate_dake2_signed(
-                &profile, our_prekey_priv_bytes, mldsa_pub_bytes, None),
-        }.map_err(PyErr::from)?;
+        let (msg, keys) = self.inner.generate_dake2(&profile, our_prekey_priv_bytes)
+            .map_err(PyErr::from)?;
         // We do not have the peer's public material in generate_dake2 unless
         // it was set during process_dake1.  Pull what we have.
         let remote_identity_pub  = self.inner.get_peer_identity_pub().to_vec();
-        let remote_mldsa_pub     = self.inner.get_peer_mldsa_pub().cloned();
         let remote_profile_bytes = self.inner.get_peer_profile_bytes().cloned()
             .unwrap_or_default();
         Ok(DakeOutput::from_keys_and_public(
-            keys, remote_identity_pub, remote_mldsa_pub,
+            keys, remote_identity_pub,
             remote_profile_bytes, Some(msg),
         ))
     }
@@ -1511,7 +1316,6 @@ impl PyDake {
         rb.setattr("ssid", keys.ssid.expose())?;
         rb.setattr("mac_key", keys.extra_sym_key.expose())?;
         rb.setattr("remote_identity_pub", self.inner.get_peer_identity_pub().to_vec())?;
-        rb.setattr("remote_mldsa_pub", self.inner.get_peer_mldsa_pub().cloned())?;
         rb.setattr("remote_profile_bytes", self.inner.get_peer_profile_bytes().cloned())?;
         Ok(robj.into_any())
     }
@@ -1530,39 +1334,26 @@ impl PyDake {
             dake2_bytes, our_prekey_priv_bytes,
         ).map_err(PyErr::from)?;
         let remote_identity_pub  = self.inner.get_peer_identity_pub().to_vec();
-        let remote_mldsa_pub     = self.inner.get_peer_mldsa_pub().cloned();
         let remote_profile_bytes = self.inner.get_peer_profile_bytes().cloned()
             .unwrap_or_default();
         Ok(DakeOutput::from_keys_and_public(
-            keys, remote_identity_pub, remote_mldsa_pub,
+            keys, remote_identity_pub,
             remote_profile_bytes, None,  // process_dake2 doesn't generate wire
         ))
     }
 
-    fn assemble_dake3<'py>(&self, py: Python<'py>, sigma_bytes: &[u8], mldsa_sig_bytes: Option<&[u8]>) -> PyResult<Bound<'py, PyBytes>> {
-        Ok(PyBytes::new(py, &self.inner.assemble_dake3(sigma_bytes, mldsa_sig_bytes).map_err(PyErr::from)?))
+    fn assemble_dake3<'py>(&self, py: Python<'py>, sigma_bytes: &[u8]) -> PyResult<Bound<'py, PyBytes>> {
+        Ok(PyBytes::new(py, &self.inner.assemble_dake3(sigma_bytes).map_err(PyErr::from)?))
     }
-    /// Initiator: DAKE3, signed inside Rust over this handshake's own
-    /// transcript. `mldsa_handle` signs the same Auth-I message when the
-    /// responder committed an ML-DSA-87 key; its secret stays in Rust.
-    #[pyo3(signature = (mldsa_handle = None))]
-    fn generate_dake3<'py>(
-        &mut self, py: Python<'py>,
-        mldsa_handle: Option<PyRef<'_, crate::mldsa::MlDsa87KeyHandle>>,
-    ) -> PyResult<Bound<'py, PyBytes>> {
-        let signer = mldsa_handle.as_ref().map(|h| {
-            move |m: &[u8]| h.sign_internal(m).map_err(|_| OtrError::MlDsa)
-        });
-        let dake3 = match &signer {
-            Some(f) => self.inner.generate_dake3(Some(f as &dyn Fn(&[u8]) -> Result<Vec<u8>>)),
-            None => self.inner.generate_dake3(None),
-        }.map_err(PyErr::from)?;
+    /// Initiator: DAKE3, ring-signed inside Rust over this handshake's own
+    /// transcript.
+    fn generate_dake3<'py>(&mut self, py: Python<'py>) -> PyResult<Bound<'py, PyBytes>> {
+        let dake3 = self.inner.generate_dake3().map_err(PyErr::from)?;
         Ok(PyBytes::new(py, &dake3))
     }
 
-    /// Responder: verify DAKE3; established only if it verifies. Returns
-    /// True when the initiator was also authenticated with ML-DSA-87.
-    fn process_dake3(&mut self, data: &[u8]) -> PyResult<bool> { self.inner.process_dake3(data).map_err(PyErr::from) }
+    /// Responder: verify DAKE3; established only if it verifies.
+    fn process_dake3(&mut self, data: &[u8]) -> PyResult<()> { self.inner.process_dake3(data).map_err(PyErr::from) }
     fn get_phase(&self) -> String {
         match self.inner.phase {
             DakePhase::Idle => "IDLE", DakePhase::SentDake1 => "SENT_DAKE1", DakePhase::ReceivedDake1 => "RECEIVED_DAKE1",
@@ -1571,12 +1362,6 @@ impl PyDake {
         }.to_string()
     }
     fn is_established(&self) -> bool { self.inner.phase == DakePhase::Established }
-    /// Both signed profiles list PQ_AUTH_VERSION (A2): ML-DSA both ways.
-    #[getter]
-    fn pq_auth(&self) -> bool { self.inner.pq_auth() }
-    /// The peer's ML-DSA-87 key verified a signature over this handshake.
-    #[getter]
-    fn peer_mldsa_verified(&self) -> bool { self.inner.peer_mldsa_verified() }
 
     /// Destroy every secret this handshake holds, in place, and leave it
     /// failed. Idempotent. See `DakeState::wipe`.
@@ -1603,8 +1388,7 @@ mod wipe_tests {
 
     fn state() -> DakeState {
         DakeState::new(&[7u8; 57], &[8u8; ED448_PUB_SIZE],
-                       &[9u8; 56], &[10u8; X448_PUB_SIZE],
-                       Some(&[11u8; 64]), None, 1)
+                       &[9u8; 56], &[10u8; X448_PUB_SIZE], 1)
             .expect("state")
     }
 
@@ -1618,7 +1402,6 @@ mod wipe_tests {
         assert!(s.our_prekey_priv.expose().iter().all(|b| *b == 0));
         assert!(s.our_eph_x448_priv.expose().iter().all(|b| *b == 0));
         assert!(s.our_mlkem_sk.expose().iter().all(|b| *b == 0));
-        assert!(s.our_mldsa_priv.is_none());
         assert!(s.session_keys.is_none());
         assert!(s.transcript.is_empty());
         assert!(s.phase == DakePhase::Failed);
@@ -1631,7 +1414,7 @@ mod wipe_tests {
         let mut s = state();
         s.wipe();
         assert!(s.process_dake1(&[0u8; 4000]).is_err());
-        assert!(s.generate_dake1(&[0u8; 200], None).is_err());
+        assert!(s.generate_dake1(&[0u8; 200]).is_err());
         assert!(s.process_dake3(&[0u8; 10]).is_err());
     }
 }
@@ -1639,9 +1422,11 @@ mod wipe_tests {
 #[cfg(test)]
 mod dake3_tests {
     //! DAKE3 is verified in Rust over KDF_1(AUTH_I_MSG, DAKE1 || DAKE2).
-    //! The fixture is a handshake recorded from the build before this
-    //! change, when DAKE3 was signed from Python: it must still verify, so
-    //! the wire and what is signed are unchanged for every deployed peer.
+    //! The fixture is a handshake recorded from a v2 build, whose DAKE3 adds
+    //! an ML-DSA flag and signature after the ring signature. v3 refuses that
+    //! message as sent (the clean break), while its ring signature, which
+    //! covers the same transcript, still verifies: what is signed has not
+    //! changed, only that nothing else is.
     use super::*;
 
     const FIXTURE: &str = include_str!("../../tests/fixtures/dake_recorded_v1.json");
@@ -1660,63 +1445,62 @@ mod dake3_tests {
         field(name).try_into().expect("57 bytes")
     }
 
-    /// (transcript, dake3, initiator identity, responder identity,
-    /// initiator ML-DSA key)
-    type Recorded = (Vec<u8>, Vec<u8>, [u8; 57], [u8; 57], Vec<u8>);
+    /// (transcript, the v2 DAKE3 as sent, its ring-signed part, initiator
+    /// identity, responder identity)
+    type Recorded = (Vec<u8>, Vec<u8>, Vec<u8>, [u8; 57], [u8; 57]);
 
     fn recorded() -> Recorded {
         let mut transcript = field("dake1");
         transcript.extend_from_slice(&field("dake2"));
-        (transcript, field("dake3"), pub57("initiator_identity_pub"),
-         pub57("responder_identity_pub"), field("initiator_mldsa_pub"))
+        let sent = field("dake3");
+        let ring_part = sent[..1 + RING_SIGMA_SIZE].to_vec();
+        (transcript, sent, ring_part, pub57("initiator_identity_pub"),
+         pub57("responder_identity_pub"))
     }
 
     #[test]
-    fn the_recorded_pre_r1_dake3_verifies() {
-        let (t, d3, i, r, m) = recorded();
-        assert!(verify_dake3(&t, &d3, &i, &r, Some(&m)).unwrap());
+    fn a_v2_dake3_is_refused_as_sent() {
+        let (t, sent, _, i, r) = recorded();
+        assert!(sent.len() > 1 + RING_SIGMA_SIZE, "the fixture carries ML-DSA");
+        assert!(verify_dake3(&t, &sent, &i, &r).is_err());
     }
 
     #[test]
-    fn a_stripped_ml_dsa_signature_is_refused() {
-        let (t, d3, i, r, m) = recorded();
-        let mut stripped = d3[..1 + RING_SIGMA_SIZE].to_vec();
-        stripped.push(0x00);
-        assert!(verify_dake3(&t, &stripped, &i, &r, Some(&m)).is_err());
+    fn its_ring_signature_still_verifies() {
+        let (t, _, ring, i, r) = recorded();
+        assert!(verify_dake3(&t, &ring, &i, &r).is_ok());
     }
 
     #[test]
     fn tampering_anywhere_is_refused() {
-        let (t, d3, i, r, m) = recorded();
-        for pos in [1, 100, 1 + RING_SIGMA_SIZE + 1, d3.len() - 1] {
-            let mut bad = d3.clone();
+        let (t, _, ring, i, r) = recorded();
+        for pos in [1, 100, ring.len() - 1] {
+            let mut bad = ring.clone();
             bad[pos] ^= 0x01;
-            assert!(verify_dake3(&t, &bad, &i, &r, Some(&m)).is_err(), "byte {pos}");
+            assert!(verify_dake3(&t, &bad, &i, &r).is_err(), "byte {pos}");
         }
         let mut bad_t = t.clone();
         bad_t[10] ^= 0x01;
-        assert!(verify_dake3(&bad_t, &d3, &i, &r, Some(&m)).is_err(), "transcript");
+        assert!(verify_dake3(&bad_t, &ring, &i, &r).is_err(), "transcript");
     }
 
     #[test]
-    fn the_roles_and_keys_are_bound() {
-        let (t, d3, i, r, m) = recorded();
-        assert!(verify_dake3(&t, &d3, &r, &i, Some(&m)).is_err(), "swapped roles");
-        assert!(verify_dake3(&t, &d3, &i, &i, Some(&m)).is_err(), "wrong responder");
-        // A signature from a key that was never committed is refused.
-        assert!(verify_dake3(&t, &d3, &i, &r, None).is_err());
-        // Trailing bytes are refused.
-        let mut long = d3.clone();
+    fn the_roles_and_length_are_bound() {
+        let (t, _, ring, i, r) = recorded();
+        assert!(verify_dake3(&t, &ring, &r, &i).is_err(), "swapped roles");
+        assert!(verify_dake3(&t, &ring, &i, &i).is_err(), "wrong responder");
+        let mut long = ring.clone();
         long.push(0);
-        assert!(verify_dake3(&t, &long, &i, &r, Some(&m)).is_err());
+        assert!(verify_dake3(&t, &long, &i, &r).is_err(), "trailing byte");
+        assert!(verify_dake3(&t, &ring[..ring.len() - 1], &i, &r).is_err(), "short");
     }
 
     #[test]
     fn dake3_needs_the_right_role_and_phase() {
         let mut s = DakeState::new(&[7u8; 57], &[8u8; ED448_PUB_SIZE],
-                                   &[9u8; 56], &[10u8; X448_PUB_SIZE], None, None, 1)
+                                   &[9u8; 56], &[10u8; X448_PUB_SIZE], 1)
             .expect("state");
-        assert!(s.generate_dake3(None).is_err(), "idle initiator");
+        assert!(s.generate_dake3().is_err(), "idle initiator");
         assert!(s.process_dake3(&[0u8; 300]).is_err(), "idle responder");
         assert!(s.phase != DakePhase::Established);
     }
@@ -1799,132 +1583,96 @@ mod profile_tests {
 }
 
 #[cfg(test)]
-mod pq_auth_tests {
-    //! Audit A2, v2: when both signed profiles list PQ_AUTH_VERSION the
-    //! responder signs DAKE2 with ML-DSA-87 and the initiator signs DAKE3, both
-    //! mandatory; a peer that does not list it keeps the v1 handshake.
+mod deniable_handshake_tests {
+    //! Protocol v3 (2026-11-29): a whole handshake, and what is in it.
     use super::*;
-    use crate::mldsa::MlDsa87KeyHandle;
     use ed448_goldilocks_plus::SigningKey;
 
-    struct Party { s: DakeState, profile: Vec<u8>, mldsa: MlDsa87KeyHandle }
+    struct Party { s: DakeState, profile: Vec<u8> }
 
-    fn party(seed: u8, versions: &[u8], tag: u32) -> Party {
+    fn party(seed: u8, tag: u32) -> Party {
         let seed = [seed; 57];
         let sk = SigningKey::try_from(&seed[..]).expect("seed");
         let id: [u8; 57] = sk.verifying_key().to_bytes();
         let (pre_priv, pre_pub) = DakeState::generate_x448_ephemeral().expect("prekey");
+        let versions = [4u8, 0x50, DENIABLE_VERSION];
         let mut body = vec![4u8, versions.len() as u8];
-        body.extend_from_slice(versions);
+        body.extend_from_slice(&versions);
         body.extend_from_slice(&id);
         body.extend_from_slice(&pre_pub);
         body.extend_from_slice(&(DakeState::unix_now() + 3600).to_be_bytes());
         let sig: [u8; 114] = sk.sign_raw(&body).to_bytes();
         body.extend_from_slice(&sig);
-        let mldsa = MlDsa87KeyHandle::generate();
-        let s = DakeState::new(&seed, &id, pre_priv.expose(), &pre_pub,
-                               None, Some(mldsa.public_key()), tag).expect("state");
-        Party { s, profile: body, mldsa }
+        let s = DakeState::new(&seed, &id, pre_priv.expose(), &pre_pub, tag).expect("state");
+        Party { s, profile: body }
     }
 
-    const V2: &[u8] = &[4, 0x50, PQ_AUTH_VERSION];
-    const V1: &[u8] = &[4];
+    struct Run { i: Party, r: Party, d1: Vec<u8>, d2: Vec<u8>, d3: Vec<u8>,
+                 ki: DakeSessionKeys, kr: DakeSessionKeys }
 
-    fn dake1(i: &mut Party, commit: bool) -> Vec<u8> {
-        let pk = i.mldsa.public_key().to_vec();
-        if commit { i.s.generate_dake1(&i.profile.clone(), Some(&pk)).expect("dake1") }
-        else {
-            i.s.our_mldsa_pub = None;
-            i.s.generate_dake1(&i.profile.clone(), None).expect("dake1")
-        }
-    }
-
-    fn dake2(r: &mut Party, sign: bool) -> Result<Vec<u8>> {
-        let pk = r.mldsa.public_key().to_vec();
-        let profile = r.profile.clone();
-        let h = &r.mldsa;
-        let f = move |m: &[u8]| h.sign_internal(m).map_err(|_| OtrError::MlDsa);
-        let signer: Option<MldsaSigner<'_>> = if sign { Some(&f) } else { None };
-        r.s.generate_dake2_signed(&profile, None, Some(&pk), signer).map(|(m, _)| m)
-    }
-
-    fn run(iv: &[u8], rv: &[u8]) -> Result<(Party, Party, usize)> {
-        let (mut i, mut r) = (party(0x41, iv, 1), party(0x52, rv, 2));
-        let d1 = dake1(&mut i, true);
-        r.s.process_dake1(&d1)?;
-        let d2 = dake2(&mut r, true)?;
-        i.s.process_dake2(&d2, None)?;
-        let h = &i.mldsa;
-        let f = move |m: &[u8]| h.sign_internal(m).map_err(|_| OtrError::MlDsa);
-        let d3 = i.s.generate_dake3(Some(&f))?;
-        r.s.process_dake3(&d3)?;
-        Ok((i, r, d2.len()))
+    fn run() -> Run {
+        let (mut i, mut r) = (party(0x41, 1), party(0x52, 2));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        r.s.process_dake1(&d1).expect("process dake1");
+        let (d2, kr) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
+        let ki = i.s.process_dake2(&d2, None).expect("process dake2");
+        let d3 = i.s.generate_dake3().expect("dake3");
+        r.s.process_dake3(&d3).expect("process dake3");
+        Run { i, r, d1, d2, d3, ki, kr }
     }
 
     #[test]
-    fn two_v2_peers_authenticate_each_other_with_ml_dsa() {
-        let (i, r, len2) = run(V2, V2).expect("handshake");
-        assert!(i.s.pq_auth() && r.s.pq_auth());
-        assert!(i.s.peer_mldsa_verified(), "the initiator verified the responder's ML-DSA signature");
-        assert!(r.s.peer_mldsa_verified(), "and the responder the initiator's");
-        let (_, _, v1_len2) = run(V1, V2).expect("v1 handshake");
-        assert_eq!(len2, v1_len2 + MLDSA_SIG_SIZE, "DAKE2 carries the signature");
+    fn the_handshake_establishes_the_same_keys_on_both_sides() {
+        let x = run();
+        assert!(x.i.s.phase == DakePhase::Established && x.r.s.phase == DakePhase::Established);
+        assert_eq!(x.ki.root_key.expose(), x.kr.root_key.expose());
+        assert_eq!(x.ki.ssid.expose(), x.kr.ssid.expose());
+        assert_eq!(x.ki.brace_key.expose(), x.kr.brace_key.expose());
+    }
+
+    /// Byte for byte, nothing in the three messages but keys, the two signed
+    /// profiles, a MAC and the ring signature: no room for a long-term
+    /// signature anywhere.
+    #[test]
+    fn no_message_carries_a_long_term_signature() {
+        let x = run();
+        let (pi, pr) = (x.i.profile.len(), x.r.profile.len());
+        assert_eq!(x.d1.len(), 1 + X448_PUB_SIZE + MLKEM_EK_SIZE + pi);
+        assert_eq!(x.d2.len(), 1 + X448_PUB_SIZE + MLKEM_CT_SIZE + pr + MAC_SIZE);
+        assert_eq!(x.d3.len(), 1 + RING_SIGMA_SIZE);
     }
 
     #[test]
-    fn a_peer_without_v2_keeps_the_v1_handshake() {
-        for (iv, rv) in [(V1, V2), (V2, V1)] {
-            let (i, r, _) = run(iv, rv).expect("handshake");
-            assert!(!i.s.pq_auth() && !r.s.pq_auth());
-            assert!(!i.s.peer_mldsa_verified(), "v1: the responder's key is not signed");
-            assert!(r.s.peer_mldsa_verified(), "v1 still signs DAKE3 when both committed keys");
-        }
+    fn the_ml_kem_ciphertext_is_bound_into_the_keys() {
+        let (mut i, mut r) = (party(0x41, 1), party(0x52, 2));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        r.s.process_dake1(&d1).expect("process dake1");
+        let (mut d2, _) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
+        d2[1 + X448_PUB_SIZE + 10] ^= 0x01;           // inside the ML-KEM ciphertext
+        assert!(i.s.process_dake2(&d2, None).is_err(),
+                "a changed ciphertext gives other keys, so the MAC fails");
     }
 
+    /// The clean break: each message in v2's shape is refused.
     #[test]
-    fn a_v2_initiator_whose_ml_dsa_key_was_stripped_is_refused() {
-        let (mut i, mut r) = (party(0x41, V2, 1), party(0x52, V2, 2));
-        let d1 = dake1(&mut i, false);
-        r.s.process_dake1(&d1).expect("dake1 parses");
-        assert!(dake2(&mut r, true).is_err());
-    }
+    fn a_v2_message_is_refused() {
+        let (mut i, mut r) = (party(0x41, 1), party(0x52, 2));
+        let mut d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        d1.push(0x00);                                 // v2's "no ML-DSA key" byte
+        assert!(r.s.process_dake1(&d1).is_err(), "v2 DAKE1");
 
-    #[test]
-    fn a_v2_responder_must_sign() {
-        let (mut i, mut r) = (party(0x41, V2, 1), party(0x52, V2, 2));
-        let d1 = dake1(&mut i, true);
-        r.s.process_dake1(&d1).expect("dake1");
-        assert!(dake2(&mut r, false).is_err());
-    }
+        let x = run();
+        let mut d2 = x.d2[..x.d2.len() - MAC_SIZE].to_vec();
+        d2.extend_from_slice(&[0u8; 2592 + 4627]);     // v2's ML-DSA key and signature
+        d2.extend_from_slice(&x.d2[x.d2.len() - MAC_SIZE..]);
+        let (mut i2, mut r2) = (party(0x41, 1), party(0x52, 2));
+        let d1b = i2.s.generate_dake1(&i2.profile.clone()).expect("dake1");
+        r2.s.process_dake1(&d1b).expect("process dake1");
+        assert!(i2.s.process_dake2(&d2, None).is_err(), "v2 DAKE2");
 
-    #[test]
-    fn a_wrong_responder_signature_is_refused() {
-        let (mut i, mut r) = (party(0x41, V2, 1), party(0x52, V2, 2));
-        let d1 = dake1(&mut i, true);
-        r.s.process_dake1(&d1).expect("dake1");
-        let pk = r.mldsa.public_key().to_vec();
-        let profile = r.profile.clone();
-        let other = MlDsa87KeyHandle::generate();
-        let f = |m: &[u8]| other.sign_internal(m).map_err(|_| OtrError::MlDsa);
-        let (d2, _) = r.s.generate_dake2_signed(&profile, None, Some(&pk), Some(&f)).expect("dake2");
-        assert!(i.s.process_dake2(&d2, None).is_err(), "signed by a key other than the one committed");
-        assert!(!i.s.peer_mldsa_verified());
-    }
-
-    #[test]
-    fn a_v2_dake2_without_the_signature_is_refused() {
-        // The shape a v1 responder sends, arriving where v2 was agreed.
-        let (mut i, mut r) = (party(0x41, V2, 1), party(0x52, V2, 2));
-        let d1 = dake1(&mut i, true);
-        r.s.process_dake1(&d1).expect("dake1");
-        r.s.our_profile_bytes = r.profile.clone();
-        let pk = r.mldsa.public_key().to_vec();
-        let profile = r.profile.clone();
-        // Bypass the responder's own check by clearing our side of pq_auth.
-        let mut v1_body = profile.clone();
-        v1_body[1] = 1;
-        r.s.our_profile_bytes = v1_body;
-        let (d2, _) = r.s.generate_dake2_signed(&profile, None, Some(&pk), None).expect("dake2");
-        assert!(i.s.process_dake2(&d2, None).is_err());
+        let mut d3 = x.d3.clone();
+        d3.push(0x00);                                 // v2's flag byte
+        assert!(verify_dake3(&x.r.s.transcript[..x.d1.len() + x.d2.len()], &d3,
+                             &x.i.s.our_identity_pub, &x.r.s.our_identity_pub).is_err(), "v2 DAKE3");
     }
 }

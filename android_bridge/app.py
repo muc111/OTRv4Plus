@@ -969,16 +969,12 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         return False
 
     def _report_pq_refusal(self, peer: str) -> None:
-        """A2: the engine refused a handshake because the contact's
-        post-quantum key was dropped or changed under the same identity."""
+        """The engine refused a handshake because the contact's app runs an
+        older protocol (before v3): `old_protocol`."""
         take = getattr(self._engine, "take_pq_refusal", None)
         refused = take(peer) if take is not None else None
-        if refused == "pq_downgrade":
-            self._emit(ErrorOccurred(peer=peer, code="pq_downgrade"))
-        elif refused == "pq_key_changed":
-            self._emit(ErrorOccurred(peer=peer, code="pq_key_changed"))
-        elif refused == "pq_v2_required":
-            self._emit(ErrorOccurred(peer=peer, code="pq_v2_required"))
+        if refused == "old_protocol":
+            self._emit(ErrorOccurred(peer=peer, code="old_protocol"))
 
     def _session_settled(self, peer: str, before, after) -> None:
         """A session came up (or went): record the handshake time and send

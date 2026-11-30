@@ -187,16 +187,8 @@ impl MlDsa87KeyHandle {
 }
 
 impl MlDsa87KeyHandle {
-    /// A fresh keypair, for Rust callers and tests.
-    #[cfg(test)]
-    pub(crate) fn generate() -> Self { Self::new() }
-
-    /// The public key, for Rust callers.
-    #[cfg(test)]
-    pub(crate) fn public_key(&self) -> &[u8] { &self.public }
-
-    /// A detached signature, for Rust callers (the DAKE3 signer). The
-    /// secret never becomes a Python object.
+    /// A detached signature, for Rust callers (the identity record's
+    /// self-check). The secret never becomes a Python object.
     pub(crate) fn sign_internal(&self, msg: &[u8]) -> Result<Vec<u8>, &'static str> {
         let secret = self.secret.as_ref().ok_or("ML-DSA-87 signing key has been destroyed")?;
         raw_sign(secret.expose(), msg).ok_or("invalid ML-DSA-87 secret key")

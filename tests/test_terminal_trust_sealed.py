@@ -33,7 +33,6 @@ pytest.importorskip("otrv4_core")
 PEER = "bob@example.test"
 FP = "A1" * 56
 OTHER_FP = "B2" * 56
-IDENT, MLDSA, OTHER_MLDSA = b"\x01" * 57, b"\x02" * 2592, b"\x03" * 2592
 
 
 @pytest.fixture
@@ -103,12 +102,9 @@ def test_the_xmpp_config_seals_the_pins_under_their_own_key(state):
 def test_after_a_restart_the_terminal_refuses_a_changed_key(state):
     db = _start(state)
     db.check_or_pin(PEER, FP)
-    db.check_or_pin_pq(PEER, IDENT, MLDSA, True)
     db = _start(state)
     with pytest.raises(otr.TrustDatabase.FingerprintMismatchError):
         db.check_or_pin(PEER, OTHER_FP)
-    with pytest.raises(otr.TrustDatabase.PqIdentityRefused):
-        db.check_or_pin_pq(PEER, IDENT, OTHER_MLDSA, True)
     assert not os.path.exists(_plain(state)), "no plaintext file is written"
 
 

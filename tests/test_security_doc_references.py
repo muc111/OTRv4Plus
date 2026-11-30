@@ -45,6 +45,22 @@ REMOVED = {
     "the_epoch_authenticator_is_checked_before_any_group_message_is_accepted":
         "F4: renamed max_past_epochs_is_zero_in_every_group_config; the old name "
         "claimed a check MLS does not make",
+    # Protocol v3 (rc.214): no long-term ML-DSA key, so nothing to pin or to
+    # refuse for being dropped or changed (tests/test_deniable_handshake_v3.py).
+    "test_a_different_ml_dsa_key_is_refused": "A2: v3 has no ML-DSA key to pin",
+    "test_dropping_post_quantum_authentication_is_refused": "A2: v3 has no ML-DSA key to pin",
+    "test_both_ends_pin_the_others_long_term_ml_dsa_key": "A2: v3 has no ML-DSA key to pin",
+    "test_after_a_restart_a_changed_ml_dsa_key_is_refused": "A2: v3 has no ML-DSA key to pin",
+    # rc.214: "Publish Group Keys" removed (group chats are not offered as
+    # deniable); the automatic publication keeps its tests.
+    "test_the_apps_show_who_the_keys_wait_for": "F4: the button it tested is removed",
+    "test_the_members_copies_wait_until_the_keys_are_published": "F4: the button it tested is removed",
+}
+
+# Files the audit record cites although they were removed on purpose.
+REMOVED_PATHS = {
+    "tests/test_pq_auth_v2.py": "A2: protocol v3 (rc.214) removed ML-DSA authentication "
+                                "and its pins; tests/test_deniable_handshake_v3.py",
 }
 
 
@@ -81,7 +97,8 @@ def test_every_path_exists(doc):
     if not os.path.exists(os.path.join(ROOT, doc)):
         pytest.fail("%s is listed but missing" % doc)
     missing = sorted({p for p in PATH.findall(_read(doc))
-                      if not os.path.exists(os.path.join(ROOT, p.rstrip(".")))})
+                      if not os.path.exists(os.path.join(ROOT, p.rstrip(".")))
+                      and p.rstrip(".") not in REMOVED_PATHS})
     assert missing == [], "%s cites paths that do not exist: %r" % (doc, missing)
 
 
@@ -104,3 +121,5 @@ def test_every_cited_test_exists(doc):
 def test_a_test_listed_as_removed_is_really_gone():
     back = sorted(n for n in REMOVED if n in _all_test_names())
     assert back == [], "listed as removed but still defined: %r" % back
+    back = sorted(p for p in REMOVED_PATHS if os.path.exists(os.path.join(ROOT, p)))
+    assert back == [], "listed as removed but still present: %r" % back

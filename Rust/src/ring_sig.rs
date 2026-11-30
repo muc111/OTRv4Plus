@@ -542,6 +542,52 @@ mod tests {
 }
 
 #[cfg(test)]
+mod deniability {
+    //! Protocol v3 (2026-11-29): the ring signature is the only signature in
+    //! the 1:1 handshake, so what makes a transcript deniable is that either
+    //! member of the ring could have produced it.
+    use super::*;
+
+    /// A signature that verifies under (A1, A2), made by A2 with A2's key
+    /// alone: A1's half is simulated, A2's half is real.
+    fn sign_as_second(seed_b: &[u8; 57], a1: &[u8; 57], a2: &[u8; 57], msg: &[u8])
+        -> [u8; RING_SIG_BYTES]
+    {
+        let b = derive_signing_scalar(seed_b);
+        let a1_point = decode_public_key(a1).expect("a1");
+        let t2 = random_scalar();
+        let t2_enc = encode_point(&EdwardsPoint::mul_by_generator(&t2));
+        let (c1, r1) = (random_scalar(), random_scalar());
+        let t1_enc = encode_point(&(EdwardsPoint::mul_by_generator(&r1) + (a1_point * c1)));
+        let c = ring_challenge(msg, a1, a2, &t1_enc, &t2_enc);
+        let c2 = c - c1;
+        let r2 = t2 - (c2 * b);
+        let mut sig = [0u8; RING_SIG_BYTES];
+        for (n, s) in [c1, r1, c2, r2].iter().enumerate() {
+            sig[n * 57..(n + 1) * 57].copy_from_slice(&scalar_to_le57(s));
+        }
+        sig
+    }
+
+    #[test]
+    fn the_other_member_of_the_ring_can_make_the_same_signature() {
+        let (seed_a, seed_b) = ([0x11u8; 57], [0x22u8; 57]);
+        let (a, b) = (public_key_from_seed(&seed_a), public_key_from_seed(&seed_b));
+        let msg = b"KDF_1(AUTH_I_MSG, DAKE1 || DAKE2)";
+        let by_a = ring_sign_bytes(&seed_a, &a, &b, msg).expect("sign");
+        let by_b = sign_as_second(&seed_b, &a, &b, msg);
+        assert!(ring_verify_bytes(&a, &b, msg, &by_a), "the initiator's own");
+        assert!(ring_verify_bytes(&a, &b, msg, &by_b),
+                "the responder alone made a DAKE3 signature the verifier accepts");
+        // Neither verifies for a third key, so it still authenticates the
+        // pair to each other.
+        let c = public_key_from_seed(&[0x33u8; 57]);
+        assert!(!ring_verify_bytes(&a, &c, msg, &by_a));
+        assert!(!ring_verify_bytes(&a, &c, msg, &by_b));
+    }
+}
+
+#[cfg(test)]
 mod audit_identity_point {
     //! Audit 2026-09: degenerate public keys.
     //!

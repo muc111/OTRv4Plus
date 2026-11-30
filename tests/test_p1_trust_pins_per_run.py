@@ -32,7 +32,6 @@ otr = E.otr
 pytest.importorskip("otrv4_core")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ME, PEER = "alice@one.test", "bob@example.test"
-IDENT, MLDSA, OTHER_MLDSA = b"\x01" * 57, b"\x02" * 2592, b"\x03" * 2592
 
 
 @pytest.fixture(autouse=True)
@@ -205,14 +204,17 @@ def test_resetting_trust_after_checking_accepts_the_checked_key_only(home):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_after_a_restart_a_changed_ml_dsa_key_is_refused(home, kind):
+def test_a_pin_is_the_fingerprint_alone(home, kind):
+    """Protocol v3 (rc.214): no ML-DSA key to pin. A v2 entry's `pq` pin is
+    not carried into the next write of that contact's entry."""
     install = Install(kind)
-    install.start()._engine.trust_db.check_or_pin_pq(PEER, IDENT, MLDSA, True)
+    _talk(install, _Contact())
     db = install.start()._engine.trust_db
-    with pytest.raises(otr.TrustDatabase.PqIdentityRefused):
-        db.check_or_pin_pq(PEER, IDENT, OTHER_MLDSA, True)
-    with pytest.raises(otr.TrustDatabase.PqIdentityRefused):
-        db.check_or_pin_pq(PEER, IDENT, None, False)          # dropped: a downgrade
+    assert not hasattr(db, "check_or_pin_pq")
+    assert set(db._db[PEER]) == {"fingerprint", "trusted"}
+    db._db[PEER]["pq"] = {"identity": "i" * 64, "mldsa": "m" * 64}
+    db.add_trust(PEER, db._db[PEER]["fingerprint"])
+    assert "pq" not in db._db[PEER]
 
 
 def test_resetting_trust_pins_the_accepted_key_and_sends_what_waited(home):
@@ -222,16 +224,14 @@ def test_resetting_trust_pins_the_accepted_key_and_sends_what_waited(home):
     alice, _p, _e, received = _talk(install, _Contact(), queued="after the check")
     assert alice.security_state(PEER) is SecurityState.FINGERPRINT_MISMATCH
     assert "after the check" not in _bodies(received)
-    pq_of_checked = dict(alice._engine.trust_db._db[PEER].get("pq") or {})
-    assert pq_of_checked, "the checked handshake pinned its ML-DSA key"
     alice.reset_trust(PEER)
     assert alice.security_state(PEER) is not SecurityState.FINGERPRINT_MISMATCH
     assert "after the check" in _bodies(received), "released once the key was accepted"
     with pytest.raises(otr.TrustDatabase.FingerprintMismatchError):
         alice._engine.trust_db.check_or_pin(PEER, "0" * 64)      # the accepted key is pinned
-    # Both halves: the ML-DSA key of the checked session stays pinned too,
-    # after a restart, so the next handshake does not fill it.
-    assert install.start()._engine.trust_db._db[PEER].get("pq") == pq_of_checked
+    # ... and stays pinned after a restart.
+    with pytest.raises(otr.TrustDatabase.FingerprintMismatchError):
+        install.start()._engine.trust_db.check_or_pin(PEER, "0" * 64)
 
 
 def test_calls_and_files_are_refused_while_the_key_does_not_match(home):

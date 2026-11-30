@@ -251,13 +251,13 @@ class TestTheRatchetRunsOnHandles:
         assert a._brace_key == bytes(tags["brace"])
 
     def test_the_dake_signing_key_is_a_handle(self):
+        """The only long-term key the handshake signs with (the ring
+        signature's, since v3 dropped ML-DSA) is a Rust handle."""
         otr = _engine()
-        auth = otr.MLDSA87Auth()
-        assert isinstance(auth._priv, core.MlDsa87KeyHandle)
-        sig = auth.sign(b"transcript")
-        assert otr.MLDSA87Auth.verify(auth.pub_bytes, b"transcript", sig)
-        auth.zeroize()
-        assert auth._priv is None
+        profile = otr.ClientProfile()
+        assert isinstance(profile.identity_key, core.Ed448KeyHandle)
+        assert isinstance(profile.prekey, core.X448KeyHandle)
+        assert not hasattr(otr, "MLDSA87Auth")
 
 
 class TestTheRatchetIsBuiltOnlyFromTheDake:

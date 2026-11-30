@@ -3,13 +3,12 @@
 """The session manager's side of the DAKE (the OTRv4 key exchange).
 
 `EnhancedSessionManager` (otrv4+.py) is built from this mixin. The DAKE's
-cryptography -- the X448 / ML-KEM exchange, the ring signature, the ML-DSA
-identity signature and every key it produces -- runs in the Rust core
-(`RustDAKE`, through `RustDAKEAdapter`). What is here is what Python still
-decides: which DAKE message is answered in which state (glare, a restarted
-peer, a stale handshake), when a peer is refused (`_refused_old_protocol`,
-`_refused_pq_identity`, both the manager's), and when a session becomes
-ENCRYPTED.
+cryptography -- the X448 / ML-KEM exchange, the ring signature and every
+key it produces -- runs in the Rust core (`RustDAKE`, through
+`RustDAKEAdapter`). What is here is what Python still decides: which DAKE
+message is answered in which state (glare, a restarted peer, a stale
+handshake), when a peer is refused (`_refused_old_protocol`, the manager's),
+and when a session becomes ENCRYPTED.
 
 Moved out of otrv4+.py unchanged (2026-11-11), so a reviewer can read the
 handshake on its own.
@@ -147,6 +146,7 @@ class ManagerDakeMixin:
             # shared one allowance.
             success = dake_engine.process_dake1(dake1_msg, peer)
             if not success:
+                self._note_old_protocol_shape(peer, dake1_msg)
                 return None
             if self._refused_old_protocol(peer, dake_engine):
                 self.dake_engines.pop(peer, None)
@@ -175,8 +175,10 @@ class ManagerDakeMixin:
                 pass
         pending = self._new_session(peer, is_initiator=False)
         dake_engine = pending.initialize_dake(self.client_profile, explicit_initiator=False)
-        if not dake_engine.process_dake1(dake1_msg, peer) or self._refused_old_protocol(
-                peer, dake_engine):
+        accepted = dake_engine.process_dake1(dake1_msg, peer)
+        if not accepted:
+            self._note_old_protocol_shape(peer, dake1_msg)
+        if not accepted or self._refused_old_protocol(peer, dake_engine):
             try:
                 pending.terminate("DAKE1 rejected")
             except Exception:
@@ -207,8 +209,9 @@ class ManagerDakeMixin:
             try:
                 if not dake_engine.process_dake2(dake2_msg):
                     self.tracer.trace(peer, "ERROR", "DAKE2", "PROCESS_FAILED", "")
+                    self._note_old_protocol_shape(peer, dake2_msg)
                     return None
-                if self._refused_pq_identity(peer, dake_engine):
+                if self._refused_old_protocol(peer, dake_engine):
                     self.dake_engines.pop(peer, None)
                     return None
 
@@ -277,9 +280,6 @@ class ManagerDakeMixin:
                 if not dake_engine.process_dake3(dake3_msg):
                     self.tracer.trace(peer, "ERROR", "DAKE3", "PROCESS_FAILED", "")
                     return None
-                if self._refused_pq_identity(peer, dake_engine):
-                    self.dake_engines.pop(peer, None)
-                    return None
 
                 session_keys = dake_engine.get_session_keys()
                 if not session_keys:
@@ -337,7 +337,7 @@ class ManagerDakeMixin:
                 return None
 
     def take_pq_refusal(self, peer: str) -> Optional[str]:
-        """The A2 refusal code for the last handshake with `peer`, once."""
+        """Why the last handshake with `peer` was refused (`old_protocol`), once."""
         return self.__dict__.get("pq_refusals", {}).pop(peer, None)
 
     def _establish_session(self, session: "EnhancedOTRSession", peer: str, reason: str) -> None:

@@ -240,7 +240,6 @@ import sys as _sys, os as _os
 
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 
-MLDSA87_AVAILABLE = True
 
 # No argon2-cffi. The at-rest key handling it served (the SMP auto-respond
 # store and the unused SecureKeyStorage) moved into the Rust core
@@ -281,11 +280,12 @@ class OTRConstants:
     #: is in the DAKE transcript, so it cannot be stripped in transit; a
     #: decoder that predates it accepts the profile because 4 is still listed.
     PQ_RATCHET_VERSION = 0x50
-    #: "Authenticates with ML-DSA-87 in both directions" (SPEC §4.3, audit
-    #: A2): with both profiles listing it, the responder signs DAKE2 and the
-    #: initiator DAKE3, each with its long-term ML-DSA key, and both are
-    #: mandatory. Peers pin that key (TrustDatabase.check_or_pin_pq).
-    PQ_AUTH_VERSION = 0x51
+    #: "The handshake carries no long-term signature" (protocol v3, SPEC
+    #: §4.3): DAKE1-3 hold no ML-DSA key or signature, so a transcript proves
+    #: to nobody else that the two talked. ML-KEM-1024 still keys the
+    #: session. Replaces v2's 0x51 (ML-DSA-87 signatures under long-term
+    #: keys), whose peers are refused: `_refuse_old_protocol`.
+    DENIABLE_VERSION = 0x52
     SESSION_ID_BYTES = 32
     ED448_PUBLIC_KEY_SIZE = 57
     ED448_SIGNATURE_SIZE = 114
@@ -493,78 +493,6 @@ from otrv4plus_wire import (  # noqa: E402,F401  (re-exported)
     BinaryReader, MLKEM1024BraceKEM, OTRv4DataMessage, OTRv4Payload,
     ProtocolVersionError, _HANDLER_TLV_TYPES, _TLV_HANDLERS,
     _generate_instance_tag, clear_tlv_handlers, register_tlv_handler)
-
-
-class MLDSA87Auth:
-    """ML-DSA-87 (FIPS 204) keypair for hybrid PQ DAKE authentication.
-
-    NIST Level 5 (~256-bit post-quantum security).
-
-    v10.6.18 (Phase 5.3j): backed by Rust pqcrypto-mldsa 0.1.2 via the
-    otrv4_core PyO3 module.  Previously used the otr4_mldsa_ext C
-    extension (OpenSSL EVP).  Wire format is byte-identical; both
-    implementations are PQClean-derived reference implementations of
-    the same FIPS 204 parameter set.
-
-    The ML-DSA-87 signature is appended to the Ed448 ring signature
-    in DAKE3, creating a hybrid authentication:
-      - Ring sig (Ed448): classical deniability + authentication
-      - ML-DSA-87 sig:    post-quantum authentication
-
-    A quantum adversary could verify the ML-DSA signature and prove
-    participation.  This is an acceptable trade-off: PQ deniable
-    signatures are not standardized, and authentication against
-    quantum adversaries is the higher priority.
-
-    Key sizes (FIPS 204 §4):
-      Public key:  2592 bytes
-      Private key: 4896 bytes (held in Rust by MlDsa87KeyHandle)
-      Signature:   4627 bytes
-    """
-
-    PUB_BYTES = 2592
-    PRIV_BYTES = 4896
-    SIG_BYTES = 4627
-
-    def __init__(self, handle=None):
-        """Generate a fresh ML-DSA-87 keypair inside Rust, or wrap `handle`
-        (a long-term key reopened by otrv4plus_identity.load_or_create_mldsa).
-
-        The secret key is held by an opaque `MlDsa87KeyHandle` and never
-        becomes a Python object: `mldsa87_keygen` would return it as a
-        bytearray and `mldsa87_sign` would need it passed back as `bytes`
-        -- a fresh unwipeable copy per signature. `_priv` is the handle.
-        """
-        self._priv = handle if handle is not None else _RustDAKE_module.MlDsa87KeyHandle()
-        self.pub_bytes: bytes = bytes(self._priv.public_bytes)
-
-    def sign(self, msg: bytes) -> bytes:
-        """Sign a message.  Returns 4627-byte signature."""
-        if self._priv is None:
-            raise RuntimeError("ML-DSA-87 private key has been zeroized")
-        return bytes(self._priv.sign(msg))
-
-    @classmethod
-    def verify(cls, pub_bytes: bytes, msg: bytes, sig: bytes) -> bool:
-        """Verify an ML-DSA-87 signature.  Returns True/False."""
-        if len(pub_bytes) != cls.PUB_BYTES:
-            return False
-        if len(sig) != cls.SIG_BYTES:
-            return False
-        try:
-            return bool(_RustDAKE_module.mldsa87_verify(pub_bytes, msg, sig))
-        except Exception:
-            return False
-
-    def zeroize(self):
-        """Destroy the signing key inside Rust, then drop the handle."""
-        if self._priv is not None:
-            try:
-                self._priv.zeroize()
-            except Exception:
-                pass
-            self._priv = None
-        self.pub_bytes = b"\x00" * self.PUB_BYTES
 
 
 class RingSignature:
@@ -1284,10 +1212,7 @@ class ClientProfile:
             self.prekey = prekey
 
         self.versions = [OTRConstants.PROTOCOL_VERSION, OTRConstants.PQ_RATCHET_VERSION,
-                         OTRConstants.PQ_AUTH_VERSION]
-        #: This identity's long-term ML-DSA-87 key (MLDSA87Auth), set by the
-        #: session manager. None: each handshake makes its own (v1 only).
-        self.mldsa_identity = None
+                         OTRConstants.DENIABLE_VERSION]
         self.created = int(time.time())
         self.expires = self.created + self.VALIDITY_SECONDS
         self.signature = None
@@ -2523,9 +2448,6 @@ class RustDAKEAdapter:
                         self.client_profile.prekey.public_bytes()
                     )
 
-                _mldsa_priv = None
-                _mldsa_pub = None
-
                 _unsigned_body = self.client_profile.encode_unsigned()
 
                 self._rust, _sig_py = _RustDAKE.sign_profile_body_and_construct_with_handles(
@@ -2534,8 +2456,6 @@ class RustDAKEAdapter:
                     _unsigned_body,
                     self.client_profile.identity_key,
                     self.client_profile.prekey,
-                    _mldsa_priv,
-                    _mldsa_pub,
                 )
 
                 _sig = bytes(_sig_py)
@@ -2581,19 +2501,6 @@ class RustDAKEAdapter:
         self.remote_identity_key = None
         self.remote_profile: Optional["ClientProfile"] = None
 
-        # The profile's long-term ML-DSA key when the manager gave it one
-        # (A2: a key made per handshake authenticates nothing), else a fresh
-        # one for this handshake. Only a key made here is destroyed here.
-        self._mldsa_auth: Optional["MLDSA87Auth"] = getattr(
-            self.client_profile, "mldsa_identity", None)
-        self._owns_mldsa = self._mldsa_auth is None
-        self._remote_mldsa_pub: Optional[bytes] = None
-        if self._mldsa_auth is None and MLDSA87_AVAILABLE:
-            try:
-                self._mldsa_auth = MLDSA87Auth()
-            except Exception:
-                self._mldsa_auth = None
-
         self._raw_dake1_bytes: Optional[bytes] = None
         self._raw_dake2_bytes: Optional[bytes] = None
 
@@ -2612,7 +2519,7 @@ class RustDAKEAdapter:
         The ephemeral X448 scalar, the ML-KEM decapsulation key and the
         identity copies inside `RustDAKE`; any `DakeOutput` produced but not
         yet consumed into a ratchet (a handshake abandoned between DAKE2 and
-        DAKE3); and the ML-DSA-87 signing key. `DakeOutput` is unsendable, so
+        DAKE3). `DakeOutput` is unsendable, so
         this must run on the thread that drove the handshake -- the caller is
         responsible for that, and `EnhancedSessionManager.wipe` documents it.
         """
@@ -2630,29 +2537,10 @@ class RustDAKEAdapter:
                 rust.zeroize()
             except Exception:
                 pass
-        auth = getattr(self, "_mldsa_auth", None)
-        if auth is not None and getattr(self, "_owns_mldsa", True):
-            try:
-                auth.zeroize()
-            except Exception:
-                pass
-        self._mldsa_auth = None
 
     @property
     def state(self) -> DAKEState:
         return self._state
-
-    @property
-    def pq_auth(self) -> bool:
-        """Both signed profiles list PQ_AUTH_VERSION (A2)."""
-        return bool(getattr(self._rust, "pq_auth", False))
-
-    @property
-    def verified_peer_mldsa_pub(self) -> Optional[bytes]:
-        """The peer's ML-DSA key, when it signed this handshake under v2."""
-        if self.pq_auth and getattr(self._rust, "peer_mldsa_verified", False):
-            return self._remote_mldsa_pub
-        return None
 
     @property
     def is_initiator(self) -> bool:
@@ -2718,11 +2606,7 @@ class RustDAKEAdapter:
 
         try:
 
-            raw = bytes(
-                self._rust.generate_dake1(
-                    mldsa_pub_bytes=self._mldsa_auth.pub_bytes if self._mldsa_auth else None
-                )
-            )
+            raw = bytes(self._rust.generate_dake1())
             self._raw_dake1_bytes = raw
             self._state = DAKEState.SENT_DAKE1
             self._handshake_started_at = time.monotonic()
@@ -2755,9 +2639,6 @@ class RustDAKEAdapter:
 
             self.remote_identity_pub_bytes = (
                 bytes(result.remote_identity_pub) if result.remote_identity_pub else None
-            )
-            self._remote_mldsa_pub = (
-                bytes(result.remote_mldsa_pub) if result.remote_mldsa_pub else None
             )
 
             if self.remote_identity_pub_bytes:
@@ -2805,11 +2686,7 @@ class RustDAKEAdapter:
 
         try:
 
-            output = self._rust.generate_dake2_output(
-                our_prekey_priv_bytes=None,
-                mldsa_pub_bytes=self._mldsa_auth.pub_bytes if self._mldsa_auth else None,
-                mldsa_handle=self._mldsa_auth._priv if self._mldsa_auth else None,
-            )
+            output = self._rust.generate_dake2_output(our_prekey_priv_bytes=None)
             raw = bytes(output.dake2_bytes)
             self._raw_dake2_bytes = raw
 
@@ -2850,9 +2727,6 @@ class RustDAKEAdapter:
 
             self.remote_identity_pub_bytes = (
                 bytes(output.remote_identity_pub) if output.remote_identity_pub else None
-            )
-            self._remote_mldsa_pub = (
-                bytes(output.remote_mldsa_pub) if output.remote_mldsa_pub else None
             )
 
             if self.remote_identity_pub_bytes:
@@ -2921,14 +2795,13 @@ class RustDAKEAdapter:
 
         `RustDAKE.generate_dake3` computes the Auth-I message from the
         transcript it recorded itself (KDF_1(0x05, DAKE1 || DAKE2)), ring-signs
-        it with the identity key it holds, adds the ML-DSA-87 signature
-        through the handle when the responder committed an ML-DSA key, and
-        assembles the wire bytes. Nothing here computes or signs anything, and
-        there is no fallback: a DAKE3 Rust will not produce is not sent.
+        it with the identity key it holds -- a signature the responder could
+        equally have made -- and assembles the wire bytes. Nothing here
+        computes or signs anything, and there is no fallback: a DAKE3 Rust
+        will not produce is not sent.
         """
         try:
-            handle = self._mldsa_auth._priv if self._mldsa_auth is not None else None
-            assembled = bytes(self._rust.generate_dake3(mldsa_handle=handle))
+            assembled = bytes(self._rust.generate_dake3())
             encoded = base64.urlsafe_b64encode(assembled).decode("ascii").rstrip("=")
             self._log_debug(f"DAKE3 (Auth-I) generated: {len (assembled )}B total")
             return f"?OTRv4 {encoded }"
@@ -2939,28 +2812,24 @@ class RustDAKEAdapter:
     def process_dake3(self, dake3_msg: str) -> bool:
         """Process DAKE3 as responder -- verified inside Rust.
 
-        `RustDAKE.process_dake3` checks the ring signature and, when the
-        initiator committed an ML-DSA-87 key, the mandatory ML-DSA signature
-        (refusing a stripped flag), both over its own transcript, and only
-        then moves to established. This method decodes the frame and mirrors
-        the outcome; it makes no security decision of its own.
+        `RustDAKE.process_dake3` checks the ring signature over its own
+        transcript, and only then moves to established. This method decodes
+        the frame and mirrors the outcome; it makes no security decision of
+        its own.
         """
         try:
             if not dake3_msg.startswith("?OTRv4 "):
                 return self._fail("process_dake3: not an OTRv4 message")
             decoded = _safe_b64decode(dake3_msg[7:].strip())
             try:
-                hybrid = bool(self._rust.process_dake3(decoded))
+                self._rust.process_dake3(decoded)
             except Exception as e:
                 return self._fail(f"DAKE3 refused: {e }")
-            _pq_auth = ("hybrid (ring-sig ✓ + ML-DSA-87 ✓)" if hybrid
-                        else "classical only (ring-sig ✓)")
             self._state = DAKEState.ESTABLISHED
             self._session_created_at = time.time()
-            self._trace(
-                "DAKE", "STATE", "SENT_DAKE2", "ESTABLISHED", f"DAKE3 verified - {_pq_auth }"
-            )
-            self._log_debug(f"DAKE3 (Auth-I) verified - {_pq_auth }")
+            self._trace("DAKE", "STATE", "SENT_DAKE2", "ESTABLISHED",
+                        "DAKE3 verified - ring signature (deniable)")
+            self._log_debug("DAKE3 (Auth-I) verified - ring signature (deniable)")
             return True
         except Exception as e:
             return self._fail(f"process_dake3 exception: {e }")
@@ -3372,69 +3241,14 @@ class TrustDatabase:
                 return False
 
     def _set_entry(self, peer: str, fingerprint: str, trusted: bool) -> None:
-        """Write the fingerprint pin, keeping the peer's ML-DSA pin (`pq`)."""
-        entry = {"fingerprint": fingerprint, "trusted": trusted}
-        pq = (self._db.get(peer) or {}).get("pq")
-        if pq:
-            entry["pq"] = pq
-        self._db[peer] = entry
-
-    class PqIdentityRefused(ValueError):
-        """A peer that authenticated with ML-DSA before did not, or used
-        another ML-DSA key, under the same Ed448 identity (audit A2).
-
-        `code` is `pq_downgrade` or `pq_key_changed`. Either is what an active
-        attacker able to forge Ed448 looks like, so the handshake is refused,
-        not merely flagged: the Ed448 fingerprint the user checks would match.
-        """
-
-        def __init__(self, peer: str, code: str):
-            self.peer = peer
-            self.code = code
-            what = ("did not authenticate with its post-quantum key"
-                    if code == "pq_downgrade" else "used a different post-quantum key")
-            super().__init__(
-                f"{peer } {what } under an identity that has used one before. "
-                "Handshake refused. If the contact reinstalled or went back to "
-                "an older version, confirm with them and reset trust for them.")
-
-    def check_or_pin_pq(self, peer: str, identity_pub: bytes,
-                        mldsa_pub: Optional[bytes], pq_auth: bool) -> None:
-        """Pin a peer's ML-DSA key on its first v2 handshake; refuse a later
-        handshake under the same Ed448 identity that drops it or changes it.
-
-        Keyed by the Ed448 identity: a peer with a new identity is the ordinary
-        fingerprint change (check_or_pin) and gets a new ML-DSA pin from its
-        next v2 handshake. Only a key that signed a v2 handshake is pinned; a
-        v1 peer's key is made per handshake and pins nothing.
-        """
-        if not peer or not identity_pub:
-            raise ValueError("Peer and identity cannot be empty")
-        ident = hashlib.sha3_256(bytes(identity_pub)).hexdigest()
-        key = hashlib.sha3_256(bytes(mldsa_pub)).hexdigest() if (pq_auth and mldsa_pub) else None
-        with self._lock:
-            if self._unsaved:
-                self._save()                 # P1: a pin made but not kept yet
-            entry = self._db.get(peer) or {}
-            pin = entry.get("pq") or {}
-            same_identity = hmac.compare_digest(pin.get("identity", "").encode(), ident.encode())
-            if not pin or not same_identity:
-                if key is not None:
-                    entry = dict(entry)
-                    entry["pq"] = {"identity": ident, "mldsa": key}
-                    self._db[peer] = entry
-                    self._save()
-                return
-            if key is None:
-                raise TrustDatabase.PqIdentityRefused(peer, "pq_downgrade")
-            if not hmac.compare_digest(pin.get("mldsa", "").encode(), key.encode()):
-                raise TrustDatabase.PqIdentityRefused(peer, "pq_key_changed")
+        """Write the fingerprint pin. A v2 entry's ML-DSA pin (`pq`) is not
+        carried over: protocol v3 has no ML-DSA key to pin, and the pin was
+        itself a record of whom this account talked to under which key."""
+        self._db[peer] = {"fingerprint": fingerprint, "trusted": trusted}
 
     def accept_new_key(self, peer: str, fingerprint: str) -> None:
         """Reset trust after a changed key was checked (P1): pin [fingerprint]
-        in place of the old pin, unconfirmed, keeping the ML-DSA pin the
-        same handshake made under the new identity, so neither half is left
-        for the next handshake to fill."""
+        in place of the old pin, unconfirmed."""
         if not peer or not fingerprint:
             raise ValueError("Peer and fingerprint cannot be empty")
         with self._lock:
@@ -4497,17 +4311,6 @@ class EnhancedOTRSession(SessionSmpMixin):
             pass
 
 
-def _ephemeral_mldsa_identity() -> Optional["MLDSA87Auth"]:
-    """One ML-DSA key for an ephemeral identity's lifetime, like its Ed448
-    key: per process, not per handshake, so a peer's pin holds for the run."""
-    if not MLDSA87_AVAILABLE:
-        return None
-    try:
-        return MLDSA87Auth()
-    except Exception:
-        return None
-
-
 def _note_pq_refusal(manager, peer: str, code: str, detail: str) -> bool:
     manager.__dict__.setdefault("pq_refusals", {})[peer] = code
     tracer = getattr(manager, "tracer", None)
@@ -4517,23 +4320,54 @@ def _note_pq_refusal(manager, peer: str, code: str, detail: str) -> bool:
 
 
 def _refuse_old_protocol(manager, peer: str, dake) -> bool:
-    """Refuse a peer whose signed profile lacks either v2 capability.
+    """Refuse a peer whose signed profile lacks the v2 ratchet or the v3
+    deniable handshake (a v2 build, which signs with ML-DSA-87).
 
     Checked by the responder on DAKE1, before it answers, and by the initiator
     on DAKE2, before anything is encrypted. The profile is signed and in the
-    transcript, so what it lists is what the peer runs.
+    transcript, so what it lists is what the peer runs. True means refused:
+    the caller abandons the handshake, and the code is kept for
+    `take_pq_refusal` so the app can say why.
     """
     config = getattr(manager, "config", None)
     if not getattr(config, "require_pq_v2", True):
         return False
     versions = getattr(getattr(dake, "remote_profile", None), "versions", None) or ()
-    needed = (OTRConstants.PQ_RATCHET_VERSION, OTRConstants.PQ_AUTH_VERSION)
+    needed = (OTRConstants.PQ_RATCHET_VERSION, OTRConstants.DENIABLE_VERSION)
     if all(v in versions for v in needed):
         return False
     return _note_pq_refusal(
-        manager, peer, "pq_v2_required",
+        manager, peer, "old_protocol",
         f"peer lists versions {list (versions )}; this build requires "
-        f"{[hex (v ) for v in needed ]} (A1, A2 fixed). Connection refused.")
+        f"{[hex (v ) for v in needed ]} (protocol v3). Connection refused.")
+
+
+def _note_old_protocol_shape(manager, peer: str, wire: str) -> bool:
+    """A DAKE1 or DAKE2 the Rust core refused: if the profile in it lists
+    v2's 0x51 and not DENIABLE_VERSION, say why (`old_protocol`).
+
+    A v2 build sends an ML-DSA-87 key (DAKE1) or key and signature (DAKE2)
+    after the profile, which v3 refuses by length before reading anything
+    else, so `_refuse_old_protocol` never sees it. ADVISORY ONLY: the message
+    is refused either way, and the versions read here are not authenticated;
+    this decides nothing, it lets the app name the likely reason -- a contact
+    still on a build before v3. Returns whether it noted one.
+    """
+    try:
+        raw = _safe_b64decode(wire[7:].strip()) if wire.startswith("?OTRv4 ") else b""
+    except Exception:
+        return False
+    types = (OTRConstants.MESSAGE_TYPE_DAKE1, OTRConstants.MESSAGE_TYPE_DAKE2)
+    off = 1 + 56 + 1568          # type | X448 | ML-KEM key or ciphertext
+    if len(raw) < off + 2 or raw[0] not in types:
+        return False
+    versions = raw[off + 2:off + 2 + min(raw[off + 1], 8)]
+    if 0x51 not in versions or OTRConstants.DENIABLE_VERSION in versions:
+        return False
+    return _note_pq_refusal(
+        manager, peer, "old_protocol",
+        "refused as malformed; its profile lists v2 (0x51), not v3 (0x52). "
+        "Unauthenticated: the reason shown, not a decision.")
 
 
 def _open_trust_db(config) -> "TrustDatabase":
@@ -4555,26 +4389,6 @@ def _open_trust_db(config) -> "TrustDatabase":
         config.trust_dek_path, legacy_path=config.trust_db_path,
         read_legacy=lambda path: TrustDatabase(path, persistent=config.persist_trust)._db))
     return db
-
-
-def _refuse_pq_identity(manager, peer: str, dake) -> bool:
-    """A2: the version policy, then the peer's ML-DSA pin, once its DAKE
-    message has verified.
-
-    True means refused: the caller abandons the handshake, and the code is
-    kept for `take_pq_refusal` so the app can say why.
-    """
-    if _refuse_old_protocol(manager, peer, dake):
-        return True
-    trust = getattr(manager, "trust_db", None)
-    identity = getattr(dake, "remote_identity_pub_bytes", None)
-    if trust is None or not identity:
-        return False
-    try:
-        trust.check_or_pin_pq(peer, identity, dake.verified_peer_mldsa_pub, dake.pq_auth)
-    except TrustDatabase.PqIdentityRefused as refused:
-        return _note_pq_refusal(manager, peer, refused.code, str(refused))
-    return False
 
 
 class SessionManager:
@@ -4635,20 +4449,15 @@ class SessionManager:
         exists to report.
         """
         if not self.config.persist_identity:
-            profile = ClientProfile()
-            profile.mldsa_identity = _ephemeral_mldsa_identity()
-            return profile
+            return ClientProfile()
 
         # Imported here, not at module scope: the IRC client must never load
         # the persistence machinery at all, and an import that only happens on
         # the opted-in path makes that checkable rather than a promise.
-        from otrv4plus_identity import (load_or_create_identity, load_or_create_mldsa,
-                                        IdentityUnavailable)
+        from otrv4plus_identity import load_or_create_identity, IdentityUnavailable
 
         try:
             identity, prekey, _pub = load_or_create_identity(
-                self.config.identity_path, self.config.identity_dek_path)
-            mldsa = load_or_create_mldsa(
                 self.config.identity_path, self.config.identity_dek_path)
         except IdentityUnavailable:
             self._trace_identity("FAILED",
@@ -4657,9 +4466,7 @@ class SessionManager:
 
         self.identity_is_persistent = True
         self._trace_identity("READY", "persistent identity loaded")
-        profile = ClientProfile(identity_key=identity, prekey=prekey)
-        profile.mldsa_identity = MLDSA87Auth(handle=mldsa)
-        return profile
+        return ClientProfile(identity_key=identity, prekey=prekey)
 
     def _trace_identity(self, state: str, detail: str) -> None:
         """Trace without assuming this manager has a tracer (SessionManager does not)."""
@@ -4737,7 +4544,7 @@ class SessionManager:
             dake = self.pending_dakes[peer]
             try:
                 success = dake.process_dake2(dake2_msg)
-                if success and _refuse_pq_identity(self, peer, dake):
+                if success and _refuse_old_protocol(self, peer, dake):
                     del self.pending_dakes[peer]
                     return None
                 if success:
@@ -4786,9 +4593,6 @@ class SessionManager:
             dake = self.pending_dakes[peer]
             try:
                 success = dake.process_dake3(dake3_msg)
-                if success and _refuse_pq_identity(self, peer, dake):
-                    del self.pending_dakes[peer]
-                    return False
                 if success:
                     session = EnhancedOTRSession(
                         peer=peer,
@@ -5130,13 +4934,12 @@ class SessionManager:
 class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
     """Session manager with opportunistic DAKE and secure key storage."""
 
-    # The refusal checks the DAKE handlers (otrv4plus_manager_dake.py) call.
-    # Kept here, beside the trust database they consult.
+    # The version checks the DAKE handlers (otrv4plus_manager_dake.py) call.
     def _refused_old_protocol(self, peer: str, dake) -> bool:
         return _refuse_old_protocol(self, peer, dake)
 
-    def _refused_pq_identity(self, peer: str, dake) -> bool:
-        return _refuse_pq_identity(self, peer, dake)
+    def _note_old_protocol_shape(self, peer: str, wire: str) -> bool:
+        return _note_old_protocol_shape(self, peer, wire)
 
     def __init__(
         self,
@@ -5199,20 +5002,15 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         exists to report.
         """
         if not self.config.persist_identity:
-            profile = ClientProfile()
-            profile.mldsa_identity = _ephemeral_mldsa_identity()
-            return profile
+            return ClientProfile()
 
         # Imported here, not at module scope: the IRC client must never load
         # the persistence machinery at all, and an import that only happens on
         # the opted-in path makes that checkable rather than a promise.
-        from otrv4plus_identity import (load_or_create_identity, load_or_create_mldsa,
-                                        IdentityUnavailable)
+        from otrv4plus_identity import load_or_create_identity, IdentityUnavailable
 
         try:
             identity, prekey, _pub = load_or_create_identity(
-                self.config.identity_path, self.config.identity_dek_path)
-            mldsa = load_or_create_mldsa(
                 self.config.identity_path, self.config.identity_dek_path)
         except IdentityUnavailable:
             self._trace_identity("FAILED",
@@ -5221,9 +5019,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
 
         self.identity_is_persistent = True
         self._trace_identity("READY", "persistent identity loaded")
-        profile = ClientProfile(identity_key=identity, prekey=prekey)
-        profile.mldsa_identity = MLDSA87Auth(handle=mldsa)
-        return profile
+        return ClientProfile(identity_key=identity, prekey=prekey)
 
     def _trace_identity(self, state: str, detail: str) -> None:
         """Trace without assuming this manager has a tracer (SessionManager does not)."""
@@ -5810,7 +5606,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         """A new identity for the next account (F2, SPEC §3.1).
 
         For an engine whose identity is NOT persisted (Android, desktop: one
-        per process): the Ed448 and ML-DSA identity it would present next is
+        per process): the Ed448 identity and prekey it would present next are
         replaced by freshly generated ones -- by the same generation code as
         at start-up -- and the old handles are zeroized in Rust. Every
         session and handshake that used the old identity is ended first
@@ -5828,7 +5624,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             raise RuntimeError("a persisted identity is per account by its path")
         return self._replace_identity(self._build_client_profile, reason)
 
-    def adopt_identity(self, identity_key, prekey, mldsa, reason: str = "account changed") -> str:
+    def adopt_identity(self, identity_key, prekey, reason: str = "account changed") -> str:
         """F3: present [account]'s own stored identity from now on.
 
         The handles come from `otrv4plus_identity.AccountIdentities.load`:
@@ -5841,9 +5637,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             raise RuntimeError("a persisted identity is per account by its path")
 
         def stored():
-            profile = ClientProfile(identity_key=identity_key, prekey=prekey)
-            profile.mldsa_identity = MLDSA87Auth(handle=mldsa)
-            return profile
+            return ClientProfile(identity_key=identity_key, prekey=prekey)
         fingerprint = self._replace_identity(stored, reason)
         self.identity_is_persistent = True
         return fingerprint
@@ -5871,7 +5665,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             old = self.client_profile
             self.client_profile = build()
             self.identity_is_persistent = False
-            for name in ("identity_key", "prekey", "mldsa_identity"):
+            for name in ("identity_key", "prekey"):
                 handle = getattr(old, name, None)
                 if handle is not None and hasattr(handle, "zeroize"):
                     try:
@@ -5900,7 +5694,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             is told to zeroize before its Python reference is dropped: each
             ratchet (keys, DH handle, pending brace keypair), each SMP state
             machine and vault, each in-flight DAKE (ephemeral scalar, ML-KEM
-            key, ML-DSA key, any unconsumed `DakeOutput`), and the long-term
+            key, any unconsumed `DakeOutput`), and the long-term
             identity and prekey handles. Python garbage collection is not the
             wipe; it only frees wrappers around keys that are already zero.
           * NO RESURRECTION. `_wiped` is set FIRST, so a frame arriving while

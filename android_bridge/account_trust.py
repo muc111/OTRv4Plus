@@ -3,8 +3,7 @@
 """Where the apps keep each account's trust pins (P1, SPEC §4.3).
 
 The pins are what `TrustDatabase` checks every handshake against: each
-contact's Ed448 fingerprint, the ML-DSA key pinned under it (A2), and the
-user's "They match" confirmation. Kept only in memory, they were gone at the
+contact's Ed448 fingerprint and the user's "They match" confirmation. Kept only in memory, they were gone at the
 next start, and a key substituted then was taken as a first contact
 (docs/SECURITY_ISSUES.md P1). Now they are kept per account, like the
 account's identity (F3), and apart from it:

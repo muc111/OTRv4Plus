@@ -1810,9 +1810,11 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
     async def _send(self, peer: str, payload: str, message_id: str = "") -> None:
         """One stanza per fragment, through the shared wire format.
 
-        A DAKE2 is about 11.7 KB after base64 (1568 bytes of ML-KEM ciphertext,
-        a 2592-byte ML-DSA-87 public key and a 4627-byte signature), above the
-        ~8 KB that `otrv4plus_fragment.MAX_FRAGMENT` keeps I2P messages under.
+        A DAKE1 or DAKE2 is about 3.6 KB after base64 (1568 bytes of ML-KEM
+        key or ciphertext and the signed profile), and a data message carrying
+        a ratchet ML-KEM key or ciphertext is close to it; anything above the
+        ~8 KB that `otrv4plus_fragment.MAX_FRAGMENT` keeps I2P messages under
+        is split.
 
         `fragment` returns `[payload]` unchanged for anything at or below the
         threshold, so an ordinary message still goes out exactly as it did.
