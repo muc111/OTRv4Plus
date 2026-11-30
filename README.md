@@ -7,7 +7,7 @@
 <p align="center"><strong>Private chat, groups, files and voice calls over I2P, on a server you can run yourself.<br>No phone number. Android, Linux desktop and terminal.</strong></p>
 
 <p align="center">
-<code>v10.31.0 · Rust core 0.13.2 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.15.0 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
+<code>v10.32.0 · Rust core 0.14.0 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.16.0 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
 </p>
 
 OTRv4+ is an open-source, end-to-end encrypted messenger built on XMPP and the I2P network. Anyone can run the server: an ordinary Prosody XMPP server behind i2pd. The app ships pointing at a public test server (`otrv4plus.i2p`) so you can try it straight away. That is a default, not a lock-in: change one field and it talks to your own. Tor and TLS also work for chat.
@@ -19,10 +19,10 @@ Treat it as experimental. See [Security assessment and audit status](#security-a
 
 - **Your server, your rules.** Plain XMPP (Prosody) behind I2P: no company in the middle, no phone number, no account tied to who you are. The free [Prosody modules](prosody/) add sign-up limits, bans and one session per account.
 - **I2P built in.** The Android app carries its own I2P router, so there is nothing else to install. The server's location stays hidden, and so do the users'.
-- **Post-quantum by default.** 1:1 chat, encrypted groups (MLS), identity verification and voice all pair classic X448/Ed448 with ML-KEM-1024 and ML-DSA-87.
+- **Post-quantum by default.** 1:1 chat, encrypted groups (MLS), identity verification and voice all pair classic X448 with ML-KEM-1024; groups and identity verification add ML-DSA-87.
 - **Verify the person, not just the key.** Built-in SMP: two people confirm each other with a secret they agreed in person. Groups are verified the same way, by their creator.
 - **Mask your voice in calls, lock the app.** One button: your words stay clear, your voice does not sound like you (pitch and formants moved together, a new random disguise every call, done on your device); it stops recognition by ear, not a determined analyst ([docs/VOICE_MASK_CALLS.md](docs/VOICE_MASK_CALLS.md)). On Android a passphrase, with the phone's secure hardware, unlocks everything the app stores; locking signs you out and clears memory.
-- **Leaves as little behind as it can.** Messages can be made deniable afterwards (Publish Chat Keys), and Wipe & Exit destroys keys and checks the files are gone. On desktop, where a system key store is available, it deletes the master key there, so leftover files cannot be opened.
+- **Leaves as little behind as it can.** A 1:1 chat's handshake carries no long-term signature, so it is no proof that you talked; its messages' authentication keys can be published afterwards (End chat & publish keys). Group chats are signed and offer neither. Wipe & Exit destroys keys and checks the files are gone. On desktop, where a system key store is available, it deletes the master key there, so leftover files cannot be opened.
 - **Same protocol everywhere.** The Android app, the Linux desktop app and the terminal clients for Termux and Linux all talk to each other.
 
 ### Try it
@@ -86,21 +86,23 @@ on Android. Findings were fixed, each with a regression test.
 
 It has **not** had a paid independent third-party audit or a formal external
 cryptographic assessment, and that work is not equivalent to one. Known limitations:
-[docs/SECURITY_ISSUES.md](docs/SECURITY_ISSUES.md) (A1 and A2 are addressed by protocol v2,
-which both peers must run; 1:1 chats can publish the keys that authenticated their messages, a mechanism not yet independently reviewed: SPEC §5.8). The evidence, layer by layer: [SECURITY.md](SECURITY.md#security-assessment-and-audit-status); the latest claim-by-claim audit: [docs/AUDIT_CLAIM_MATRIX.md](docs/AUDIT_CLAIM_MATRIX.md).
+[docs/SECURITY_ISSUES.md](docs/SECURITY_ISSUES.md) (A1 is addressed by the v2 ratchet; since protocol v3, which both peers must run,
+the 1:1 handshake has no long-term signature and its authentication is classical, as Signal's PQXDH: SPEC §4.3, §10.1; 1:1 chats can publish the keys that authenticated their messages, a mechanism not yet independently reviewed: SPEC §5.8). The evidence, layer by layer: [SECURITY.md](SECURITY.md#security-assessment-and-audit-status); the latest claim-by-claim audit: [docs/AUDIT_CLAIM_MATRIX.md](docs/AUDIT_CLAIM_MATRIX.md).
 
 ## Cryptography
 
 Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key
-agreement, Ed448 with ML-DSA-87 for authentication, keying established
-AES-256-GCM for the message itself. Unlike the Ed448 ring signature, the
-handshake's ML-DSA-87 signatures are attributable: taking part can be proven ([SPEC §10.1](docs/SPEC.md)).
+agreement, keying established AES-256-GCM for the message itself. The
+handshake (protocol v3) has no long-term signature, so a copy proves nothing
+to anyone else; its authentication is classical, so breaking Ed448 or X448
+*during* it allows impersonation, while ML-KEM-1024 still protects recordings
+([SPEC §4.3, §10.1](docs/SPEC.md)).
 
 What actually encrypts a message, top to bottom:
 
 ```
         X448  +  ML-KEM-1024              key agreement (DAKE)
-  Ed448 ring signature  +  ML-DSA-87      authentication (ML-DSA-87 both ways)
+  Ed448 ring signature, prekey X448      authentication (deniable, classical)
                   |
                   v
       OTRv4+ double ratchet (v2)          fresh ML-KEM-1024 secrets folded into

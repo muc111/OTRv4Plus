@@ -135,4 +135,7 @@ class TestTheDesktopUsesIt:
 
 
 def test_the_desktop_build_with_the_listing_is_told_apart():
-    assert 'version = "0.15.0"' in _src("desktop", "build.gradle.kts")
+    """The listing came in 0.15.0; any later desktop build has it too."""
+    import re
+    found = re.search(r'(?m)^version = "(\d+)\.(\d+)\.(\d+)"', _src("desktop", "build.gradle.kts"))
+    assert found and tuple(int(x) for x in found.groups()) >= (0, 15, 0)

@@ -36,7 +36,7 @@ alternatives for messaging**, with different properties — see
 > [Honest caveats](#honest-caveats) are not boilerplate — read them.
 
 <p align="center">
-<code>v10.31.0 · Rust core 0.13.2 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.15.0 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
+<code>v10.32.0 · Rust core 0.14.0 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.16.0 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
 </p>
 
 ---
@@ -318,7 +318,7 @@ Implemented primitives, all inside the Rust `otrv4_core` module:
 | **ML-KEM-1024** (FIPS 203) | Post-quantum KEM — DAKE brace key, ratchet rekey, hybrid SMP binding, voice media root |
 | **Ed448** | Long-term identity signing and ClientProfile verification |
 | **Ed448 ring signatures** | Deniable authentication — the property OTR exists for |
-| **ML-DSA-87** (FIPS 204) | Post-quantum signatures, *alongside* the ring signature rather than instead of it |
+| **ML-DSA-87** (FIPS 204) | Post-quantum signatures in SMP (per run) and in group chats; not in the 1:1 handshake since protocol v3 |
 | **SHAKE-256** | Key schedule, ring-signature challenge, transcript hashing |
 | **AES-256-GCM** | Authenticated encryption of messages, voice media and at-rest stores |
 | **Argon2id** | SMP passphrase stretch on wire version 0x03, salted with the session ID and both fingerprints |
@@ -326,8 +326,9 @@ Implemented primitives, all inside the Rust `otrv4_core` module:
 Architecture:
 
 - **A DAKE** (Deniable Authenticated Key Exchange) establishes the session,
-  hybrid from the start: X448 with ML-KEM-1024 for agreement, Ed448 ring
-  signatures with ML-DSA-87 for authentication.
+  hybrid from the start: X448 with ML-KEM-1024 for agreement, an Ed448 ring
+  signature and prekey X448 for authentication -- deniable, and classical
+  (protocol v3, SPEC §4.3).
 - **A double ratchet** rotates keys per message, and (protocol v2) folds
   **fresh ML-KEM-1024 secrets** into its root key across the DH ratchet steps —
   not only at the handshake. The first DH step comes after 100 messages in one
@@ -468,17 +469,18 @@ orchestration layer. A native Android app is under construction alongside them
 ([Project status](#project-status)).
 
 Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key
-agreement, Ed448 with ML-DSA-87 for authentication, keying established
-AES-256-GCM for the message itself. The Ed448 ring signature is kept; the
-ML-DSA-87 signatures added for post-quantum authentication are attributable,
-so with protocol v2 taking part in a handshake can be proven (SPEC §10.1).
+agreement, keying AES-256-GCM for the message itself. The handshake is
+authenticated by the Ed448 ring signature and prekey X448 alone (protocol v3,
+rc.214): v2's long-term ML-DSA-87 signatures, which made taking part in a
+handshake provable, are gone. Authentication is therefore classical, as in
+Signal's PQXDH (SPEC §4.3, §10.1).
 
 What actually encrypts a message, top to bottom:
 
 ```
         X448  +  ML-KEM-1024              key agreement (DAKE)
-  Ed448 ring signature  +  ML-DSA-87      authentication: ring signature, plus
-                                          long-term ML-DSA-87 both ways (v2)
+  Ed448 ring signature, prekey X448      authentication: deniable, classical
+                                          (v3: no long-term signature)
                   |
                   v
       OTRv4+ double ratchet (v2)          fresh ML-KEM-1024 secrets folded into
@@ -494,9 +496,9 @@ What actually encrypts a message, top to bottom:
 ```
 
 Two things that chain is easy to draw wrong. **Ed448 ring signatures are not
-optional decoration** — they are OTR's deniable authentication; ML-DSA-87 is
-added alongside them, not instead of them, and since protocol v2 both sides
-sign with a long-term ML-DSA-87 key, which is attributable (SPEC §10.1). And
+optional decoration** — they are OTR's deniable authentication, and since
+protocol v3 the only signature in the handshake (v2 added long-term ML-DSA-87
+signatures, which were attributable and are removed: SPEC §10.1). And
 **the KEM is not a one-time handshake step**: in protocol v2 every sending
 chain carries an ML-KEM-1024 encapsulation key or the answer to the peer's,
 and each new secret is folded into the root key — about once per round trip,
@@ -529,9 +531,9 @@ OTRv4+ occupies a narrow niche. Here is roughly where it sits relative to other 
 | Identifier required | None (IRC nick / XMPP JID) | Phone number | None | Email/phone |
 | Transport | IRC or XMPP over I2P / Tor / TLS | Centralised servers | IRC/XMPP | Centralised homeservers |
 | Post-quantum KEM | ML-KEM-1024, in the handshake and folded into the ratchet (about every round trip after the first DH step) | ML-KEM-1024, initial handshake (PQXDH) | None | None |
-| Post-quantum signatures | ML-DSA-87 | No | No | No |
+| Post-quantum signatures | ML-DSA-87 in SMP and group chats; not in the 1:1 handshake (v3) | No | No | No |
 | Post-quantum SMP | Yes (hybrid) | N/A (no SMP) | No | No |
-| Deniable auth | Ed448 ring signatures; but the v2 ML-DSA-87 signatures make taking part provable | Yes (X3DH/PQXDH) | Yes | No |
+| Deniable auth | Ed448 ring signature, no long-term signature (v3); group chats are signed | Yes (X3DH/PQXDH) | Yes | No |
 | Network-layer anonymity | I2P (new destination per session) | No | Depends | No |
 
 **The niche:** synchronous, pseudonymous, end-to-end encrypted conversation — chat and voice — where both parties are online, no phone number or account exists, the network layer hides your IP, and Category-5 post-quantum parameters are used throughout, including the SMP identity check and the voice media key. Whether that hardening holds depends on the construction being correct, which has not been reviewed.
@@ -1677,7 +1679,7 @@ untouched. See Security fixes below for why this changed.
 
 ## Authentication
 
-Ed448 ring signatures provide deniable authentication in DAKE3. The ring signature is implemented in pure Rust using `ed448-goldilocks-plus` and `sha3` for SHAKE-256. ML-DSA-87 is appended as hybrid post-quantum auth. ClientProfile signature verification on incoming peers runs through the Rust `verify_ed448_sig` function.
+Ed448 ring signatures provide deniable authentication in DAKE3. The ring signature is implemented in pure Rust using `ed448-goldilocks-plus` and `sha3` for SHAKE-256. Since protocol v3 nothing follows it (v2 appended a long-term ML-DSA-87 signature). ClientProfile signature verification on incoming peers runs through the Rust `verify_ed448_sig` function.
 
 SMP provides out-of-band identity verification via a hybrid four-step protocol: the classical OTRv4 Schnorr ZKP over a 3072-bit safe prime runs alongside ML-KEM-1024 key encapsulation and ML-DSA-87 per-step signatures. The `pq_binding_key` derived from the KEM shared secret binds every ML-DSA-87 signature to the session. All SMP state runs in Rust with `ZeroizeOnDrop` on every exponent and key.
 

@@ -10,13 +10,13 @@ the project was on. This document exists so that cannot happen quietly again.
 
 | Track | Where | Current | Why it is separate |
 |---|---|---|---|
-| **Client** | `otrv4+.py` `VERSION`, `otrv4plus_xmpp.py` `XMPP_VERSION` | `10.31.0` | The thing a user runs and a peer must match. |
-| **Crypto core** | `Rust/Cargo.toml`, `Rust/pyproject.toml` | `0.13.2` | A crate with its own release history; it is `0.x` because its API is not stable for outside consumers. |
+| **Client** | `otrv4+.py` `VERSION`, `otrv4plus_xmpp.py` `XMPP_VERSION` | `10.32.0` | The thing a user runs and a peer must match. |
+| **Crypto core** | `Rust/Cargo.toml`, `Rust/pyproject.toml` | `0.14.0` | A crate with its own release history; it is `0.x` because its API is not stable for outside consumers. |
 | **Android app** | `android/app/build.gradle.kts` | `0.7.0-experimental.rc.N+core.<crate>` (N rises with every published APK) | An APK at an earlier maturity than the Termux client. Its own track, with the client version it embeds recorded as semver build metadata. Shown under About. |
-| **Desktop app** | `desktop/build.gradle.kts` `version` | `0.14.2` | The Compose app (Ubuntu, Debian, Qubes). Its own track from 2026-10-16; it was the core's number until then, so it starts there and installed packages still upgrade. The `.deb` (`qubes/packaging/build-desktop.sh`) and the window title read it from that one line. |
+| **Desktop app** | `desktop/build.gradle.kts` `version` | `0.16.0` | The Compose app (Ubuntu, Debian, Qubes). Its own track from 2026-10-16; it was the core's number until then, so it starts there and installed packages still upgrade. The `.deb` (`qubes/packaging/build-desktop.sh`) and the window title read it from that one line. |
 
-The README badge shows all four (`v10.31.0 · Rust core 0.13.2 · Android
-0.7.0 (pre-release) · Desktop 0.14.2 (pre-release)`), each checked against its
+The README badge shows all four (`v10.32.0 · Rust core 0.14.0 · Android
+0.7.0 (pre-release) · Desktop 0.16.0 (pre-release)`), each checked against its
 source of truth by `tests/test_readme_matches_the_code.py`. The Android entry
 carries no `rc.N`: that rises with every APK and is on the Releases page.
 
@@ -76,9 +76,11 @@ Semantic versioning, with one project-specific reading of MAJOR.
 > Both peers must run the **same** version. There is no fallback path, no
 > negotiation, and no interoperability with stock OTRv4.
 
-That policy predates this document, and since Android rc.159 it is enforced:
-a peer whose signed profile does not list both `PQ_RATCHET_VERSION` and
-`PQ_AUTH_VERSION` is refused (`pq_v2_required`), with no fallback.
+That policy predates this document, and since Android rc.159 it is enforced.
+Since rc.214 (client 10.32.0, protocol v3) a peer whose signed profile does
+not list both `PQ_RATCHET_VERSION` and `DENIABLE_VERSION` is refused
+(`old_protocol`), with no fallback: every earlier build, v2 included, is
+refused.
 `OTRConfig.require_pq_v2 = False` restores the negotiation below, for interop
 tests only. With it off: a peer
 that lists `PQ_RATCHET_VERSION` in its signed profile runs the v2 ratchet
@@ -100,7 +102,7 @@ mark a release**:
 |---|---|---|
 | `OTRConstants.PROTOCOL_VERSION` | `4` | ClientProfile / DAKE format |
 | `OTRConstants.PQ_RATCHET_VERSION` | `0x50` | capability in the profile's version list: "runs the v2 ratchet" (SPEC §5.1) |
-| `OTRConstants.PQ_AUTH_VERSION` | `0x51` | capability in the profile's version list: "authenticates with a long-term ML-DSA key both ways" (SPEC §4.3) |
+| `OTRConstants.DENIABLE_VERSION` | `0x52` | capability in the profile's version list: "the handshake carries no long-term signature" (protocol v3, SPEC §4.3). Replaced `PQ_AUTH_VERSION` `0x51` (v2: long-term ML-DSA-87 signatures both ways), which no build since rc.214 lists or accepts |
 | `OTRv4DataMessage.PROTOCOL_VERSION` | `0x0005` | data-message format (incremented by the MKmac fix) |
 | `VOICE_PROTOCOL_VERSION` | `4` | voice frame header |
 | SMP wire byte | `0x01` / `0x02` / `0x03` | classical / hybrid-PQ (SHAKE stretch) / hybrid-PQ (Argon2id stretch) |

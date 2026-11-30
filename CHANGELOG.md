@@ -4,6 +4,45 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 
 ---
 
+## Android 0.7.0-experimental.rc.214-untested — 2026-11-29 — protocol v3: a deniable handshake
+
+Client 10.32.0, Rust core 0.14.0, desktop 0.16.0. The last build tested on
+devices is rc.194; this one builds on rc.207 to rc.213, none of them tested
+yet. **A clean break: this version talks only to this version or newer.**
+Update both phones (and any desktop or terminal client) together.
+
+- **Starting a 1:1 chat no longer proves you talked.** Until now the
+  handshake was signed with each side's long-term ML-DSA-87 (post-quantum)
+  key, so anyone given a copy of it could check that the two of you had
+  talked. Those signatures are gone (protocol v3). What authenticates the
+  handshake now is a ring signature your contact could equally have made
+  and a key check only the two of you can do, so a copy proves nothing to
+  anyone else. Messages were already authenticated only by keys both sides
+  hold, and "End chat & publish keys" still publishes those.
+- **The price, stated plainly:** checking who is on the other end is
+  classical again (Ed448, X448), as in Signal's handshake. Someone who can
+  break those *while you are connecting* -- which needs a large quantum
+  computer -- could pose as your contact. Recorded chats stay protected
+  against a future quantum computer: ML-KEM-1024 still goes into every
+  session key and keeps refreshing them. Comparing fingerprints and the
+  shared-secret check (SMP, still post-quantum) catch an impostor.
+- **Older apps are refused, with a reason.** A contact on an earlier build
+  gets "their app runs an older version of the protocol" instead of a chat
+  that never connects; there is no fallback to the signed handshake.
+- **Group chats: "Publish Group Keys" is removed** (owner: 1:1 chats are
+  deniable, group chats are not). The group header now says a group's
+  messages are signed by their sender, so unlike a 1:1 chat it is not
+  deniable. The automatic retirement of old group signing keys is
+  unchanged, and if a member on an older build still uses the button, their
+  history clearing is honoured as before.
+- **No long-term ML-DSA key any more.** None is made, loaded or pinned. One
+  an earlier build stored is left where it is, not read; Wipe & Exit still
+  removes it with everything else. Contact pins are the fingerprint alone.
+- For reviewers: SPEC §4.1-§4.3 and §10.1, docs/DENIABILITY_LAYERS.md (row
+  V3), docs/SECURITY_ISSUES.md A2 (open, by decision). Tests:
+  `dake::deniable_handshake_tests`, `ring_sig::deniability` (the responder
+  can make the initiator's DAKE3), `tests/test_deniable_handshake_v3.py`.
+
 ## Android 0.7.0-experimental.rc.213-untested — 2026-11-29 — on `dev`, not yet tested
 
 The last build tested on devices is rc.194; rc.207 to rc.212 are not yet
