@@ -362,30 +362,51 @@ P2's double step, and a dev phone cannot follow it (matrix row 3.10).
     `basis=pinned`. On T: the same file broken, T stops at start with the
     file named and the router is not asked (no SAM session in its log).
 
-**Group keys wait for every member (F4 containment).** A key is published
-only once every other member's app has confirmed it has the new one (SPEC
-§10, requirement 11). Before this, a member still on the old key would have
-accepted a message signed with a published key. Three devices on the dev
-build in one secure group: A (creator), B and the laptop D. What shows a
-publication on a device: A's Debug trace gains a `keys_published_ours` line,
-and the button is offered again.
+**Protocol v3 (rc.214): the deniable handshake, a clean break.** The
+handshake no longer carries long-term ML-DSA-87 signatures, and a build
+before rc.214 is refused. Devices: A and B on rc.214, the laptop D on
+desktop 0.16.0, T a terminal client on 10.32.0, and one device O still on
+rc.213 or earlier.
 
-12a. **Published at once when everyone is there.** On A: Publish Group
-    Keys…, confirm. **Pass:** within a few seconds A's trace shows
-    `keys_published_ours`, and the button reads "Publish Group Keys…"; B
-    and D show nothing as a message.
-12b. **Held while a member is offline.** B to airplane mode. On A: Publish
-    Group Keys…, confirm. **Pass:** the button is greyed out and reads
-    "Publishing keys: waiting for 1 member", and the line under it names B.
-    Wait 15 minutes (past the 10-minute delay): still waiting, and no new
-    `keys_published_ours` line in A's trace.
+V1. **New talks to new.** A and B, D and T: open a chat each way. **Pass:**
+    each connects as before and messages arrive both ways; SMP completes
+    (it still uses ML-KEM-1024 and ML-DSA-87). T prints "ENCRYPTED (X448 +
+    ML-KEM-1024, deniable handshake)".
+V2. **Contacts verified before stay verified.** On A, a contact already
+    marked "They match" before the update. **Pass:** the same fingerprint,
+    still confirmed, and no "key has changed" warning.
+V3. **Old is refused, with a reason.** A opens a chat with O, then O opens
+    one with A. **Pass:** A shows "Encryption with this contact was refused:
+    their app runs an older version of the protocol. Both of you need this
+    version or newer." No chat connects, and a message typed on A waits (it
+    is never sent unencrypted). T with O: T prints "HANDSHAKE REFUSED
+    (old_protocol)".
+V4. **No group key button.** Open a secure group on A and on D. **Pass:**
+    no "Publish Group Keys…" anywhere; the header says "Each message is
+    signed by its sender, so unlike a one-to-one chat it is not deniable."
+    "End chat & publish keys…" is still offered in a 1:1 chat.
+
+**Group keys wait for every member (F4 containment).** Retired group keys
+are still published automatically, about 10 minutes after each automatic
+key change (every 50 messages or 30 minutes), and only once every other
+member's app has confirmed it has the new one (SPEC §10, requirement 11).
+There is no button for it since rc.214. Three devices on the dev build in
+one secure group: A (creator), B and the laptop D. What shows a
+publication: A's Debug trace gains a `keys_published_ours` line.
+
+12a. **Published after the delay when everyone is there.** A sends 50 lines
+    in the group (an automatic key change), then wait 15 minutes with the
+    apps open. **Pass:** A's trace shows `keys_published_ours`; B and D show
+    nothing as a message, and their history is untouched.
+12b. **Held while a member is offline.** B to airplane mode. A sends 50
+    lines, then wait 15 minutes. **Pass:** no new `keys_published_ours` line
+    in A's trace.
 12c. **Released when the member is back.** B back online, app open.
-    **Pass:** within a minute A's trace shows `keys_published_ours` and the
-    button reads "Publish Group Keys…" again. The group carries on: each of
-    A, B and D sends a line and every line arrives on the others.
+    **Pass:** within a minute A's trace shows `keys_published_ours`. The
+    group carries on: each of A, B and D sends a line and every line
+    arrives on the others.
 12d. **The wait survives a restart.** Repeat 12b, then force-stop A and
-    reopen it before B comes back. **Pass:** still "waiting for 1 member"
-    naming B; then 12c's pass when B returns.
+    reopen it before B comes back. **Pass:** 12c's pass when B returns.
 
 **Long sessions (P2).** Measured triggers on the engine before the fix
 (`test_the_boundary_is_the_101st_message_after_a_dh_round_trip`): after a
@@ -422,7 +443,7 @@ same. Nothing here expects it on disk: if it were, that would reverse a
 privacy decision (a record of whom a chat was published with) and is a
 finding, not a test step.
 
-**Both copies go (2026-10-27).** On the button only.
+**Both copies go (2026-10-27).** On the 1:1 button only.
 
 14a. **A chat.** A and B (phone and laptop) exchange a few lines. On A: End
     chat & publish keys…, confirm. **Pass:** on A, the chat shows one line
@@ -434,15 +455,10 @@ finding, not a test step.
     same.
 14b. **Sign-out clears nothing.** Exchange lines again, sign out on A and
     back in. **Pass:** both keep their history; no such line.
-14c. **A group.** In a group with A, B and D: Publish Group Keys… on A.
-    **Pass:** once the keys go (12a's `keys_published_ours`), A, B and D
-    each show one line ("You published your group keys…" on A, "<A>
-    published their group keys…" on B and D) and the group's earlier
-    messages are gone on all three. An automatic rotation (wait past it)
-    clears nothing.
-14d. **The terminal.** With T in the chat or group: T prints the line
-    ("chose to end this chat and publish its keys", "published their group
-    keys") and nothing else changes on T.
+14c. **A group.** There is nothing to press (V4). An automatic rotation
+    (12a) clears nothing on A, B or D.
+14d. **The terminal.** With T in the chat: T prints "chose to end this chat
+    and publish its keys" and nothing else changes on T.
 
 15. **Offline, then back.** In A's chat with B, turn A's network off,
     End chat & publish keys…, confirm. Turn the network on without closing the

@@ -60,12 +60,18 @@ as proof of security.
 ### Protocol security
 
 OTRv4+ is a protocol implementation under active development with a hybrid
-post-quantum design. Protocol v2 (Android rc.159, required of both peers;
-an older peer is refused) addresses the two design findings that needed a
-protocol change: A1 (fresh ML-KEM secrets are now folded into the ratchet's
-root key) and A2 (both sides now authenticate with a long-term ML-DSA-87 key,
-pinned per contact across restarts, docs/SECURITY_ISSUES.md P1). Its cost: the ML-DSA-87 signatures are attributable, so
-taking part in a conversation can be proven (SPEC §10.1). See
+post-quantum design. Protocol v2 (Android rc.159) folded fresh ML-KEM secrets
+into the ratchet's root key (A1) and authenticated both sides with long-term
+ML-DSA-87 signatures (A2), whose cost was that taking part in a conversation
+could be proven. **Protocol v3** (Android rc.214, client 10.32.0, required of
+both peers; every older peer is refused) keeps the v2 ratchet and removes
+those signatures: the handshake is authenticated by the deniable Ed448 ring
+signature and prekey X448 alone, so a transcript proves nothing to anyone
+else. Its cost: authentication is classical again (an attacker who breaks
+Ed448 or X448 *during* a handshake can impersonate), as in Signal's PQXDH;
+ML-KEM-1024 still protects recorded traffic. Fingerprints are pinned per
+contact across restarts (docs/SECURITY_ISSUES.md P1); SMP verifies the
+person. Group chats are signed and are not deniable. See SPEC §4.3, §10.1,
 [docs/SECURITY_ISSUES.md](docs/SECURITY_ISSUES.md) and [docs/SPEC.md](docs/SPEC.md).
 
 **Security status: extensively tested and hardened through developer-led and
@@ -78,7 +84,7 @@ AI-assisted analysis, but not independently audited.**
 | Passive network eavesdropper | TLS 1.3 transport (when used over plain IRC), or I2P / Tor onion routing |
 | Active MITM at first contact | Hybrid PQC SMP zero-knowledge proof out-of-band (user types same secret on both sides); classical Schnorr ZKP wrapped in ML-KEM-1024 + ML-DSA-87 binding |
 | Long-term key compromise after the fact | Per-message forward secrecy via double ratchet; PCS via the DH ratchet: the first step at the 100-message / 24-hour boundary, then a step with each reply under a new key (one send step per remote key: docs/SECURITY_ISSUES.md P2) |
-| Future quantum adversary recording today | ML-KEM-1024 hybrid in DAKE; ML-DSA-87 hybrid signatures; hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 binding the identity proof) |
+| Future quantum adversary recording today | ML-KEM-1024 hybrid in DAKE and ratchet; hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 binding the identity proof). Not covered: a quantum adversary active *during* a handshake, which v3 authenticates classically (SPEC §10.1) |
 | Python heap inspection (post-exploitation) | Long-term private bytes live inside Rust `SecretBytes<N>` (ZeroizeOnDrop); session keys move Rust-to-Rust via the `DakeOutput` opaque handle. Voice too since v10.13.2: the epoch root, media keys and X448 scalar are Rust-owned with no accessor. Still Python-side: the voice ML-KEM decapsulation key (caveat 11) and the at-rest key-encryption key, which the storage provider hands down to Rust (docs/SECURITY_ISSUES.md B1-seed). |
 | AES-GCM nonce reuse | Counter-based nonce per ratchet step, KDF-derived; nonce never reused across messages. For voice the nonce is `epoch ‖ counter`, derived from authenticated header fields and never transmitted |
 | Recording a voice call for later quantum decryption | Voice media root requires **both** X448 and ML-KEM-1024; neither alone suffices |
@@ -548,7 +554,7 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
 6. **Single-author project, AI-assisted.** Each release is live-tested between two I2P peers but has not been reviewed by another human cryptographer. Use as a research prototype.
 
-7. **No interop with stock OTRv4.** Wire-incompatible with `pidgin-otr4`, CoyIM, and similar implementations due to ML-DSA-87, ML-KEM-1024, and SHAKE-256 OTRv4+ additions.
+7. **No interop with stock OTRv4.** Wire-incompatible with `pidgin-otr4`, CoyIM, and similar implementations due to ML-KEM-1024, SHAKE-256 and the other OTRv4+ additions.
 
 5b. **XMPP has a persistent identity and pinned trust; IRC has neither (v10.12.0).**  The two protocols were treated identically until v10.12.0 and should not have been.  A JID is a durable name, so an identity that changed under it every launch made a changed fingerprint carry no information — and because both protocols shared `~/.otrv4plus/trust.json`, `add_trust` raised `FingerprintMismatchError` on the *second* session with any peer, so every ordinary reconnect printed "This may indicate a MITM attack".  A warning shown every time is a warning that will be ignored the once it matters.
 

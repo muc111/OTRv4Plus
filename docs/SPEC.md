@@ -1,6 +1,6 @@
 # OTRv4+ Protocol Specification
 
-**Version:** 10.31.0
+**Version:** 10.32.0
 **Status:** Draft / Research Prototype
 **Repository:** github.com/muc111/OTRv4Plus
 
@@ -37,7 +37,9 @@ extensions defined here are:
 1. ML-KEM-1024 (FIPS 203) encapsulation key transport in the DAKE.
 2. ML-KEM-1024 brace-key contribution to session key derivation.
 3. ML-KEM-1024 brace-key rotation in the Double Ratchet.
-4. ML-DSA-87 (FIPS 204) hybrid signatures in DAKE3.
+4. No long-term signature in the DAKE (protocol v3, §4.3): the handshake is
+   authenticated by a deniable Ed448 ring signature and prekey DH alone.
+   (v2 added ML-DSA-87 signatures under long-term keys; removed in rc.214.)
 5. Hybrid post-quantum Socialist Millionaire Protocol (SMP) using ML-KEM-1024
    and ML-DSA-87 wrapping the classical Schnorr ZKP.
 6. An encrypted voice protocol (§9), keyed by a hybrid X448 + ML-KEM-1024
@@ -127,7 +129,7 @@ underlying OTRv4 KDF construction. The OTRv4+ extensions are distinguished by
 | SHARED_SECRET | 0x03 | Mixed shared secret |
 | AUTH_R_MAC | 0x04 | DAKE2 Auth-R MAC |
 | AUTH_I_MSG | 0x05 | DAKE3 Auth-I |
-| AUTH_R_PQ_MSG | 0x06 | v2 DAKE2: the message the responder's ML-DSA-87 signature covers (§4.3) |
+| AUTH_R_PQ_MSG | 0x06 | Reserved: v2 DAKE2, the message the responder's ML-DSA-87 signature covered. Unused since v3 (§4.3) |
 | ROOT_KEY | 0x11 | Ratchet root key |
 | CHAIN_KEY | 0x12 | Ratchet chain key advance |
 | MESSAGE_KEY | 0x13 | Per-message key |
@@ -224,17 +226,18 @@ cause the message to be rejected.
 The ClientProfile travels in DAKE1 in a message body the XMPP server relays,
 so the identity key in it is visible to the server and to every peer. An
 identity MUST therefore belong to exactly one account: two accounts presenting
-the same Ed448 or ML-DSA identity key can be linked by anyone who sees a DAKE
+the same Ed448 identity key can be linked by anyone who sees a DAKE
 from each. The fingerprint stays `SHA3-512(Ed448 identity public key)`, a
 public value; it is not re-derived from the account name, because a derived
 display value would change only what people compare, not the key on the wire.
 Nor is the key derived from the account name and a device value: a private
 key computed from inputs that are not secret belongs to whoever learns them.
 
-Each account's identity is random (Ed448, its X448 prekey and ML-DSA-87, from
-the usual Rust generation code), created on the account's first sign-in on an
-install, and kept in two sealed records named `identity.<h>.sealed` and
-`identity.<h>.sealed.mldsa`, with
+Each account's identity is random (Ed448 and its X448 prekey, from the usual
+Rust generation code), created on the account's first sign-in on an install,
+and kept in one sealed record named `identity.<h>.sealed` (a v2 build also
+kept `identity.<h>.sealed.mldsa`; v3 neither reads nor removes it, and Wipe &
+Exit removes it with the rest), with
 `h = hex(SHA3-256("OTRv4+ identity record v1" || 0x00 || lowercase bare JID))[0..32]`
 so no name contains the JID. Records are sealed and opened inside Rust under
 the install's key file (`FileDek`, 0600); only ciphertext reaches Python.
@@ -281,7 +284,7 @@ Message type bytes:
 
 ### 4.1 DAKE1 (Identity Message)
 
-Sent by the initiator. Wire layout:
+Sent by the initiator. Wire layout (protocol v3):
 
 ```
 Offset    Size      Field
@@ -290,19 +293,14 @@ Offset    Size      Field
 1         56        initiator X448 ephemeral public key
 57        1568      initiator ML-KEM-1024 encapsulation key (ek)
 1625      237+V     initiator ClientProfile
-1625+P    2592      [OPTIONAL] initiator ML-DSA-87 public key
 ```
 
-Where `P = 237 + V` is the ClientProfile size.
-
-The ML-DSA-87 public key is OPTIONAL and is present if and only if the remaining
-bytes after the ClientProfile equal exactly 2592. An implementation determines
-presence by checking whether `(total_length - offset_after_profile) >= 2592`.
-
-**Minimum DAKE1 size:** `1 + 56 + 1568 + 3 = 1628` bytes (the `+3` is the minimum
-parseable profile header before length validation). A conforming DAKE1 with a
-single-version profile and ML-DSA public key is
-`1 + 56 + 1568 + 238 + 2592 = 4455` bytes.
+Where `P = 237 + V` is the ClientProfile size. Nothing follows the profile: a
+DAKE1 is exactly `1 + 56 + 1568 + P` bytes, and a receiver MUST refuse any
+other length. (v2 followed the profile with a flag byte and an ML-DSA-87
+public key; such a DAKE1 is refused by its length.) With the three-version
+profile of this release (`V = 3`), a DAKE1 is `1 + 56 + 1568 + 240 = 1865`
+bytes.
 
 ### 4.2 DAKE2 (Auth-R Message)
 
@@ -316,10 +314,11 @@ Offset    Size      Field
 57        1568      ML-KEM-1024 ciphertext (ct), encapsulated to
                     the initiator's ek from DAKE1
 1625      237+V     responder ClientProfile
-1625+P    2592      [OPTIONAL] responder ML-DSA-87 public key
-...       4627      [v2 only, see §4.3] responder ML-DSA-87 signature
-...       64        MAC (HMAC-SHA3-512), see §4.2.1
+1625+P    64        MAC (HMAC-SHA3-512), see §4.2.1
 ```
+
+Exactly the profile and then the MAC: a receiver MUST refuse anything between
+them (v2 put an ML-DSA-87 key and signature there).
 
 #### 4.2.1 DAKE2 MAC
 
@@ -327,15 +326,15 @@ The MAC is computed over the **entire wire body** preceding the MAC field:
 
 ```
 wire_body = message_type || responder_X448_pub || ct || ClientProfile
-            [ || responder_ML-DSA-87_pub [ || responder_ML-DSA-87_sig ] ]
 mac_key   = KDF_1(0x15, mixed_secret, 64)       // DAKE_MAC_KEY
 MAC       = HMAC-SHA3-512(mac_key, wire_body)
 ```
 
-The MAC covers the message type byte and the optional ML-DSA public key if
-present. The receiver MUST compute the MAC over `data[0..offset_of_mac]` and
-compare using a constant-time equality function. A MAC mismatch MUST abort the
-handshake.
+The receiver MUST compute the MAC over `data[0..offset_of_mac]` and compare
+using a constant-time equality function. A MAC mismatch MUST abort the
+handshake. `mixed_secret` includes `dh3`, which needs the private half of the
+prekey in the responder's signed profile (§4.4): a valid MAC is what
+authenticates the responder.
 
 ### 4.3 DAKE3 (Auth-I Message)
 
@@ -345,70 +344,54 @@ Sent by the initiator after processing DAKE2. Wire layout:
 Offset    Size      Field
 --------  --------  ------------------------------------------
 0         1         message_type = 0x37
-1         228       Ed448 ring signature (sigma)
-229       1         ML-DSA flag: 0x01 = present, 0x00 = absent
-230       4627      [present iff flag==0x01] ML-DSA-87 signature
+1         228       Ed448 ring signature (sigma), §4.5
 ```
 
-A DAKE3 with the ML-DSA signature present is
-`1 + 228 + 1 + 4627 = 4857` bytes. Without it, `1 + 228 + 1 = 230` bytes.
+A DAKE3 is exactly `1 + 228 = 229` bytes, and a receiver MUST refuse any
+other length (v2 followed sigma with an ML-DSA flag and, when set, a 4627-byte
+signature).
 
-When the flag is `0x01`, the receiver MUST verify **both** the Ed448 ring
-signature and the ML-DSA-87 signature. Both MUST verify for the handshake to
-succeed (hybrid authentication).
+**v3: no long-term signature in the handshake (rc.214).** When both signed
+ClientProfiles list `DENIABLE_VERSION` (`0x52`):
 
-**v1: scope of the post-quantum authentication (audit 2026-09, A2).** Between
-peers that do not both list `PQ_AUTH_VERSION`, the ML-DSA-87 signature
-authenticates the *initiator only*, under a key made for that handshake, and
-only when that key was committed in DAKE1. DAKE1 is unauthenticated, so an
-active adversary who can also forge Ed448 (a quantum adversary) can remove the
-commitment and forge the ring signature; the responder never signs with ML-DSA.
-Against such an adversary a v1 handshake provides post-quantum
-*confidentiality* (§4.4) but not post-quantum *authentication*.
+1. No message of the handshake carries an ML-DSA key or signature, and no
+   party has a long-term ML-DSA key. The initiator is authenticated by the
+   ring signature in DAKE3 and by `dh2` (its prekey); the responder by the
+   DAKE2 MAC, through `dh3` (its prekey). Both prekeys are in profiles signed
+   by the Ed448 identity keys.
+2. Neither authentication is transferable. The ring signature verifies under
+   the pair of identity keys and either holder can produce it
+   (`ring_sig::deniability`); the MAC is keyed by a secret both parties hold.
+   A transcript shows a third party nothing that the other party could not
+   have made alone: the handshake no longer proves *that two identities
+   talked*. Signed profiles prove only that an identity published a profile,
+   as in OTRv4.
+3. ML-KEM-1024 still enters the key derivation (§4.4), so the session keys
+   resist an adversary who records the handshake now and breaks X448 later.
+4. **What v3 gives up** (stated in §10.1): authentication is classical. An
+   adversary able to forge Ed448 or break X448 *during* the handshake (an
+   active quantum adversary) can impersonate either party. This is the posture
+   of Signal's PQXDH. v2's ML-DSA-87 signatures resisted that, at the cost of
+   participation deniability; the owner chose deniability (2026-11-29).
+5. **Pins** are the peer's Ed448 fingerprint alone. v2's ML-DSA pin (`pq`) is
+   neither checked nor carried forward. Pins outlive a run of the client:
+   the terminal client keeps them sealed in a file of its own; the Android and
+   desktop apps keep them per account, sealed in a store of their own, and
+   check the fingerprint pin when a session comes up: a changed key is
+   reported (FINGERPRINT_MISMATCH) and never auto-accepted
+   (docs/SECURITY_ISSUES.md P1). An Android device without a working Keystore
+   keeps them for one run. Resetting trust for the peer clears the pin; in the
+   apps, if the open session is the one whose key changed, its key is pinned in
+   place of the old one instead.
 
-**v2: post-quantum authentication both ways.** When both signed ClientProfiles
-list `PQ_AUTH_VERSION` (`0x51`):
-
-1. Each party uses one **long-term** ML-DSA-87 key per identity, created once
-   and stored sealed beside the Ed448 identity (or, for an ephemeral identity,
-   one per run), never one per handshake.
-2. The initiator MUST commit its ML-DSA key in DAKE1 (flag `0x01`); a
-   responder refuses a DAKE1 without it.
-3. The responder MUST send its ML-DSA key and a signature in DAKE2, after the
-   key and before the MAC (§4.2), over
-   ```
-   KDF_1(0x06, DAKE1 || dake2_wire_body_up_to_the_signature, 64)   // AUTH_R_PQ_MSG
-   ```
-   The initiator refuses a DAKE2 without exactly a key and a signature there,
-   and verifies the signature after the MAC.
-4. DAKE3 then carries the initiator's ML-DSA signature (above), as before;
-   with v2 it is mandatory.
-5. **Pinning.** Each side pins the other's ML-DSA key on the first v2
-   handshake, keyed by the peer and its Ed448 identity. A later handshake under
-   the **same** Ed448 identity that does not authenticate with ML-DSA
-   (`pq_downgrade`) or uses another ML-DSA key (`pq_key_changed`) is refused:
-   in exactly that attack the Ed448 fingerprint a user would compare matches. A
-   new Ed448 identity is the ordinary fingerprint change and is re-pinned by
-   its next v2 handshake. Resetting trust for the peer clears the pin; in the
-   apps, if the open session is the one whose key changed, its keys (both
-   halves) are pinned in place of the old ones instead. Pins
-   outlive a run of the client. The terminal client keeps them sealed in a
-   file of its own;
-   the Android and desktop apps keep them per account, sealed in a store of
-   their own, and check the fingerprint pin when a session comes up: a
-   changed key is reported (FINGERPRINT_MISMATCH) and never auto-accepted
-   (docs/SECURITY_ISSUES.md P1). An Android device without a working
-   Keystore keeps them for one run.
-
-**Policy.** By default an implementation refuses a peer whose profile lacks
-`0x50` or `0x51` (`pq_v2_required`): the responder before answering DAKE1, the
-initiator before sending DAKE3. There is no fallback to v1 authentication or
-the v1 ratchet. Pinning (5) also holds where that policy is relaxed.
-
-The negotiation byte sits in the signed profile and cannot be removed by an
-attacker who cannot forge Ed448. One who can is the case pinning exists for:
-it works for contacts seen under v2 before, not on first contact, as any
-trust-on-first-use does. The ML-DSA signatures are attributable (§10.1).
+**Policy: a clean break.** An implementation refuses a peer whose profile lacks
+`0x50` (the v2 ratchet, §5) or `0x52` (`old_protocol`): the responder before
+answering DAKE1, the initiator before sending DAKE3. A v2 build (`0x50`,
+`0x51`) is refused; there is no fallback to the signed handshake or to the v1
+ratchet. A v2 DAKE1 or DAKE2 is already refused by its length (§4.1, §4.2);
+an implementation MAY then read the unauthenticated version list to tell the
+user why, but MUST NOT decide anything on it. The negotiation byte sits in the
+signed profile and cannot be removed by an attacker who cannot forge Ed448.
 
 ### 4.4 Session Key Derivation
 
@@ -497,10 +480,9 @@ however, place the two identity keys in the **same order** in the challenge hash
 The reference implementation fixes this order, and a conforming implementation MUST
 match it.
 
-**ML-DSA-87 over the transcript.** When the DAKE3 ML-DSA flag is `0x01`, the
-ML-DSA-87 signature is computed over the same transcript `t` and MUST also verify
-for the handshake to succeed. Unlike the ring signature, the ML-DSA-87 signature
-is attributable and therefore not deniable (§10.1).
+**Nothing else signs the transcript** (v3). v2 also signed it with each side's
+long-term ML-DSA-87 key, which was attributable; v3 has no such signature
+(§4.3, §10.1).
 
 ---
 
@@ -1819,25 +1801,26 @@ An implementation claiming conformance MUST:
   variable-time big-integer arithmetic in the reference implementation. The
   exponentiation is constant-time but the surrounding scalar multiply is not. A
   fully constant-time ZKP is future work.
-- Post-quantum deniability is NOT provided: the ML-DSA-87 signature in DAKE3 is
-  attributable, and in a v2 handshake (§4.3) so is the responder's in DAKE2,
-  both under long-term keys. A transcript therefore shows that both parties took
-  part in a handshake with each other. The Ed448 ring signature itself remains
-  deniable.
-  What stays where it was: no signature touches the Double Ratchet. Message
-  keys, AES-GCM tags and MKmac come from symmetric chain keys that both
-  parties hold (§5), so a message is authenticated to its recipient only, and
-  either party could have produced any message in the transcript. The
-  ML-DSA signatures cover the handshake transcript (ephemeral keys and
-  profiles), never message keys or contents, and the session keys derive from
-  the DH and ML-KEM secrets alone, not from the signatures. So the v2 handshake
-  gives up *participation* deniability against anyone holding a transcript,
-  not deniability of what was said. The established pattern for keeping
-  participation deniable with post-quantum authentication is KEM-based
-  implicit authentication (long-term KEM keys instead of signatures, as studied
-  for the Signal handshake by Hashimoto et al. and Brendel et al.); adopting it
-  is a protocol change that needs expert review.
+- Authentication is NOT post-quantum (since v3, §4.3): the ring signature,
+  the profile signatures and the prekeys are Ed448 and X448. An active
+  adversary who can break them during a handshake can impersonate a party;
+  one who records a handshake and breaks X448 later still faces ML-KEM-1024
+  in the key derivation (§4.4). v2's long-term ML-DSA-87 signatures gave
+  post-quantum authentication but made a transcript prove that the two
+  identities took part in a handshake; v3 removes them, so neither the
+  handshake nor any message (§5: authenticated only by symmetric keys both
+  parties hold) is proof to a third party. Post-quantum authentication that
+  stays deniable is KEM-based implicit authentication (long-term KEM keys
+  instead of signatures, as studied for the Signal handshake by Hashimoto et
+  al. and Brendel et al.); adopting it is a protocol change that needs
+  expert review.
+- What a server sees is not deniable by any protocol: it relays the messages
+  and knows which accounts exchanged them, when, and how much.
 - ClientProfile signatures are Ed448 only, not hybrid.
+- Group chats are NOT deniable: every MLS message carries its sender's
+  Ed448 + ML-DSA-87 signature. Since rc.214 the apps offer no key release for
+  groups (the "Publish Group Keys" action is gone); the automatic F4
+  publication below still runs and is not offered as deniability.
 - Group content (F4): publishing a retired group signing key makes what
   it signed forgeable by the members who received the publication, from
   then on. A copy captured and verified before the publication stays

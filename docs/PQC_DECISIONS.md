@@ -24,9 +24,9 @@ must be checked before this file is quoted anywhere outside the project.
 1. **Epoch key release (as shipped).** The MLS leaf signing key is
    rotated by a self-update every 50 messages or 30 min. The retired private
    key is published inside the group once every other member has
-   acknowledged the rotation: no sooner than 10 min after it lands, or as
-   soon as the acknowledgements are in on Publish Group Keys (SPEC §10,
-   requirement 11).
+   acknowledged the rotation, no sooner than 10 min after it lands (SPEC
+   §10, requirement 11). The manual "Publish Group Keys" was removed in
+   rc.214: group chats are not offered as deniable.
 2. **A forward-secure signature construction.** One long-lived public key,
    with a signing key that evolves and erases its past, e.g. hash-based
    XMSS or LMS (NIST SP 800-208), or the Hülsing and Weber (2024) epochal
@@ -160,11 +160,17 @@ asymmetry is what SPEC §10.1 documents:
 - the ML-DSA-87 half is a plain signature under a long-term key,
   attributable.
 
-So the handshake is exactly as attributable as its ML-DSA half. That is not
+So the handshake was exactly as attributable as its ML-DSA half. That is not
 a conflict with this work, since nothing is released in 1:1, but it is why
-participation is not deniable. It also means any 1:1 fix must change the
-ML-DSA half (item e). Releasing nothing there leaves the asymmetry
-documented, not hidden.
+participation was not deniable. It also meant any 1:1 fix had to change the
+ML-DSA half (item e).
+
+**Superseded in rc.214 (protocol v3, owner, 2026-11-29).** The ML-DSA half is
+removed from the 1:1 handshake altogether: DAKE3 is the ring signature alone,
+and nothing in DAKE1-3 is a long-term signature (SPEC §4.3). Participation in
+a 1:1 handshake is deniable in the way OTRv4's is; the cost is that its
+authentication is classical. Option 2 of item (e) remains the route back to
+post-quantum authentication without giving that up.
 
 ---
 
@@ -255,7 +261,9 @@ PQC choice removes it.
   KEM-based implicit authentication removes the attributable ML-DSA-87
   signature from the DAKE while keeping PQ authentication of known keys.
   That is the route to participation deniability (§10.1) that needs no
-  publisher.
+  publisher. *rc.214 took the shorter route:* protocol v3 removes the
+  signature without adding KEM authentication, so participation is deniable
+  now and authentication is classical until option 2 is reviewed and built.
 
 **Migration path (option 2).**
 1. A long-term ML-KEM-1024 key per identity, pinned like the ML-DSA key is

@@ -153,10 +153,13 @@ expires after 45 minutes; three failures per engine with a 30-second wait.
 **Handshake and deniability.** Profiles are signature-checked and refused
 once expired; X448 keys are validated; the ring signature accepts only
 canonical scalars and refuses small-order and torsion keys. Message content
-is deniable by MAC-key revelation; that two identities talked is not (the
-ML-DSA-87 signature in the handshake, accepted for post-quantum
+is deniable by MAC-key revelation; at rc.212 that two identities talked was
+not (the ML-DSA-87 signature in the handshake, accepted for post-quantum
 authentication). Both are stated in [DENIABILITY_LAYERS.md](DENIABILITY_LAYERS.md),
 and the app's wording claims no more (`tests/test_deniable_wording.py`).
+**Changed after this audit, in rc.214:** the owner chose deniability over
+post-quantum authentication, and protocol v3 removes the ML-DSA-87
+signatures from the handshake (item 1 below).
 
 **Dependencies.** No advisory against anything the app builds, other than
 those already decided in the `audit.toml` files (each checked again to be
@@ -165,8 +168,12 @@ direct dependencies: none.
 
 ## Not fixed, or not covered
 
-1. **That two identities talked is provable** (above). The route is
-   KEM-based authentication, which needs review (SPEC §10.1).
+1. **That two identities talked was provable** (above). Closed in rc.214 by
+   protocol v3, at a stated price: the handshake carries no long-term
+   signature, and its authentication is classical (SPEC §4.3, §10.1).
+   Post-quantum authentication that stays deniable (KEM-based) still needs
+   review. In the same release group chats stopped being offered as
+   deniable.
 2. **The auto-respond count is kept in memory.** Restarting the terminal
    client starts it again, so an attacker gets three more guesses each time
    the user restarts. Persisting it in the passphrase store would close that.

@@ -71,10 +71,13 @@ commit lands. Rust keeps it, sealed with the MLS state, and publishes it to
 the group, never before every other member has acknowledged the rotation
 (below):
 - automatically, no sooner than `REVEAL_DELAY_SECONDS` (10 minutes) after
-  the rekey landed, from `maintain`;
-- as soon as the acknowledgements are in after "Publish Group Keys…"
-  (called "Make Group Deniable…" until 2026-10-27: the label now names the
-  mechanism), which rekeys first.
+  the rekey landed, from `maintain`.
+
+Until rc.213 it was also published as soon as the acknowledgements were in
+after "Publish Group Keys…", which rekeyed first. That action was removed in
+rc.214 (owner, 2026-11-29): group chats are not offered as deniable, and the
+apps say a group's messages are signed. A member on an older build can still
+press it; its history clearing is honoured as before.
 
 The publication is one MLS application message built and encrypted in Rust.
 It carries the public and private halves of up to four retired keys. A
@@ -120,9 +123,7 @@ a verification already made. This residual is cryptographic and permanent;
 no later mechanism removes it. How long a key stays secret, and so how long
 a capture of its signatures can be made and checked against a secret key,
 is the rekey period (at most 50 messages or 30 minutes) plus the delay (10
-minutes), or longer until every member has acknowledged the rotation;
-Publish Group Keys cuts the delay to nothing from the press on, not the
-wait for acknowledgements.
+minutes), or longer until every member has acknowledged the rotation.
 It does nothing for a capture already made. The forgers after release are
 the group's members who received the publication, not anyone: it is an
 MLS message encrypted to them
