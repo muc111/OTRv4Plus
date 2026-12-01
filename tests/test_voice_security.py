@@ -834,6 +834,36 @@ class TestRekey(unittest.TestCase):
                                      inflight[V.VOICE_HDR_LEN:]),
                          bytes(V.pad_opus(b"in flight")))
 
+    def test_a_late_frame_is_checked_against_its_own_epochs_window(self):
+        """A frame from epoch N arriving after the switch to N+1 is opened
+        with N's retained key AND checked against N's replay window: a
+        replay of it is refused, and it touches nothing of N+1's. (Review of
+        the voice design, 2026-12-01: 'the window must not be the current
+        epoch's'.)"""
+        si, sr = self._fresh()
+        old_tx = si.cipher_for_send()
+        inflight = old_tx.seal(bytes(V.pad_opus(b"in flight")))
+        hdr, sealed = inflight[:V.VOICE_HDR_LEN], inflight[V.VOICE_HDR_LEN:]
+        ci, cr = rekey_once(si, sr, 1)
+        si.commit_rekey(1, cr)
+        sr.commit_rekey(1, ci)
+        # Epoch 1 is current on both sides, and has seen counter 0 already.
+        fresh = si.cipher_for_send().seal(bytes(V.pad_opus(b"new epoch")))
+        self.assertEqual(sr.cipher_for_epoch(1).open(fresh[:V.VOICE_HDR_LEN],
+                                                     fresh[V.VOICE_HDR_LEN:]),
+                         bytes(V.pad_opus(b"new epoch")))
+        # The late epoch-0 frame (counter 0, like the epoch-1 one) is still
+        # accepted once: epoch 1's window does not judge it.
+        old_rx = sr.cipher_for_epoch(0)
+        self.assertEqual(old_rx.open(hdr, sealed), bytes(V.pad_opus(b"in flight")))
+        # Replayed, it is refused by epoch 0's own window.
+        with self.assertRaises(V.FrameError) as caught:
+            old_rx.open(hdr, sealed)
+        self.assertEqual(caught.exception.reason, V.FrameError.REPLAY)
+        # And the current epoch cannot be made to open it at all.
+        with self.assertRaises(V.FrameError):
+            sr.cipher_for_epoch(1).open(hdr, sealed)
+
     def test_old_epochs_are_retired(self):
         si, sr = self._fresh()
         for epoch in range(1, 5):
