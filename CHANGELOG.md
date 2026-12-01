@@ -4,6 +4,41 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 
 ---
 
+## dev, after rc.216 — 2026-12-01 — documents and tests; no new build
+
+Nothing the apps do has changed: the rc.216 build stands, and the last build
+tested on devices is still rc.194.
+
+- **The specification showed a handshake-signature nonce that leaks the
+  identity key.** SPEC §4.5 still gave `t1 = SHAKE-256(seed || 0x01)`, the
+  derivation audit C1 replaced: two signatures made with it give the key
+  away. The code has not used it since C1 (`Rust/src/ring_sig.rs`,
+  `derive_ephemeral_scalar`). The SPEC now gives the hedged nonce, the ring
+  order (initiator first), the message signed (`KDF_1(0x05, t, 64)`) and
+  what a verifier refuses; requirement 6 (§10) no longer asks for the
+  ML-DSA-87 check that v3 removed.
+- SPEC, also: the profile lists three versions (240 bytes); the closing
+  line names v10.33.0; `prev_chain_len` is carried but not used on receipt;
+  every marked body that rides the ratchet is listed (`?OTRv4-CALL:`,
+  `?OTRv4-FILE:`, `?OTRv4-MLS:`, `?OTRv4-TRADE:`), and the room's
+  `?OTRv4MLS1:` is said not to; the group suite 0xF0A1 is named with its
+  SHA-512 hash.
+- **A group's signing key is the Ed448 + ML-DSA-87 composite**, not "an
+  ML-DSA-87 key" (docs/MLS_SECURITY_HARDENING.md §1,
+  `Rust/mls/src/client.rs`): both halves must verify, and either one is a
+  signature anyone can check.
+- Docs no longer name crates the core dropped (`x448`, `pqcrypto-*`); typing
+  and delivery/read ticks are said to travel outside the OTR channel; the
+  epochal prototype's note on seeds is corrected; the server's dated record
+  is named as joining two F4 residuals.
+- Tests: call, file and group signals sent in the clear do nothing on
+  Android, with or without a session; a MEDIAPATH tag made under a pending
+  (unconfirmed) voice root is refused; a late voice frame is checked against
+  its own epoch's replay window.
+- **Under investigation, not changed:** the claim that a group made before
+  rc.27 (suite 0x0907) "keeps working but takes no new members"
+  (`android_bridge/groups.py` `SecureGroups.suite`, `Rust/src/mls_group.rs`).
+
 ## Android 0.7.0-experimental.rc.216-untested — 2026-12-01 — a forgeable verification fixed
 
 Client 10.33.0, Rust core 0.16.0, desktop 0.17.0. The last build tested on
