@@ -2515,6 +2515,43 @@ mod l1_retirement {
         assert!(published(&send(&mut b, b"reply")).contains(&r.mac_key));
     }
 
+    /// The release-keys guarantee (SPEC §5.8), at the layer that decides it:
+    /// nothing that authenticates a 1:1 message is the sender's alone. The
+    /// receiver derives the very keys the sender used, so the receiver could
+    /// have made a different message at the same position that passes the
+    /// same check; and once the receiver publishes the MAC key, anyone
+    /// holds it. Whatever a third party is shown, keys included, the real
+    /// sender and the other party produce frames it cannot tell apart.
+    #[test]
+    fn after_release_a_third_party_cannot_tell_the_sender_from_the_other_party() {
+        use aes_gcm::aead::Payload;
+        let (mut a, mut b) = started();
+        // The keys of Alice's next message, as Bob's side holds them before
+        // it arrives: derived from Bob's own receiving chain.
+        let (_, bob_enc, bob_mac) = kdf_chain(&b.r.chain_key_recv);
+        let real = send(&mut a, b"what alice said");
+        assert_eq!(real.mac_key, bob_mac.to_vec(),
+                   "Alice's MAC key for it is the one Bob derives");
+        // Bob makes a frame of his own at that position, under those keys
+        // and the same header, with a nonce of his choosing.
+        let nonce = [0x5au8; 12];
+        let aad = b.r.aad(&real.header, &real.kem_item);
+        let sealed = Aes256Gcm::new_from_slice(&bob_enc).expect("key")
+            .encrypt(&Nonce::from(nonce), Payload { msg: b"what bob made up", aad: &aad })
+            .expect("seal");
+        let (ct, tag) = sealed.split_at(sealed.len() - 16);
+        let tag: [u8; 16] = tag.try_into().expect("tag");
+        // The receiver's own check accepts it exactly as it accepts Alice's,
+        // and it carries the very MAC key Alice's frame carries.
+        let made = b.r.decrypt_same_dh(&real.header, ct, &nonce, &tag, &real.kem_item)
+            .expect("the other party's frame passes the receiver's check");
+        assert_eq!(made.plaintext, b"what bob made up");
+        assert_eq!(made.mac_key, real.mac_key);
+        // Release: Bob's next message publishes that MAC key; from then on
+        // anyone can compute the outer MAC of either frame.
+        assert!(published(&send(&mut b, b"reply")).contains(&real.mac_key));
+    }
+
     #[test]
     fn a_sender_never_publishes_its_own_keys_not_even_across_dh_steps() {
         let (mut a, mut b) = started();

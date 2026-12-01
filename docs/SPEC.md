@@ -894,6 +894,23 @@ a transcript of MACs stops being evidence of who wrote what. That is the
 transcript half of deniability; the handshake half is the ring signature (§4.5),
 and §10.1 states what the v2 signatures give up.
 
+**What authenticates a 1:1 message: deniable, with no ML-DSA in it.** A data
+message is authenticated only by keys both parties hold: its AES-GCM tag under
+its message key and its outer MAC under its MAC key, both from the shared
+ratchet (§5.3). The receiver derives exactly the keys the sender used, so it
+could have made any message it received; once it publishes the MAC key, anyone
+can make a valid outer MAC. The handshake is authenticated by the Ed448 ring
+signature, which either party can produce (§4.5), and by prekey DH. **No
+ML-DSA-87 key or signature takes part in authenticating a 1:1 message**: not
+the handshake (§4.3), the ratchet (§5), MESSAGE_META (§5.6.3), file control
+(§9A) or voice signalling (§9.3), which are all data messages. So releasing the
+keys ("End chat & publish keys", §5.8 R3) does what it says: afterwards a third
+party cannot tell the real sender of a message from the other party (reference
+tests: `ratchet::l1_retirement::after_release_a_third_party_cannot_tell_the_sender_from_the_other_party`,
+`tests/test_release_keys_indistinguishable.py`). SMP is the one place a 1:1
+session uses ML-DSA-87, and it signs SMP steps, not messages; §6.7 says what
+those signatures do and do not prove.
+
 **Retirement rule (normative).** A MAC key MAY be retired -- moved into the
 ratchet's private retired queue -- only at one of these points, each of which
 ends every use the key can have:
@@ -1339,6 +1356,19 @@ pq_binding_key = KDF_1(0x20, domain || kem_ss || transcript_tag, 32)
 ```
 The initiator MUST use the same `transcript_tag` value (over SMP1 only) at SMP3
 as the responder used at SMP2, so both derive the same `pq_binding_key`.
+
+**What the ML-DSA-87 signatures prove, and to whom.** They sign SMP steps,
+never messages (§5.8), and they authenticate each step of a run to the other
+end of that run. They are not evidence to anyone else. Each side's ML-DSA-87
+key pair is made fresh for the run and wiped after it; no long-term ML-DSA key
+exists since v3. Every signed input also begins with `pq_binding_key`, a
+secret only the two ends derive. So a third party cannot even check one of
+these signatures without that secret, and either end could have produced a
+whole run on its own. An SMP transcript is therefore no more attributable than
+the messages around it: SMP verifies the peer to you, it does not prove to
+anyone else that the two of you ran it. Reference: `Rust/src/smp.rs`,
+`PqBundle::generate` / `generate_responder` (keys per run),
+`mldsa_sign_with_context` (the binding key in the signed input).
 
 **Security argument:** breaking the equality proof requires breaking **all three**
 of: the 3072-bit discrete logarithm (to forge the classical ZKPs), ML-KEM-1024 (to
