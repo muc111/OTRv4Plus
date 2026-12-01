@@ -274,10 +274,10 @@ class TestSmpWireByte:
     def core(self):
         return pytest.importorskip("otrv4_core")
 
-    def test_new_sessions_announce_0x03(self, core):
+    def test_new_sessions_announce_0x04(self, core):
         smp = core.RustSMP(True)
         smp.set_secret(b"pin", b"sid-version-pin", b"fp-a" * 8, b"fp-b" * 8)
-        assert smp.generate_smp1(None)[0] == 0x03, (
+        assert smp.generate_smp1(None)[0] == 0x04, (
             "the default SMP wire version changed; both peers must be updated "
             "together and docs/VERSIONING.md must record it")
 
@@ -290,10 +290,13 @@ class TestSmpWireByte:
         smp_rs = pathlib.Path(os.path.join(ROOT, "Rust", "src", "smp.rs")).read_text(encoding="utf-8")
         assert "const SMP_VERSION_PQ:        u8 = 0x02;" in smp_rs
         assert "const SMP_VERSION_PQ_ARGON2: u8 = 0x03;" in smp_rs
+        # 0x04 changed the messages, not the derivation: its own byte, so a
+        # 0x03 peer is told "version mismatch", not "no match".
+        assert "const SMP_VERSION_PROVEN: u8 = 0x04;" in smp_rs
 
     def test_versioning_doc_lists_every_smp_byte_the_code_defines(self):
         doc = pathlib.Path(os.path.join(ROOT, "docs/VERSIONING.md")).read_text(encoding="utf-8")
         row = [l for l in doc.split("\n") if l.startswith("| SMP wire byte |")]
         assert row, "the SMP wire byte row vanished from docs/VERSIONING.md"
-        for byte in ("0x01", "0x02", "0x03"):
+        for byte in ("0x01", "0x02", "0x03", "0x04"):
             assert byte in row[0], "%s is not listed in docs/VERSIONING.md" % byte

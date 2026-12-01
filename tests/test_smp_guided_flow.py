@@ -927,10 +927,22 @@ class TestTheGuidedFlagActuallyReachesTheEngine:
             "responder flow is dead code")
 
     def test_the_manager_passes_it_to_new_sessions(self):
+        """Every session the engine makes comes from `_new_session`, which
+        passes the flag. (Until rc.216 the base SessionManager, a path no
+        app used, made sessions of its own; it is removed.)"""
         src = irc_and_engine_source()
-        assert src.count("session.smp_guided_prompt = getattr(") == 3, (
-            "a session-creation path does not receive the flag; sessions "
-            "made there would silently abort instead of parking")
+        assert src.count("= EnhancedOTRSession(") == 1, (
+            "a second place constructs sessions; sessions made there would "
+            "not receive the flag and would abort instead of parking")
+        assert src.count("session.smp_guided_prompt = getattr(") == 1
+
+    def test_both_kinds_of_new_session_carry_the_flag(self):
+        """Run, not read: a session for a new peer and a pending one."""
+        engine = otr_mod.EnhancedSessionManager(
+            config=otr_mod.OTRConfig(test_mode=True))
+        engine.smp_guided_prompt = True
+        assert engine.get_or_create_session("bob@example.test").smp_guided_prompt is True
+        assert engine._new_session("carol@example.test", False).smp_guided_prompt is True
 
     def test_a_real_smp1_reaches_secret_required(self):
         """The behavioural check the AST tests could not make."""

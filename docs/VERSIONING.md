@@ -10,13 +10,13 @@ the project was on. This document exists so that cannot happen quietly again.
 
 | Track | Where | Current | Why it is separate |
 |---|---|---|---|
-| **Client** | `otrv4+.py` `VERSION`, `otrv4plus_xmpp.py` `XMPP_VERSION` | `10.32.1` | The thing a user runs and a peer must match. |
-| **Crypto core** | `Rust/Cargo.toml`, `Rust/pyproject.toml` | `0.15.0` | A crate with its own release history; it is `0.x` because its API is not stable for outside consumers. |
+| **Client** | `otrv4+.py` `VERSION`, `otrv4plus_xmpp.py` `XMPP_VERSION` | `10.33.0` | The thing a user runs and a peer must match. |
+| **Crypto core** | `Rust/Cargo.toml`, `Rust/pyproject.toml` | `0.16.0` | A crate with its own release history; it is `0.x` because its API is not stable for outside consumers. |
 | **Android app** | `android/app/build.gradle.kts` | `0.7.0-experimental.rc.N+core.<crate>` (N rises with every published APK) | An APK at an earlier maturity than the Termux client. Its own track, with the client version it embeds recorded as semver build metadata. Shown under About. |
-| **Desktop app** | `desktop/build.gradle.kts` `version` | `0.16.1` | The Compose app (Ubuntu, Debian, Qubes). Its own track from 2026-10-16; it was the core's number until then, so it starts there and installed packages still upgrade. The `.deb` (`qubes/packaging/build-desktop.sh`) and the window title read it from that one line. |
+| **Desktop app** | `desktop/build.gradle.kts` `version` | `0.17.0` | The Compose app (Ubuntu, Debian, Qubes). Its own track from 2026-10-16; it was the core's number until then, so it starts there and installed packages still upgrade. The `.deb` (`qubes/packaging/build-desktop.sh`) and the window title read it from that one line. |
 
-The README badge shows all four (`v10.32.1 · Rust core 0.15.0 · Android
-0.7.0 (pre-release) · Desktop 0.16.1 (pre-release)`), each checked against its
+The README badge shows all four (`v10.33.0 · Rust core 0.16.0 · Android
+0.7.0 (pre-release) · Desktop 0.17.0 (pre-release)`), each checked against its
 source of truth by `tests/test_readme_matches_the_code.py`. The Android entry
 carries no `rc.N`: that rises with every APK and is on the Releases page.
 
@@ -81,7 +81,7 @@ Since rc.214 (client 10.32.0, protocol v3) a peer whose signed profile does
 not list both `PQ_RATCHET_VERSION` and `DENIABLE_VERSION` is refused
 (`old_protocol`), with no fallback: every earlier build, v2 included, is
 refused.
-`OTRConfig.require_pq_v2 = False` restores the negotiation below, for interop
+`OTRConfig.require_current_protocol = False` restores the negotiation below, for interop
 tests only. With it off: a peer
 that lists `PQ_RATCHET_VERSION` in its signed profile runs the v2 ratchet
 (SPEC §5.1) with another that does, and v1 with one that does not, so releases
@@ -105,7 +105,7 @@ mark a release**:
 | `OTRConstants.DENIABLE_VERSION` | `0x52` | capability in the profile's version list: "the handshake carries no long-term signature" (protocol v3, SPEC §4.3). Replaced `PQ_AUTH_VERSION` `0x51` (v2: long-term ML-DSA-87 signatures both ways), which no build since rc.214 lists or accepts |
 | `OTRv4DataMessage.PROTOCOL_VERSION` | `0x0005` | data-message format (incremented by the MKmac fix) |
 | `VOICE_PROTOCOL_VERSION` | `4` | voice frame header |
-| SMP wire byte | `0x01` / `0x02` / `0x03` | classical / hybrid-PQ (SHAKE stretch) / hybrid-PQ (Argon2id stretch) |
+| SMP wire byte | `0x01` / `0x02` / `0x03` / `0x04` | classical / hybrid-PQ (SHAKE stretch) / hybrid-PQ (Argon2id stretch) / as `0x03` with the OTRv4 proofs for Pa, Qa (SMP3) and two-base proofs for Ra, Rb (rc.216; the only version a build speaks, because `0x03`'s SMP3 could be forged by a peer without the secret) |
 
 Bumping one of these invalidates every peer that speaks the old format. Bump it
 when, and only when, that format actually changes — and add a test that pins the

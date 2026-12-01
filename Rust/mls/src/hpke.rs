@@ -502,6 +502,34 @@ mod tests {
         assert_eq!(s1, s2);
     }
 
+    /// The hybrid secret is exactly the documented combiner over BOTH shared
+    /// secrets, recomputed here from the parts (label and order as the module
+    /// doc states them). A combiner that left one secret out but kept its
+    /// ciphertext would still refuse every tampered encapsulation below and
+    /// pass every round trip, while protecting with one KEM only.
+    #[test]
+    fn hybrid_secret_is_the_documented_combiner_of_both_halves() {
+        use sha3::Digest as _;
+        let (sk, pk) = derive_key_pair_with(H, b"combiner").unwrap();
+        let (ss, enc) = encap(H, &pk).unwrap();
+        assert_eq!(decap(H, &enc, &sk).unwrap().as_slice(), ss.as_slice());
+        let (ct_x448, ct_mlkem) = enc.split_at(X448_BYTES);
+        let (sk_x448, sk_mlkem) = sk.split_at(X448_BYTES);
+        let ss_x448 = x448_dh(sk_x448, ct_x448).unwrap();
+        let ss_mlkem = mlkem_decap(ct_mlkem, sk_mlkem).unwrap();
+        let recompute = |a: &[u8], b: &[u8]| {
+            let mut h = sha3::Sha3_256::new();
+            for part in [&b"OTRv4+MLS/HybridKEM/v1"[..], a, b, ct_x448, &pk[..X448_BYTES],
+                         ct_mlkem, &pk[X448_BYTES..]] {
+                sha3::Digest::update(&mut h, part);
+            }
+            h.finalize().to_vec()
+        };
+        assert_eq!(ss.as_slice(), recompute(&ss_mlkem, &ss_x448).as_slice());
+        assert_ne!(ss.as_slice(), recompute(&ss_mlkem, &[0u8; X448_BYTES]).as_slice());
+        assert_ne!(ss.as_slice(), recompute(&[0u8; 32], &ss_x448).as_slice());
+    }
+
     #[test]
     fn hybrid_binds_both_halves() {
         let (sk, pk) = derive_key_pair_with(H, b"recipient").unwrap();

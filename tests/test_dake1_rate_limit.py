@@ -236,31 +236,14 @@ class TestTheProductionPathsKeyOnThePeer:
             % sorted(otr._dake1_rate_limiter._attempts))
         assert "unknown" not in otr._dake1_rate_limiter._attempts
 
-    def test_the_base_manager_path_also_keys_on_the_peer(self):
-        """SessionManager.handle_dake1, the other call site named in the
-        finding."""
-        base = otr.SessionManager(otr.OTRConfig(test_mode=True)) \
-            if _base_takes_config() else otr.SessionManager()
-        base.handle_dake1("other@example.test",
-                          _dake1())
-        assert "other@example.test" in otr._dake1_rate_limiter._attempts, (
-            "buckets are %s -- SessionManager.handle_dake1 is not keying on "
-            "the peer" % sorted(otr._dake1_rate_limiter._attempts))
-
-    def test_both_paths_agree_on_the_key_for_one_peer(self):
-        """The two call sites must not produce two buckets for one contact,
-        or a peer reaching us by either route gets double the allowance."""
-        responder = _manager()
-        jid = "shared@example.test"
-        responder._handle_dake1(jid, _dake1())
-        before = sorted(otr._dake1_rate_limiter._attempts)
-
-        base = otr.SessionManager(otr.OTRConfig(test_mode=True)) \
-            if _base_takes_config() else otr.SessionManager()
-        base.handle_dake1(jid, _dake1())
-        assert sorted(otr._dake1_rate_limiter._attempts) == before, (
-            "the two paths key the same peer differently: %s"
-            % sorted(otr._dake1_rate_limiter._attempts))
+    def test_there_is_one_dake1_path(self):
+        """The base `SessionManager` was a second DAKE path no app used. It
+        had none of `_handle_dake1`'s session limit, glare or duplicate
+        handling, and the SMP dispatcher only it called went around
+        `_enh_handle_smp_tlv`, where the live path's SMP checks are. Removed
+        in rc.216, so nothing can be wired to it."""
+        assert not hasattr(otr, "SessionManager")
+        assert not hasattr(otr.EnhancedOTRSession, "process_smp_message")
 
     def test_a_resource_cannot_buy_a_second_allowance(self):
         """A peer that varies its resource must not multiply its budget."""
@@ -289,14 +272,6 @@ class TestTheProductionPathsKeyOnThePeer:
             "%d attempts were allowed by varying case, where the policy "
             "allows %d" % (allowed, LIMIT))
 
-
-def _base_takes_config():
-    import inspect
-    try:
-        params = inspect.signature(otr.SessionManager.__init__).parameters
-    except (TypeError, ValueError):
-        return False
-    return "config" in params
 
 
 # ── Test D: reset semantics ──────────────────────────────────────────────────

@@ -258,9 +258,9 @@ class TestPlaintextStillReachesTheChat:
 
 
 class TestFragmentedProtocolTraffic:
-    """A DAKE2 is ~11.7 KB and arrives as several stanzas. Reassembly happens
-    in the transport, BEFORE classification -- so what the facade classifies is
-    always a whole payload."""
+    """An SMP frame is 7.7 to 16.5 KB and arrives as several stanzas (so did
+    a v2 DAKE2). Reassembly happens in the transport, BEFORE classification --
+    so what the facade classifies is always a whole payload."""
 
     def test_reassembly_precedes_classification(self):
         parts, _seq = _fragment.fragment(DAKE, 0)

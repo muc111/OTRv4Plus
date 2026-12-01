@@ -149,6 +149,9 @@ prime-order subgroup; every zero-knowledge proof is verified and compared in
 constant time; the secret's exponents are drawn without modulo bias; the
 modular exponentiation and the proof responses are constant-time; a run
 expires after 45 minutes; three failures per engine with a 30-second wait.
+**Corrected in rc.216:** every proof SMP carried was verified, but two that
+OTRv4 requires were not carried, and a verification could be forged
+(addendum 2).
 
 **Handshake and deniability.** Profiles are signature-checked and refused
 once expired; X448 keys are validated; the ring signature accepts only
@@ -203,6 +206,68 @@ This pass asks of the new handshake what an attacker would.
   (`tests/test_deniable_handshake_v3.py`).
 - **Not post-quantum.** Authentication is classical (SPEC §10.1). That is
   the decision of rc.214, not a finding.
+
+## Addendum 2: what the SMP review missed, and a mutation check (rc.216)
+
+**The SMP paragraph under "Tried, and held" was wrong.** It checked that each
+proof SMP carried was verified; it did not check SMP against the list of
+proofs OTRv4 §4.5 requires. Two were missing. SMP3 carried no proof that Pa
+and Qa were built from one exponent and the initiator's secret (cP, D5, D6),
+and the proofs for Ra and Rb showed knowledge of *an* exponent for the base
+Qa/Qb, not that it was the one in `g3a` or `g3b`. The responder's final
+comparison reads Pa, Qa and Ra, all chosen by the initiator, so an initiator
+who did not know the secret could send `Qa = Qb·g^t`, `Pa = Pb·g3^t` and
+`Ra = g3a^t` for any t: `Ra^b3 = g3^t = Pa/Pb`, and the responder reported
+the run as verified. The ML-DSA-87 layer does not help: the initiator signs
+its own SMP3.
+
+- **Who could:** anyone holding a session under the contact's address (the
+  server, or an impostor at first contact or after a key change) who started
+  a check that the victim answered. A check the victim started was not
+  affected: the initiator's own Pa and Qa are honest, and it computes the
+  comparison itself.
+- **What it gave them:** the verified state, which on Android also clears a
+  key-change block on calls, files and groups (`_accept_key_after_smp`).
+- **Fixed, wire 0x04** (docs/SPEC.md §6.5, §6.6.2, §6.6.3): SMP3 carries the
+  Pa/Qa proof, Ra and Rb carry two-base proofs bound to `g3a` and `g3b`, and
+  every challenge also hashes its statement. 0x04 is the only version sent or
+  accepted, so a peer still on 0x03 is refused as a version mismatch, which
+  Android now says in words (`smp_version_mismatch`) rather than as a failed
+  answer. Tests: `Rust/src/smp.rs`, `hostile_smp_tests` (the forged SMP3 with
+  and without a guessed proof, an Ra and an Rb under another exponent,
+  tampered Pa/Qa and Pb/Qb proofs). Before the fix the forged SMP3 verified.
+
+**How it was found: by removing checks.** Each security check in the DAKE,
+the ring signature, SMP and the double ratchet was taken out in turn and the
+crate's tests run; a check whose removal no test noticed is a check nothing
+guards. 27 checks, 15 noticed. The 12 that were not:
+
+| Check | Where | Now |
+|---|---|---|
+| D4 profile signature (audit H3) | `dake.rs` `extract_identity_from_profile` | killed: a changed DAKE1 profile, and a responder answering under another identity with a correct MAC |
+| D6 degenerate identity key | same | equivalent: the Ed448 library refuses the identity key at verification and torsion at decoding; kept as the second layer `a_profile_under_the_identity_point_is_refused` pins |
+| D7 `verify_dake3` in `process_dake3` | `dake.rs` | killed: a changed DAKE3, and one from another handshake |
+| D8 DAKE3 role and phase | `dake.rs` | killed: a correctly signed DAKE3 before DAKE2, and one sent to the initiator |
+| D11 DAKE2 phase | `dake.rs` | killed: a replayed DAKE2 |
+| D15 DAKE1 type byte | `dake.rs` | killed: DAKE1 under four other type bytes |
+| S1, S2 element range and subgroup | `smp.rs` | killed: 1 (in the subgroup, out of range) and p-2 (in range, not in the subgroup) |
+| S4 share proofs | `smp.rs` | killed: each of c2, d2, c3, d3 changed |
+| S5 Pb/Qb proof | `smp.rs` | killed: each of cP, D5, D6 changed |
+| RT2 replay at a DH step | `ratchet.rs` `decrypt_new_dh` | killed: an earlier step's first message replayed |
+| RT3 skip limit at a DH step | same | killed: a header claiming one more than the limit (unchecked, up to 2^32 derivations before authentication) |
+
+The new checks (the Pa/Qa proof in SMP3, the Ra and Rb proofs and their
+binding to `g3a`, `g3b`) were run the same way, and so were the Python fixes
+of this release (a ratchet that will not start fails the handshake; a line
+typed after a session ended is held): every one noticed. MLS: accepting a
+composite signature on either half alone (Ed448 or ML-DSA-87), and joining
+from a Welcome for a key package we do not hold, each failed a test. One
+did not: the hybrid KEM's combiner (`Rust/mls/src/hpke.rs`) could leave out
+the X448 or the ML-KEM shared secret while still hashing that half's
+ciphertext, and all 77 MLS tests passed, the tamper tests included, while
+group keys rested on one KEM. A test now recomputes the combiner from both
+secrets (`hybrid_secret_is_the_documented_combiner_of_both_halves`); without
+either secret it fails.
 
 ## Not fixed, or not covered
 

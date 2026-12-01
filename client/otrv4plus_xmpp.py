@@ -265,7 +265,7 @@ def voice_available() -> "tuple[bool, str]":
             "no audio backend: libaaudio.so unavailable and parec/pacat "
             "missing  (run /audioprobe for details)")
 
-XMPP_VERSION = "10.32.1"
+XMPP_VERSION = "10.33.0"
 
 
 
@@ -892,8 +892,9 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         self._encrypted = set()    # peers whose DAKE has completed
         # THE OUTBOX: lines typed before a conversation was ready, sent when
         # it is (encrypted), or in the clear only to a contact seen online
-        # without OTRv4+. The engine's own queue dropped its lines when the
-        # handshake completed, so "[queued] will send" never sent.
+        # without OTRv4+. The engine keeps no copy of a line it could not
+        # send (its old queue dropped them when the handshake completed, so
+        # "[queued] will send" never sent; removed in rc.216).
         self._outbox = {}
         # Contacts whose presence advertises OTRv4Plus (XEP-0115 node).
         self._otr_capable = set()
@@ -1665,7 +1666,7 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
             import time as _t
             self._dbg(f"[otr-crypto] done processing DATA from {peer} ({_t.time() - t0:.1f}s).")
 
-        self._report_pq_refusal(peer)
+        self._report_refusal(peer)
         # Not while [out] is a handshake reply still to be sent: as the
         # initiator we are ENCRYPTED on DAKE2, before our DAKE3 has gone, and
         # what the hook sends (queued messages, invitations, the answer to
@@ -2360,8 +2361,8 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         # PLAINTEXT BEFORE OTR.
         #
         # `handle_outgoing_message` is opportunistic: for a peer with no
-        # session it creates one, starts a DAKE, queues the text and returns
-        # DAKE1. So reaching it at all would turn "hello" into an 11 KB
+        # session it creates one, starts a DAKE and returns DAKE1, keeping no
+        # copy of the text. So reaching it at all would turn "hello" into a
         # handshake frame and deliver nothing -- which is what happened, and
         # is why an ordinary XMPP conversation was impossible in either
         # direction.
@@ -2420,6 +2421,22 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
             self.send_otr_fragmented(
                 peer, msg if isinstance(msg, str) else msg.decode()
             )
+            # Was it the line, encrypted? Only if the session is up now.
+            # Otherwise the engine had no session after all (one ended under
+            # us): what went is the DAKE1 it started, not the line, and it
+            # keeps no copy -- shown as sent, the line would be lost. An
+            # engine that cannot say (a test double) is taken at its word.
+            has = getattr(getattr(self, "otr", None), "has_encrypted_session", None)
+            try:
+                went = True if has is None else bool(has(peer))
+            except Exception:
+                went = False
+            if not went:
+                getattr(self, "_encrypted", set()).discard(peer)
+                hold = getattr(self, "_hold", None)
+                if hold is None or hold(peer, text):
+                    print(f"[queued] will send once OTR with {peer} is ready")
+                return
             if mid and hasattr(self, "_ts_remember"):
                 self._ts_remember(peer, mid, text, True)
             self._echo_sent(peer, text)

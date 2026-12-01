@@ -14,7 +14,9 @@ experience -- it was a hard interoperability failure in both directions:
     straight at the ~8 KB I2P cliff `MAX_FRAGMENT` exists to stay under.
 
 Either way the handshake never completed, so between a phone and a laptop
-there was no OTR session, no SMP, and no calls.
+there was no OTR session, no SMP, and no calls. (That was the v2 handshake.
+Since protocol v3 a DAKE frame is under 2.6 KB; the frames that fragment now
+are SMP's and every MLS frame -- see `TestProtocolSizedPayloads`.)
 
 The fix was to move the implementation into `otrv4plus_fragment` and have both
 callers use it. That makes the wire format a shared asset, and a shared asset
@@ -53,7 +55,9 @@ def payload_of(size, fill="A"):
 #: Taken by running the pre-refactor `send_otr_fragmented` against a stub and
 #: recording what it put on the wire. Reproduced here so a future change to
 #: the shared module has to disagree with the terminal client's own history
-#: rather than merely with a test someone wrote afterwards.
+#: rather than merely with a test someone wrote afterwards. The `dake*` names
+#: are the v2 frame sizes the vectors were captured at; the sizes on the v3
+#: wire are in `TestProtocolSizedPayloads`.
 GOLDEN = {
     "tiny":           (12,    1, [12]),
     "exact_6000":     (6000,  1, [6000]),
@@ -128,33 +132,34 @@ class TestTheBoundaryIsExact:
         assert all(len(p) > 21 for p in parts)
 
 
-class TestDakeSizedPayloads:
-    """The sizes that made this a blocker rather than an optimisation.
+class TestProtocolSizedPayloads:
+    """The sizes that make this a blocker rather than an optimisation,
+    measured on the v3 wire (rc.216), base64 armour and OTR framing included.
 
-    From docs/SPEC.md: ML-KEM-1024 ciphertext 1568, ML-DSA-87 public key 2592,
-    ML-DSA-87 signature 4627. DAKE1 is at most 4455 bytes and DAKE3 4857, both
-    under the threshold; a DAKE2 carries all three pieces and is about 11.7 KB
-    once base64-armoured, which is what forces fragmentation.
+    A DAKE frame is at most about 2.6 KB and goes out as one stanza. Every
+    SMP frame is over the threshold: SMP2 carries the ML-KEM-1024 ciphertext
+    (1568 bytes), the ML-DSA-87 public key (2592) and a signature (4627) on
+    top of the 3072-bit classical fields. `tests/test_smp_end_to_end.py`
+    checks a real SMP1 against the threshold; these pin what the fragmenter
+    does at each size.
     """
 
-    def test_dake1_sized_does_not_fragment(self):
-        parts, _seq = frag.fragment(payload_of(4455), 0)
+    @pytest.mark.parametrize("size", [2494, 2579, 313])
+    def test_dake_sized_frames_do_not_fragment(self, size):
+        parts, _seq = frag.fragment(payload_of(size), 0)
         assert len(parts) == 1
 
-    def test_dake3_sized_does_not_fragment(self):
-        parts, _seq = frag.fragment(payload_of(4857), 0)
-        assert len(parts) == 1
-
-    def test_dake2_sized_fragments(self):
-        original = payload_of(11716)
+    def test_smp2_sized_fragments(self):
+        original = payload_of(16560)
         parts, _seq = frag.fragment(original, 0)
-        assert len(parts) == 2, (
-            "a DAKE2 must not go out as one stanza; that is the ~8 KB I2P "
+        assert len(parts) == 3, (
+            "an SMP2 must not go out as one stanza; that is the ~8 KB I2P "
             "cliff and it drops the stream")
         assert _reassemble(parts) == original
 
-    def test_an_smp_sized_payload_fragments_and_survives(self):
-        original = payload_of(8100, "B")
+    @pytest.mark.parametrize("size", [8078, 8720, 7722])
+    def test_smp1_3_4_sized_fragment_and_survive(self, size):
+        original = payload_of(size, "B")
         parts, _seq = frag.fragment(original, 0)
         assert len(parts) == 2
         assert _reassemble(parts) == original

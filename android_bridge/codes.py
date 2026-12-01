@@ -66,6 +66,7 @@ CODES: Dict[str, Tuple[str, str]] = {
     "plaintext_refused": ("otr", "1:1 message held: the contact's client offers no OTRv4+, and nothing is ever sent unencrypted"),
     # -- verification (app_smp.py) -------------------------------------------
     "smp_not_encrypted": ("smp", "verification needs an encrypted session first"),
+    "smp_version_mismatch": ("smp", "verification stopped: the contact's app speaks another SMP version (not a wrong answer)"),
     "smp_not_produced": ("smp", "the engine produced no verification message"),
     "smp_send_failed": ("smp", "the verification message could not be sent"),
     "smp_respond_failed": ("smp", "answering the verification failed"),

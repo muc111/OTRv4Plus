@@ -2292,6 +2292,42 @@ mod pq_ratchet {
         (a, b)
     }
 
+    // ── Review of 2026-11-30 (rc.216): the two receive checks of a DH step
+    // that a mutation run showed no test guarding. Each test fails if its
+    // check is removed.
+
+    /// A frame that already arrived, replayed after the conversation moved
+    /// on to later keys, is named a replay before anything is derived (it
+    /// would fail later as undecryptable, after a DH step's worth of work).
+    #[test]
+    fn a_replay_of_an_earlier_dh_step_is_named_a_replay() {
+        let (mut a, mut b) = started(false);
+        let first = send(&mut a, b"one");
+        assert_eq!(recv(&mut b, &first).expect("one"), b"one");
+        let m = send(&mut b, b"reply");
+        assert_eq!(recv(&mut a, &m).expect("reply"), b"reply");
+        let m = send(&mut a, b"two");
+        assert_eq!(recv(&mut b, &m).expect("two"), b"two");
+        assert!(b.r.is_new_dh(&first.header), "it is taken as a DH step");
+        assert!(matches!(recv(&mut b, &first), Err(RatchetError::ReplayDetected(_))));
+    }
+
+    /// A DH step whose header claims more skipped messages than the limit is
+    /// refused before a single key is derived: unauthenticated, the claim
+    /// would otherwise cost up to 2^32 derivations and an allocation to match.
+    #[test]
+    fn a_dh_step_claiming_too_many_skipped_messages_is_refused_first() {
+        let (mut a, mut b) = started(false);
+        let m = send(&mut a, b"x");
+        assert!(b.r.is_new_dh(&m.header));
+        let hdr = RatchetHeader::decode(&m.header).expect("header");
+        let mut forged = m.clone();
+        forged.header = RatchetHeader::new(hdr.dh_pub, hdr.prev_chain_len, MAX_SKIP + 1)
+            .encode().to_vec();
+        assert!(matches!(recv(&mut b, &forged), Err(RatchetError::MaxSkipExceeded(_))));
+        assert_eq!(recv(&mut b, &m).expect("the genuine one"), b"x");
+    }
+
     #[test]
     fn a_conversation_rotates_a_fresh_post_quantum_secret_every_round_trip() {
         let (mut a, mut b) = started(true);

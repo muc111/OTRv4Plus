@@ -59,7 +59,7 @@ class OTRConfig:
     #: Refuse a peer whose signed profile does not list PQ_RATCHET_VERSION
     #: and DENIABLE_VERSION: no fallback to the v1 ratchet (A1) or to v2's
     #: signed handshake. Off only for interop tests.
-    require_pq_v2: bool = True
+    require_current_protocol: bool = True
 
     #: Sealed long-term identity record.  Only read when persist_identity.
     identity_path: Optional[str] = None

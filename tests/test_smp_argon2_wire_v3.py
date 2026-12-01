@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""SMP wire version 0x03 exercised through the real compiled extension.
+"""SMP wire version 0x04 exercised through the real compiled extension.
+
+Argon2id has stretched the passphrase since 0x03; 0x04 (rc.216) adds the
+OTRv4 proofs SMP3 and SMP4 lacked (see `Rust/src/smp.rs`, hostile_smp_tests).
 
 The Rust unit tests in `smp.rs` cover the derivation.  These go through the
 PyO3 boundary, because that is the surface the client actually uses and a wire
@@ -34,19 +37,20 @@ def _roundtrip(secret_a, secret_b, sid=SID):
     return a.process_smp4(m4), (m1, m2, m3, m4)
 
 
-class TestTheWireCarries0x03:
+class TestTheWireCarries0x04:
 
-    def test_smp1_announces_version_3(self):
+    def test_smp1_announces_version_4(self):
         a = C.RustSMP(True)
         a.set_secret(b"pass", SID, FP_A, FP_B)
-        assert a.generate_smp1(None)[0] == 0x03, (
-            "a freshly built extension must default to Argon2id SMP; a 0x02 "
-            "here usually means the installed wheel is stale")
+        assert a.generate_smp1(None)[0] == 0x04, (
+            "a freshly built extension must default to SMP 0x04 (Argon2id and "
+            "the full proofs); 0x03 here usually means the installed wheel is "
+            "stale")
 
     def test_every_step_carries_the_same_version_byte(self):
         ok, msgs = _roundtrip(b"shared", b"shared")
         assert ok
-        assert [m[0] for m in msgs] == [0x03] * 4
+        assert [m[0] for m in msgs] == [0x04] * 4
 
 
 class TestVerificationStillWorks:
@@ -143,7 +147,8 @@ class TestSecretHandling:
 
 
 class TestTheUserIsToldTheRealCause:
-    """A 0x02/0x03 pair must not be told their passphrase is wrong.
+    """A pair on different SMP versions must not be told their passphrase
+    is wrong.
 
     It is the failure the version byte exists to make diagnosable, and the
     generic SMP error path truncates to 60 characters -- which would cut the
@@ -157,9 +162,9 @@ class TestTheUserIsToldTheRealCause:
     def test_a_version_mismatch_is_recognised(self, otr):
         rust_message = (
             "SMP version mismatch: the other device is running a different "
-            "OTRv4Plus build.  SMP 0x03 (Argon2id) and 0x02 derive different "
-            "secrets from the same passphrase, so this is not a wrong "
-            "passphrase -- both devices must be updated together."
+            "OTRv4Plus build.  This build speaks SMP 0x04 only (rc.216: "
+            "earlier versions let a peer forge the result), so this is not a "
+            "wrong passphrase -- both devices must be updated together."
         )
         assert otr._is_smp_version_mismatch(ValueError(rust_message))
 

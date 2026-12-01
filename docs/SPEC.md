@@ -1,6 +1,6 @@
 # OTRv4+ Protocol Specification
 
-**Version:** 10.32.1
+**Version:** 10.33.0
 **Status:** Draft / Research Prototype
 **Repository:** github.com/muc111/OTRv4Plus
 
@@ -967,14 +967,14 @@ The SMP secret scalar is derived from the user's shared passphrase, the session
 ID, and both fingerprints. This is purely classical and symmetric (it does NOT
 incorporate ML-KEM material; see §6.7 for the rationale).
 
-**Step 1 depends on the negotiated wire version** (§6.1). Wire version `0x03`
-stretches with Argon2id; `0x01` and `0x02` use the iterated SHAKE-256
+**Step 1 depends on the negotiated wire version** (§6.1). Wire versions `0x03`
+and `0x04` stretch with Argon2id; `0x01` and `0x02` use the iterated SHAKE-256
 construction. The two produce different scalars from the same passphrase, which
 is why this required a version byte rather than a silent upgrade: a peer pair
 that disagrees MUST abort at the version check (§6.1) and MUST NOT proceed to
 report a passphrase mismatch, because the passphrase may well be correct.
 
-#### Step 1a: Argon2id stretch (wire version 0x03)
+#### Step 1a: Argon2id stretch (wire versions 0x03, 0x04)
 
 ```
 (first, second) = (our_fp, peer_fp) if our_fp <= peer_fp
@@ -1082,19 +1082,42 @@ knowledge of `a2`, `a3` respectively.
 ```
 g2b, c2b, d2b, g3b, c3b, d3b, Pb, Qb, cP, d5, d6
 ```
+Where `g2 = g2a^b2`, `g3 = g3a^b3`, `Pb = g3^r4`, `Qb = g^r4 · g2^y` (y the
+responder's secret scalar) and `(cP, d5, d6)` proves that Pb and Qb were built
+from one exponent and the responder's secret (§6.6.2, version 5).
 
-**SMP3 (initiator → responder), 5 fields:** (decoder reads 5)
+**SMP3 (initiator → responder), 8 fields (wire `0x04`):**
 ```
-Pa, Qa, cP, d5, d6   (plus Ra and its ZKP per OTRv4 §)
+Pa, Qa, cP, d5, d6, Ra, cR, d7
 ```
+Where `Pa = g3^r4`, `Qa = g^r4 · g2^x`, `(cP, d5, d6)` is the same proof for
+Pa and Qa (§6.6.2, version 6), `Ra = (Qa/Qb)^a3`, and `(cR, d7)` proves that
+the exponent of Ra is the `a3` of `g3a` (§6.6.3, version 7).
 
 **SMP4 (responder → initiator), 3 fields:**
 ```
 Rb, cR, d7
 ```
+Where `Rb = (Qa/Qb)^b3` and `(cR, d7)` proves that its exponent is the `b3` of
+`g3b` (§6.6.3, version 8).
 
-The Schnorr ZKP for each statement uses a per-statement version byte in the
-challenge hash (see §6.6).
+Each side then compares `Pa/Pb` with `Rab` (`Ra^b3` for the responder, `Rb^a3`
+for the initiator), in constant time.
+
+**Why every proof is needed (rc.216).** Wire `0x03` sent SMP3 as five fields,
+`Pa, Qa, Ra, cR, d7`, with no proof for Pa and Qa, and its proof for Ra (and
+Rb) was a one-base proof of knowledge of `log_{Qa/Qb}(Ra)`. The responder's
+comparison reads Pa, Qa and Ra, all chosen by the initiator, so an initiator
+who did not know the secret could pick `Qa = Qb · g^t`, `Pa = Pb · g3^t` and
+`Ra = (Qa/Qb)^a3 = g3a^t` for any t: then `Ra^b3 = g3^t = Pa/Pb`, and the
+responder reported the run as verified. A man in the middle could make the
+victim's app show the session as verified. The proof for Pa and Qa makes the
+initiator commit to Qa through its own secret, and the two-base proofs bind
+Ra and Rb to the exponents in `g3a` and `g3b`, as OTRv4 §4.5 specifies.
+`Rust/src/smp.rs` (`hostile_smp_tests`) carries the forged SMP3 as a test.
+
+The ZKP for each statement uses a per-statement version byte in the challenge
+hash (see §6.6).
 
 ### 6.6 Schnorr ZKP Construction
 
@@ -1118,7 +1141,9 @@ ACCEPT iff c' == c
 ```
 
 The `version_byte` is a per-statement domain separator (1, 2, 3, 4, ... assigned
-per ZKP within the protocol) preventing cross-protocol proof reuse.
+per ZKP within the protocol) preventing cross-protocol proof reuse. This form
+(one base) is used for the shares `g2a`, `g3a` (versions 1, 2) and `g2b`, `g3b`
+(versions 3, 4).
 
 All `base^exp mod p` operations on secret exponents MUST be constant-time
 (Montgomery-form modular exponentiation is RECOMMENDED).
@@ -1160,6 +1185,32 @@ diagnostic that selects local wording; it is attacker-controlled text and MUST
 NOT be used as a security predicate. Implementations that do not recognise a
 payload MUST ignore it and treat the message as a plain abort.
 
+### 6.6.2 Proof that P and Q share one exponent (versions 5, 6)
+
+For `P = g3^r`, `Q = g^r · g2^x`, with fresh nonces `r5`, `r6`:
+```
+t1 = g3^r5,  t2 = g^r5 · g2^r6
+cP = SHA3-512( version_byte || t1 || t2 || P || Q ) mod q   // each 384 bytes
+d5 = (r5 - cP·r) mod q,  d6 = (r6 - cP·x) mod q
+Verify:  t1' = g3^d5 · P^cP,  t2' = g^d5 · g2^d6 · Q^cP,
+         ACCEPT iff cP == SHA3-512( version_byte || t1' || t2' || P || Q ) mod q
+```
+
+### 6.6.3 Proof that R carries the exponent of a g3 share (versions 7, 8)
+
+For `R = B^x` with `B = Qa/Qb` and the sender's share `G = g^x` (`g3a` with
+x = a3 for Ra, `g3b` with x = b3 for Rb), with a fresh nonce `r7`:
+```
+t1 = g^r7,  t2 = B^r7
+c  = SHA3-512( version_byte || t1 || t2 || G || B || R ) mod q   // each 384 bytes
+d  = (r7 - c·x) mod q
+Verify:  t1' = g^d · G^c,  t2' = B^d · R^c,
+         ACCEPT iff c == SHA3-512( version_byte || t1' || t2' || G || B || R ) mod q
+```
+Every challenge and response must be in `[0, q)` and at most 384 bytes (§6.6),
+and every received group element passes the range and subgroup checks (§6.2)
+before any proof is computed.
+
 ### 6.7 Post-Quantum Binding Layer
 
 The hybrid PQ layer wraps the classical SMP with ML-KEM-1024 and ML-DSA-87.
@@ -1169,14 +1220,18 @@ a version indicator:
 - `0x01` = classical SMP only
 - `0x02` = hybrid post-quantum, iterated SHAKE-256 secret derivation (§6.4 Step 1b)
 - `0x03` = hybrid post-quantum, Argon2id secret derivation (§6.4 Step 1a)
+- `0x04` = as `0x03`, with SMP3 carrying the proof for Pa and Qa and the proofs
+  for Ra and Rb binding them to `g3a` and `g3b` (§6.5, §6.6.2, §6.6.3; rc.216)
 
-`0x03` is the default for new sessions. Implementations MUST NOT select a lower
-version automatically.
+`0x04` is the only version a build sends or accepts: `0x03`'s SMP3 could be
+forged by a peer that did not know the secret (§6.5). Implementations MUST NOT
+select a lower version.
 
 `0x02` and `0x03` have **identical message layouts**; both carry the ML-KEM and
 ML-DSA payloads described below, and message sizes are unchanged between them.
 They differ only in §6.4 Step 1, and therefore derive different secret scalars
-from the same passphrase.
+from the same passphrase. `0x04` derives the scalar as `0x03` does; its SMP3 has
+three more fields.
 
 A version mismatch between peers MUST abort the session, at the version check
 and before any comparison of secrets. No silent downgrade to classical mode, and
@@ -1248,7 +1303,10 @@ matched = constant_time_equal( fe_bytes(pa_over_pb), fe_bytes(rab) )
 ```
 
 The comparison MUST be constant-time. The result is a single boolean: match
-(secrets equal, identity verified) or no-match (secrets differ).
+(secrets equal, identity verified) or no-match (secrets differ). It is made
+only after every proof of §6.6, §6.6.2 and §6.6.3 has verified: Pa, Qa and Ra
+come from the other side, and without those proofs a match proves nothing
+(§6.5).
 
 ### 6.9 Lifecycle and Rate Limiting
 

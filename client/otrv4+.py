@@ -643,7 +643,7 @@ class NetworkConstants:
 
 
 
-VERSION = "OTRv4+ 10.32.1"
+VERSION = "OTRv4+ 10.33.0"
 
 #: SMP passphrase length bounds, shared by both clients.
 #:
@@ -3447,14 +3447,8 @@ class EnhancedOTRSession(SessionSmpMixin):
         self.root_key: Optional[SecureMemory] = None
         self.remote_long_term_pub: Optional[bytes] = None
         self._remote_long_term_pub_bytes: Optional[bytes] = None
-        self._dake_chain_key_send: Optional[bytes] = None
-        self._dake_chain_key_recv: Optional[bytes] = None
-        self._dake_brace_key: Optional[bytes] = None
 
         self._dake_output = None
-
-        self.pending_messages: List[str] = []
-        self.received_messages: List[bytes] = []
 
         self.created = time.time()
         self.last_activity = time.time()
@@ -3541,7 +3535,6 @@ class EnhancedOTRSession(SessionSmpMixin):
             if new_state == SessionState.ENCRYPTED:
                 self.security_level = UIConstants.SecurityLevel.ENCRYPTED
                 self.tracer.trace(self.peer, "SECURITY", "PLAINTEXT", "ENCRYPTED", "DAKE completed")
-                self._process_queued_messages()
 
             elif new_state == SessionState.FAILED:
                 self.tracer.trace(self.peer, "ERROR", old_state.name, "FAILED", reason)
@@ -3611,19 +3604,14 @@ class EnhancedOTRSession(SessionSmpMixin):
             self._release_lock()
 
     def _initialize_ratchet(self):
-        """Initialize double ratchet after DAKE completion.
+        """Initialize the double ratchet after DAKE completion.
 
-        Prefers the chain keys derived by the DAKE engine (self._dake_chain_key_send /
-        self._dake_chain_key_recv) because they are keyed with the full DH material.
-        Falls back to deriving from the root key via _initialize_chains() when those
-        are not available - both paths produce symmetric keys, but they differ in KDF
-        inputs so mixing them between the two peers would break decryption.
-
-        Phase 4 (v10.6.3+): when self._dake_output is set (DakeOutput from Rust),
-        the ratchet is constructed via RustBackedDoubleRatchet.from_dake_output(),
-        which moves session keys directly from Rust DakeOutput → RustDoubleRatchet
-        without ever materialising them as Python bytes.  This closes audit
-        findings C2 and C3 (Critical Exposure Window) fully.
+        Only from the DAKE's `_dake_output` (a Rust DakeOutput): the ratchet
+        is built by RustBackedDoubleRatchet.from_dake_output(), which moves
+        the session keys from the DakeOutput into the RustDoubleRatchet
+        without materialising them as Python bytes (audit C2, C3). There is
+        no other source; without one this raises, and the manager's
+        `_establish_session` fails the handshake.
         """
         if not self._acquire_lock():
             raise RuntimeError("Failed to acquire lock for ratchet initialization")
@@ -3685,62 +3673,6 @@ class EnhancedOTRSession(SessionSmpMixin):
         theirs = getattr(getattr(engine, "remote_profile", None), "versions", None) or ()
         v2 = OTRConstants.PQ_RATCHET_VERSION
         return v2 in mine and v2 in theirs
-
-    def queue_outgoing_message(self, message: str):
-        """Queue outgoing message for later encryption"""
-        if not self._acquire_lock():
-            raise RuntimeError("Failed to acquire lock for queueing")
-
-        try:
-            if self.session_state == SessionState.ENCRYPTED:
-                return self.encrypt_message(message)
-
-            elif self.session_state == SessionState.DAKE_IN_PROGRESS:
-                self.pending_messages.append(message)
-                self.tracer.trace(
-                    self.peer,
-                    "QUEUE",
-                    "OUTGOING",
-                    str(len(self.pending_messages)),
-                    "message queued (DAKE in progress)",
-                )
-                return None
-
-            elif self.session_state == SessionState.PLAINTEXT:
-                raise StateMachineError("Cannot send message: OTR not established")
-
-            else:
-                raise StateMachineError(
-                    f"Cannot send message in state: {self .session_state .name }"
-                )
-        finally:
-            self._release_lock()
-
-    def _process_queued_messages(self):
-        """Process any queued messages after encryption is ready"""
-        if not self._acquire_lock():
-            return
-
-        try:
-            if not self.pending_messages:
-                return
-
-            self.tracer.trace(
-                self.peer,
-                "QUEUE",
-                "PROCESSING",
-                str(len(self.pending_messages)),
-                "processing queued messages",
-            )
-
-            for msg in self.pending_messages:
-                self.tracer.trace(
-                    self.peer, "QUEUE", "QUEUED", "PROCESSED", f"message: {msg [:50 ]}..."
-                )
-
-            self.pending_messages.clear()
-        finally:
-            self._release_lock()
 
     def encrypt_message(self, plaintext: str) -> Optional[str]:
         """Encrypt plaintext using the full OTRv4DataMessage wire format (spec §4.4.3)."""
@@ -4120,16 +4052,6 @@ class EnhancedOTRSession(SessionSmpMixin):
             except Exception as e:
                 self.tracer.trace(self.peer, "ERROR", "TLV", f"0x{tlv .type :04x}", str(e)[:80])
 
-    def send_disconnect(self) -> Optional[str]:
-        """End the session gracefully: the closing message(s) of
-        close_with_revelation, the last carrying DISCONNECTED (L1). Returns
-        the first; any further ones wait in `final_revelation`."""
-        out = self.close_with_revelation(announce=True)
-        if not out:
-            return None
-        self.final_revelation.remove(out[0])
-        return out[0]
-
     def start_dake(self) -> Optional[str]:
         """Start DAKE as initiator (opportunistic)"""
         if not self._acquire_lock():
@@ -4219,9 +4141,6 @@ class EnhancedOTRSession(SessionSmpMixin):
 
             self.auto_smp_secret = False
 
-            self.pending_messages.clear()
-            self.received_messages.clear()
-
         except Exception as e:
             self.tracer.trace(self.peer, "ERROR", "CLEANUP", "FAILED", str(e))
 
@@ -4271,7 +4190,6 @@ class EnhancedOTRSession(SessionSmpMixin):
                 "session_id": self.session_id.hex()[:16] if self.session_id else None,
                 "created": time.ctime(self.created),
                 "last_activity": time.ctime(self.last_activity),
-                "queued_messages": len(self.pending_messages),
                 "has_ratchet": self.ratchet is not None,
                 "has_smp": self.rust_smp is not None,
                 "is_encrypted": self.session_state == SessionState.ENCRYPTED,
@@ -4307,11 +4225,11 @@ class EnhancedOTRSession(SessionSmpMixin):
             pass
 
 
-def _note_pq_refusal(manager, peer: str, code: str, detail: str) -> bool:
-    manager.__dict__.setdefault("pq_refusals", {})[peer] = code
+def _note_refusal(manager, peer: str, code: str, detail: str) -> bool:
+    manager.__dict__.setdefault("refusals", {})[peer] = code
     tracer = getattr(manager, "tracer", None)
     if tracer is not None:
-        tracer.trace(peer, "ERROR", "DAKE", "PQ_REFUSED", f"{code }: {detail }")
+        tracer.trace(peer, "ERROR", "DAKE", "REFUSED", f"{code }: {detail }")
     return True
 
 
@@ -4323,16 +4241,16 @@ def _refuse_old_protocol(manager, peer: str, dake) -> bool:
     on DAKE2, before anything is encrypted. The profile is signed and in the
     transcript, so what it lists is what the peer runs. True means refused:
     the caller abandons the handshake, and the code is kept for
-    `take_pq_refusal` so the app can say why.
+    `take_refusal` so the app can say why.
     """
     config = getattr(manager, "config", None)
-    if not getattr(config, "require_pq_v2", True):
+    if not getattr(config, "require_current_protocol", True):
         return False
     versions = getattr(getattr(dake, "remote_profile", None), "versions", None) or ()
     needed = (OTRConstants.PQ_RATCHET_VERSION, OTRConstants.DENIABLE_VERSION)
     if all(v in versions for v in needed):
         return False
-    return _note_pq_refusal(
+    return _note_refusal(
         manager, peer, "old_protocol",
         f"peer lists versions {list (versions )}; this build requires "
         f"{[hex (v ) for v in needed ]} (protocol v3). Connection refused.")
@@ -4360,7 +4278,7 @@ def _note_old_protocol_shape(manager, peer: str, wire: str) -> bool:
     versions = raw[off + 2:off + 2 + min(raw[off + 1], 8)]
     if 0x51 not in versions or OTRConstants.DENIABLE_VERSION in versions:
         return False
-    return _note_pq_refusal(
+    return _note_refusal(
         manager, peer, "old_protocol",
         "refused as malformed; its profile lists v2 (0x51), not v3 (0x52). "
         "Unauthenticated: the reason shown, not a decision.")
@@ -4385,546 +4303,6 @@ def _open_trust_db(config) -> "TrustDatabase":
         config.trust_dek_path, legacy_path=config.trust_db_path,
         read_legacy=lambda path: TrustDatabase(path, persistent=config.persist_trust)._db))
     return db
-
-
-class SessionManager:
-    """Session manager - owns DAKE engines and delegates to EnhancedOTRSession."""
-
-    def __init__(self, config: Optional[OTRConfig] = None, logger: Optional[OTRLogger] = None):
-        self.config = config or OTRConfig(test_mode=True)
-        self.logger = logger or NullLogger()
-
-        self.trust_db = _open_trust_db(self.config)
-        self.smp_storage = SMPAutoRespondStorage(self.config.smp_secrets_path)
-        _remove_retired_key_storage(self.config.key_storage_path)
-
-        # Identity.  Ephemeral unless the caller explicitly asked otherwise,
-        # because ephemeral is the IRC contract and IRC must not acquire a
-        # persistent identity by inheriting a default.
-        self.identity_is_persistent = False
-        self.client_profile = self._build_client_profile()
-
-        self.lock = threading.RLock()
-
-        self.sessions: Dict[str, EnhancedOTRSession] = {}
-        self.pending_dakes: Dict[str, RustDAKEAdapter] = {}
-        self._disconnect_callbacks: list = []
-
-
-    def _acquire_lock(self, timeout: float = 5.0) -> bool:
-        """Acquire lock with timeout"""
-        try:
-            return self.lock.acquire(timeout=timeout)
-        except Exception:
-            return False
-
-    def _release_lock(self):
-        """Safely release lock"""
-        try:
-            self.lock.release()
-        except Exception:
-            pass
-
-    def _build_client_profile(self):
-        """Return the ClientProfile this manager will use.
-
-        Two behaviours, chosen by config and never by guesswork:
-
-        * ``persist_identity`` false -- a fresh Ed448 identity, as OTRv4+ has
-          always done (ROADMAP Phase 5.3g).  This is the IRC contract: a nick
-          is ephemeral, so an identity pinned to one is pinned to nothing.
-        * ``persist_identity`` true -- the same identity every run, loaded from
-          a sealed record.  This is the XMPP contract: a JID is durable, so an
-          identity that changed under it every launch made TOFU meaningless and
-          made every reconnect look like a MITM.
-
-        Failure is closed.  If persistence was asked for and cannot be
-        delivered this raises, rather than quietly handing back an ephemeral
-        identity -- a silent fallback would change the local fingerprint with no
-        indication, and every peer holding a pin would see the change TOFU
-        exists to report.
-        """
-        if not self.config.persist_identity:
-            return ClientProfile()
-
-        # Imported here, not at module scope: the IRC client must never load
-        # the persistence machinery at all, and an import that only happens on
-        # the opted-in path makes that checkable rather than a promise.
-        from otrv4plus_identity import load_or_create_identity, IdentityUnavailable
-
-        try:
-            identity, prekey, _pub = load_or_create_identity(
-                self.config.identity_path, self.config.identity_dek_path)
-        except IdentityUnavailable:
-            self._trace_identity("FAILED",
-                                 "persistent identity unavailable - failing closed")
-            raise
-
-        self.identity_is_persistent = True
-        self._trace_identity("READY", "persistent identity loaded")
-        return ClientProfile(identity_key=identity, prekey=prekey)
-
-    def _trace_identity(self, state: str, detail: str) -> None:
-        """Trace without assuming this manager has a tracer (SessionManager does not)."""
-        tracer = getattr(self, "tracer", None)
-        if tracer is not None:
-            try:
-                tracer.trace("SYSTEM", "IDENTITY", None, state, detail)
-            except Exception:
-                pass
-    def get_fingerprint(self) -> str:
-        """Get local fingerprint"""
-        return self.client_profile.get_fingerprint()
-
-    def start_session(self, peer: str) -> Optional[str]:
-        """Start a new OTR session with peer"""
-        if not self._acquire_lock():
-            return None
-
-        try:
-            if peer in self.sessions:
-                return None
-
-            dake = RustDAKEAdapter(
-                client_profile=self.client_profile, explicit_initiator=True, logger=self.logger
-            )
-
-            try:
-                dake1 = dake.generate_dake1()
-                self.pending_dakes[peer] = dake
-                return dake1
-            except Exception as e:
-                if _debug.FLAGS.debug:
-                    print(f"Failed to start session: {e }")
-                return None
-        finally:
-            self._release_lock()
-
-    def handle_dake1(self, peer: str, dake1_msg: str) -> Optional[str]:
-        """Handle incoming DAKE1 message"""
-        if not self._acquire_lock():
-            return None
-
-        try:
-            dake = RustDAKEAdapter(
-                client_profile=self.client_profile, explicit_initiator=False, logger=self.logger
-            )
-
-            try:
-                # `peer`, not the default. Omitting it put every peer in one
-                # bucket, so the "per-peer" limit was process-wide and one
-                # sender could lock out DAKE1 from everybody else.
-                success = dake.process_dake1(dake1_msg, peer)
-                if success and _refuse_old_protocol(self, peer, dake):
-                    return None
-                if success:
-                    dake2 = dake.generate_dake2()
-                    self.pending_dakes[peer] = dake
-                    return dake2
-            except Exception as e:
-                if _debug.FLAGS.debug:
-                    print(f"Failed to handle DAKE1: {e }")
-            return None
-        finally:
-            self._release_lock()
-
-    def handle_dake2(self, peer: str, dake2_msg: str) -> Optional[str]:
-        """Handle incoming DAKE2 message"""
-        if not self._acquire_lock():
-            return None
-
-        try:
-            if peer not in self.pending_dakes:
-                return None
-
-            dake = self.pending_dakes[peer]
-            try:
-                success = dake.process_dake2(dake2_msg)
-                if success and _refuse_old_protocol(self, peer, dake):
-                    del self.pending_dakes[peer]
-                    return None
-                if success:
-                    dake3 = dake.generate_dake3()
-
-                    session = EnhancedOTRSession(
-                        peer=peer,
-                        is_initiator=True,
-                        tracer=OTRTracer(enabled=_debug.FLAGS.debug),
-                        logger=self.logger,
-                    )
-                    if getattr(self, "smp_notify_factory", None):
-                        session._smp_notify_cb = self.smp_notify_factory(peer)
-                    if getattr(self, "ping_refresh_cb", None):
-                        session._ping_refresh_cb = self.ping_refresh_cb
-
-                    session_keys = dake.get_session_keys()
-                    if session_keys:
-                        session.session_id = session_keys.get("session_id")
-                        session.root_key = session_keys.get("root_key")
-                        session.remote_long_term_pub = session_keys.get("peer_long_term_pub")
-
-                    session.smp_guided_prompt = getattr(
-                        self, "smp_guided_prompt", False)
-                    self.sessions[peer] = session
-                    del self.pending_dakes[peer]
-
-                    return dake3
-            except Exception as e:
-                if _debug.FLAGS.debug:
-                    print(f"Failed to handle DAKE2: {e }")
-                del self.pending_dakes[peer]
-            return None
-        finally:
-            self._release_lock()
-
-    def handle_dake3(self, peer: str, dake3_msg: str) -> bool:
-        """Handle incoming DAKE3 message"""
-        if not self._acquire_lock():
-            return False
-
-        try:
-            if peer not in self.pending_dakes:
-                return False
-
-            dake = self.pending_dakes[peer]
-            try:
-                success = dake.process_dake3(dake3_msg)
-                if success:
-                    session = EnhancedOTRSession(
-                        peer=peer,
-                        is_initiator=False,
-                        tracer=OTRTracer(enabled=_debug.FLAGS.debug),
-                        logger=self.logger,
-                    )
-                    if getattr(self, "smp_notify_factory", None):
-                        session._smp_notify_cb = self.smp_notify_factory(peer)
-                    if getattr(self, "ping_refresh_cb", None):
-                        session._ping_refresh_cb = self.ping_refresh_cb
-
-                    session_keys = dake.get_session_keys()
-                    if session_keys:
-                        session.session_id = session_keys.get("session_id")
-                        session.root_key = session_keys.get("root_key")
-                        session.remote_long_term_pub = session_keys.get("peer_long_term_pub")
-
-                    session.smp_guided_prompt = getattr(
-                        self, "smp_guided_prompt", False)
-                    self.sessions[peer] = session
-                    del self.pending_dakes[peer]
-                    return True
-            except Exception as e:
-                if _debug.FLAGS.debug:
-                    print(f"Failed to handle DAKE3: {e }")
-                del self.pending_dakes[peer]
-            return False
-        finally:
-            self._release_lock()
-
-    def has_session(self, peer: str) -> bool:
-        """Check if session exists for peer"""
-        return peer in self.sessions
-
-    def get_session(self, peer: str) -> Optional[EnhancedOTRSession]:
-        """Get session for peer"""
-        return self.sessions.get(peer)
-
-    def get_security_level(self, peer: str) -> UIConstants.SecurityLevel:
-        """Get security level for session with peer. A session that is not
-        ENCRYPTED now (finished, failed, or a new handshake under way) is
-        PLAINTEXT, whatever level it reached before: nothing can be sent in
-        it (`has_encrypted_session`)."""
-        session = self.sessions.get(peer)
-        if session is None or not session.is_encrypted():
-            return UIConstants.SecurityLevel.PLAINTEXT
-        return session.security_level
-
-    def encrypt_message(self, peer: str, plaintext: str) -> Optional[str]:
-        """Encrypt message for peer"""
-        if peer not in self.sessions:
-            return None
-
-        try:
-            session = self.sessions[peer]
-            return session.encrypt_message(plaintext)
-        except Exception as e:
-            if _debug.FLAGS.debug:
-                print(f"Encryption failed: {e }")
-            return None
-
-    def decrypt_message(self, peer: str, encrypted_msg: str) -> bytes:
-        """Decrypt message from peer.
-
-        After decrypting, the session's TLV router may have generated
-        a protocol response (SMP2, SMP3, SMP4) and stored it in
-        session._queued_smp_response.  We must drain that field and return
-        the response instead of the (empty) plaintext so the IRC client's
-        _handle_data_message receives an '?OTRv4 ...' string, detects it, and
-        calls send_otr_message.  Without this drain the SMP handshake stalls
-        after SMP1: Client B built SMP2 but it was never sent.
-        """
-        if peer not in self.sessions:
-            raise ValueError(f"No session with {peer }")
-
-        try:
-            session = self.sessions[peer]
-            plaintext = session.decrypt_message(encrypted_msg)
-
-            queued = getattr(session, "_queued_smp_response", None)
-            if queued:
-                session._queued_smp_response = None
-                return queued.encode("utf-8") if isinstance(queued, str) else queued
-
-            return plaintext
-        except Exception as e:
-            raise EncryptionError(f"Decryption failed: {e }", session=self.sessions.get(peer))
-
-    def get_session_info(self, peer: str) -> Dict[str, Any]:
-        """Get session information"""
-        if peer not in self.sessions:
-            return {}
-
-        session = self.sessions[peer]
-        return session.get_state_summary() if hasattr(session, "get_state_summary") else {}
-
-    def display_fingerprints(self, peer: str) -> str:
-        """Display fingerprints for session"""
-        if peer not in self.sessions:
-            return ""
-
-        session = self.sessions[peer]
-        local_fp = self.get_fingerprint()
-        remote_fp = session.get_fingerprint() if hasattr(session, "get_fingerprint") else ""
-
-        return f"Local: {local_fp }\nRemote: {remote_fp }"
-
-    def set_smp_secret(self, peer: str, secret: str) -> bool:
-        """Set SMP secret for auto-respond"""
-        try:
-            self.smp_storage.set_secret(peer, secret)
-            self.logger.debug("set_smp_secret: stored")
-        except Exception:
-            self.logger.debug("set_smp_secret: storage FAILED")
-
-        if peer in self.sessions:
-            try:
-                session = self.sessions[peer]
-                if hasattr(session, "set_smp_secret"):
-                    session.set_smp_secret(secret)
-                    self.logger.debug("set_smp_secret: session bound")
-            except Exception:
-                self.logger.debug("set_smp_secret: session bind FAILED")
-
-        return True
-
-    def start_smp(self, peer: str, secret: str, question: Optional[str] = None) -> Optional[str]:
-        """Start SMP verification - returns encrypted message ready to send."""
-        self.logger.debug("start_smp: called")
-
-        if peer not in self.sessions:
-            self.logger.debug("start_smp: no session")
-            return None
-
-        session = self.sessions[peer]
-
-        if hasattr(session, "start_smp"):
-            self.logger.debug("start_smp: calling session")
-            result = session.start_smp(secret, question)
-            self.logger.debug("start_smp: returned")
-            return result
-
-        self.logger.debug("start_smp: Session has no start_smp method")
-        return None
-
-    def process_smp_message(self, peer: str, smp_tlv: bytes) -> Optional[str]:
-        """Process SMP message and return encrypted response"""
-        if peer not in self.sessions:
-            return None
-
-        try:
-            session = self.sessions[peer]
-
-            self.smp_storage.bind_into(peer, session)
-
-            if hasattr(session, "process_smp_message"):
-                return session.process_smp_message(smp_tlv)
-
-        except Exception:
-            if _debug.FLAGS.debug:
-                print("SMP message processing failed")
-
-        return None
-
-    def get_smp_status(self, peer: str) -> Dict[str, Any]:
-        """Get SMP status for session."""
-        if peer not in self.sessions:
-            self.logger.debug("get_smp_status: no session")
-            return {
-                "state": "NONE",
-                "verified": False,
-                "failed": False,
-                "progress": "0/4",
-                "is_initiator": False,
-                "can_start_smp": True,
-                "should_auto_start_smp": False,
-                "has_question": False,
-                "question": "",
-                "auto_smp_secret": self.smp_storage.has_secret(peer),
-                "auto_smp_started": False,
-                "auto_smp_completed": False,
-                "can_retry": False,
-                "retry_count": 0,
-                "expired": False,
-            }
-
-        session = self.sessions[peer]
-
-        if hasattr(session, "get_smp_status"):
-            status = session.get_smp_status()
-            if "is_initiator" not in status:
-                status["is_initiator"] = getattr(session, "is_initiator", False)
-            status["auto_smp_secret"] = self.smp_storage.has_secret(peer)
-            status["auto_smp_started"] = getattr(session, "auto_smp_started", False)
-            status["auto_smp_completed"] = getattr(session, "auto_smp_completed", False)
-            status["should_auto_start_smp"] = False
-            status["can_start_smp"] = status.get(
-                "can_start_smp",
-                session.can_start_smp() if hasattr(session, "can_start_smp") else False,
-            )
-
-            self.logger.debug("get_smp_status: returned")
-            return status
-
-        return {
-            "state": "NONE",
-            "verified": False,
-            "failed": False,
-            "progress": "0/4",
-            "is_initiator": getattr(session, "is_initiator", False),
-            "can_start_smp": hasattr(session, "can_start_smp") and session.can_start_smp(),
-            "should_auto_start_smp": False,
-            "has_question": False,
-            "question": "",
-            "auto_smp_secret": self.smp_storage.has_secret(peer),
-            "auto_smp_started": False,
-            "auto_smp_completed": False,
-            "can_retry": False,
-            "retry_count": 0,
-            "expired": False,
-        }
-
-    def get_smp_progress(self, peer: str) -> Tuple[int, int]:
-        """Get SMP progress"""
-        if peer not in self.sessions:
-            return (0, 4)
-
-        session = self.sessions[peer]
-        if hasattr(session, "get_smp_progress"):
-            return session.get_smp_progress()
-        return (0, 4)
-
-    def get_smp_question(self, peer: str) -> str:
-        """Get SMP question if any"""
-        if peer not in self.sessions:
-            return ""
-
-        session = self.sessions[peer]
-        if hasattr(session, "get_smp_question"):
-            return session.get_smp_question()
-        return ""
-
-    def is_smp_verified(self, peer: str) -> bool:
-        """Check if SMP is verified"""
-        if peer not in self.sessions:
-            return False
-
-        session = self.sessions[peer]
-        if hasattr(session, "is_smp_verified"):
-            return session.is_smp_verified()
-        status = self.get_smp_status(peer)
-        return status.get("verified", False)
-
-    def abort_smp(self, peer: str) -> bool:
-        """Abort SMP for a peer"""
-        if peer not in self.sessions:
-            return False
-
-        session = self.sessions[peer]
-        if hasattr(session, "abort_smp"):
-            return session.abort_smp()
-        return False
-
-    def process_auto_smp(self, peer: str, smp_tlv: bytes) -> Optional[str]:
-        """Process SMP message with auto-respond"""
-        if peer not in self.sessions:
-            return None
-
-        try:
-            session = self.sessions[peer]
-            if hasattr(session, "process_auto_smp_response"):
-                return session.process_auto_smp_response(smp_tlv)
-        except Exception:
-            if _debug.FLAGS.debug:
-                print("Auto-SMP processing failed")
-        return None
-
-    def check_and_start_auto_smp(self, peer: str) -> Optional[str]:
-        """Check and start auto-SMP if configured and appropriate"""
-        return None
-
-    def end_session(self, peer: str):
-        """End session with peer - sends TLV_TYPE_DISCONNECTED per OTRv4 spec §3.6"""
-        if not self._acquire_lock():
-            return
-
-        try:
-            if peer in self.sessions:
-                session = self.sessions[peer]
-                try:
-                    if hasattr(session, "send_disconnect"):
-                        encrypted = session.send_disconnect()
-                        if encrypted:
-                            self._disconnect_callbacks.append((peer, encrypted))
-                except Exception:
-                    pass
-                session.terminate("session ended")
-                del self.sessions[peer]
-                self.logger.debug("end_session: ended")
-        finally:
-            self._release_lock()
-
-    def zeroize_all(self):
-        """Zeroize all sessions"""
-        if not self._acquire_lock():
-            return
-
-        try:
-            for peer, session in list(self.sessions.items()):
-                try:
-                    session.terminate("zeroize all")
-                except Exception:
-                    pass
-            self.sessions.clear()
-            self.pending_dakes.clear()
-            self.logger.debug("zeroize_all: All sessions zeroized")
-        finally:
-            self._release_lock()
-
-    def get_peer_fingerprint(self, peer: str) -> Optional[str]:
-        """Get peer's fingerprint"""
-        if peer not in self.sessions:
-            return None
-        return self.sessions[peer].get_fingerprint()
-
-    def is_peer_trusted(self, peer: str) -> bool:
-        """Check if peer is trusted"""
-        fingerprint = self.get_peer_fingerprint(peer)
-        if not fingerprint:
-            return False
-        return self.trust_db.is_trusted(peer, fingerprint)
-
-    def trust_fingerprint(self, peer: str, fingerprint: str) -> bool:
-        """Trust a fingerprint"""
-        return self.trust_db.add_trust(peer, fingerprint)
 
 
 class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
@@ -5018,7 +4396,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         return ClientProfile(identity_key=identity, prekey=prekey)
 
     def _trace_identity(self, state: str, detail: str) -> None:
-        """Trace without assuming this manager has a tracer (SessionManager does not)."""
+        """Trace, if this manager was given a tracer."""
         tracer = getattr(self, "tracer", None)
         if tracer is not None:
             try:
@@ -5188,16 +4566,12 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
                     dake1 = session.start_dake()
                     if dake1:
                         self._sent_dake1[peer] = dake1
-                        session.queue_outgoing_message(message)
-
-                        self.tracer.trace(
-                            peer,
-                            "QUEUE",
-                            "MESSAGE",
-                            "QUEUED",
-                            "message queued for later encryption",
-                        )
-
+                        # The DAKE1 is what goes. The message does not, and
+                        # no copy is kept here: the caller holds its own line
+                        # until has_encrypted_session (every app's outbox).
+                        if message:
+                            self.tracer.trace(peer, "SEND", "PLAINTEXT", "NOT_SENT",
+                                              "no session yet; handshake started")
                         return dake1, True
                     else:
                         self.tracer.trace(peer, "ERROR", "DAKE", "FAILED", "could not start DAKE")
@@ -5209,12 +4583,8 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
                     return None, False
 
             elif session.session_state == SessionState.DAKE_IN_PROGRESS:
-                session.queue_outgoing_message(message)
-
-                self.tracer.trace(
-                    peer, "QUEUE", "MESSAGE", "QUEUED", "DAKE in progress, message queued"
-                )
-
+                self.tracer.trace(peer, "SEND", "DAKE_IN_PROGRESS", "NOT_SENT",
+                                  "handshake in progress; the caller keeps the message")
                 return None, False
 
             else:
@@ -5536,8 +4906,8 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         of the three cases: a stuck handshake has no encrypted session to send
         through, and on glare we are about to answer the peer's DAKE1 as
         responder -- telling them we disconnected first is the opposite of
-        what is happening. `SessionManager.end_session` does emit one, because
-        it is the graceful-goodbye path; this is the reset path.
+        what is happening. Sign-out and quit pass [announce]: that is the
+        graceful-goodbye path; the callers below are the reset path.
 
         The trust database is untouched. A pinned fingerprint is long-term
         identity, and forgetting it here would turn every reset into a fresh

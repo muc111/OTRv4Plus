@@ -250,10 +250,13 @@ class TestTheSmpParameters:
             r'const (SMP_VERSION_\w+):\s*u8 = (0x[0-9a-fA-F]+);', self._smp())}
         assert code == {"SMP_VERSION_CLASSICAL": 1,
                         "SMP_VERSION_PQ": 2,
-                        "SMP_VERSION_PQ_ARGON2": 3}, code
+                        "SMP_VERSION_PQ_ARGON2": 3,
+                        "SMP_VERSION_PROVEN": 4}, code
         text = spec_text()
         assert "`0x01` = classical SMP only" in text
         assert "`0x03` = hybrid post-quantum, Argon2id" in text
+        assert "`0x04` = as `0x03`, with SMP3 carrying the proof for Pa and Qa" in text
+        assert "`0x04` is the only version a build sends or accepts" in text
 
     def test_the_argon2_costs_are_the_documented_ones(self):
         """These are wire format: differing costs make SMP fail as a mismatch."""

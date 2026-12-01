@@ -214,10 +214,10 @@ class TrustMixin:
               "/trust-reset %s" % peer)
         return True
 
-    def _report_pq_refusal(self, peer):
+    def _report_refusal(self, peer):
         """The engine refused this handshake because the contact's app runs
         an older protocol (before v3, the deniable handshake)."""
-        take = getattr(self.otr, "take_pq_refusal", None)
+        take = getattr(self.otr, "take_refusal", None)
         code = take(peer) if take is not None else None
         if code == "old_protocol":
             print("[trust] HANDSHAKE REFUSED (old_protocol): %s runs an older "

@@ -448,7 +448,7 @@ class IrcUiMixin:
                 self.panel_manager.add_panel("debug", "debug")
         elif cmd == "version":
             self.add_message("system", f"Version: {VERSION }")
-            self.add_message("system", "DAKE   : 🦀 Rust (X448 + ML-KEM-1024 + ML-DSA-87)")
+            self.add_message("system", "DAKE   : 🦀 Rust (X448 + ML-KEM-1024, deniable ring signature)")
             self.add_message("system", "Ratchet: 🦀 Rust (zeroize-on-drop)")
             self.add_message(
                 "system", "SMP    : 🦀 Rust (ML-KEM-1024 + ML-DSA-87 hybrid PQC, ZeroizeOnDrop)"

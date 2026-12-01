@@ -22,8 +22,9 @@ fn state(init: bool, v: u8) -> SmpState {
 
 fuzz_target!(|x: In| {
     if x.msg.len() > 64 * 1024 { return; }
-    // 0x01 classical keeps runs fast; 0x03 exercises the ML-DSA/ML-KEM layer.
-    let v = if x.classical { 0x01 } else { 0x03 };
+    // 0x01 classical keeps runs fast; 0x04, the version a build speaks,
+    // exercises the ML-DSA/ML-KEM layer.
+    let v = if x.classical { 0x01 } else { 0x04 };
     let mut a = state(true, v);
     let mut b = state(false, v);
     match x.step % 4 {

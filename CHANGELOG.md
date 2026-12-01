@@ -4,6 +4,59 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 
 ---
 
+## Android 0.7.0-experimental.rc.216-untested — 2026-12-01 — a forgeable verification fixed
+
+Client 10.33.0, Rust core 0.16.0, desktop 0.17.0. The last build tested on
+devices is still rc.194. **Update both phones (and any desktop or terminal
+client) together:** verifying a contact (SMP) between this build and rc.215
+or earlier stops with "this contact's app is a different version"; chats,
+calls and files between them still work.
+
+- **Verifying a contact could be passed without knowing the answer.** The
+  shared-secret check (SMP) is meant to prove the other side knows the answer
+  you agreed on. Its third message was missing a proof the protocol requires,
+  so whoever *started* a check could make the side that *answered* it show
+  "verified" without knowing the answer. Someone who had put themselves
+  between you (the server, or an impostor after a key change) could start a
+  check, you would answer it, and your app would show them as your contact,
+  verified, and clear a key-change block on calls, files and groups. A check
+  you started yourself was not affected. Fixed: SMP now carries both proofs
+  OTRv4 specifies (SMP wire 0x04), the forged message is a test, and no build
+  accepts the old messages. **If you verified a contact by answering a check
+  they started, verify again with this build.**
+- **A handshake that cannot start its encryption is not shown as
+  encrypted.** If the message keys could not be set up after a handshake (it
+  should never happen), the chat showed as encrypted, nothing could be sent,
+  and the other side was told the handshake had finished. Now the handshake
+  fails, nothing is shown as encrypted, a working session is kept, and the
+  next message starts a new handshake.
+- **Terminal client: a message typed while the session had just ended is
+  kept, not shown as sent.** It was shown as sent while only the new
+  handshake went out; it now waits in the outbox like any other line.
+- **Removed: a second, unused session manager** with its own handshake and
+  SMP code (none of the checks the apps' path has), and the engine's own
+  outgoing queue, which only logged up to 50 characters of a queued message
+  in debug mode and then dropped it.
+- **Every security check is now guarded by a test.** Each check in the
+  handshake, SMP, the double ratchet and the group code was removed in turn
+  to see whether a test noticed; twelve did not, and neither did leaving one
+  of the two secrets out of the group key exchange's hybrid combiner. Each
+  now has a test that fails without it (docs/SECURITY_AUDIT_2026-11-29.md,
+  addendum 2). A handshake message whose profile fails its signature check
+  now leaves nothing of itself behind.
+
+**Verification.** Python 9119 passed, 8 skipped (the full suite; three tests
+that pinned SMP 0x03 and the removed manager were updated). Rust core 247
+passed (13 new), MLS 78 (1 new); clippy clean on both; the fuzz targets
+build. Mutation check: 27 checks in the core removed in turn; 12 went
+unnoticed, one of them equivalent (D6: the Ed448 library refuses that key
+too). After the new tests, a second run over the other eleven, the four new
+SMP checks, five MLS checks (two of them the hybrid combiner, which passed
+every test before its own) and five Python fixes found no survivor.
+**Not yet run on phones:** verify a
+contact both ways between two rc.216 phones, and check that an rc.215 phone
+is told "a different version".
+
 ## Android 0.7.0-experimental.rc.215-untested — 2026-11-30 — hardening after protocol v3
 
 Client 10.32.1, Rust core 0.15.0, desktop 0.16.1. Talks to rc.214 (the

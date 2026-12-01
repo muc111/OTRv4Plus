@@ -121,12 +121,13 @@ class TestTheSmpClaims:
                 "smp.rs now uses %s -- the README says it does not" % token)
 
     def test_the_default_wire_version_is_documented(self, readme):
-        """0x03 has been the default since v10.13.0; the README said 0x02."""
+        """0x04 is the default since v10.33.0 (rc.216: the proofs 0x03's
+        SMP3 lacked); 0x03 was from v10.13.0, and the README once said 0x02."""
         smp_rs = _read(os.path.join("Rust", "src", "smp.rs"))
-        assert "version: SMP_VERSION_PQ_ARGON2" in smp_rs, (
+        assert "version: SMP_VERSION_PROVEN" in smp_rs, (
             "the default wire version changed; the README needs rereading")
-        assert "`0x03`" in readme
-        assert "default since v10.13.0" in readme
+        assert "`0x04`" in readme
+        assert "default since v10.33.0" in readme
 
 
 class TestTheVoiceCaveatIsNotStale:

@@ -5,12 +5,20 @@ package org.otrv4plus.android.crypto
 /**
  * MLS, as a boundary rather than an implementation.
  *
+ * NOT WHERE SECURE GROUPS LIVE. Secure groups (MLS+, the hybrid suite) are
+ * implemented and shipped: the Rust crate `Rust/mls`, driven by
+ * `android_bridge/groups.py`, created from the Rooms screen. They do not go
+ * through this provider or [EncryptionSelector], which only ever builds 1:1
+ * conversation references. This class is the selector's MLS entry, and it
+ * stays [Availability.NOT_IMPLEMENTED] because MLS is not offered there.
+ * What follows is the seam's original design note.
+ *
  * WHAT THIS IS
  * ------------
- * The seam. RFC 9420 group messaging is intended to run over this project's
- * I2P datagram transport, and the point of writing this file now — before any
- * of that exists — is that the chat architecture should not need rewriting
- * when it does. The layering it has to fit into:
+ * The seam. RFC 9420 group messaging was intended to run over this project's
+ * I2P datagram transport, and the point of writing this file early was that
+ * the chat architecture should not need rewriting when it did. The layering
+ * it has to fit into:
  *
  *     MLS group state
  *            ↓

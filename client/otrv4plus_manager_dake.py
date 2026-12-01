@@ -13,7 +13,6 @@ and when a session becomes ENCRYPTED.
 Moved out of otrv4+.py unchanged (2026-11-11), so a reviewer can read the
 handshake on its own.
 """
-import secrets
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:  # the session class lives in the engine, which imports this module
@@ -225,13 +224,9 @@ class ManagerDakeMixin:
                     self.tracer.trace(peer, "ERROR", "DAKE2", "NO_KEYS", "")
                     return None
 
-                session.session_id = session_keys.get("session_id") or secrets.token_bytes(32)
-                session.root_key = session_keys.get("root_key")
-                session._dake_chain_key_send = session_keys.get("chain_key_send")
-                session._dake_chain_key_recv = session_keys.get("chain_key_recv")
-                session._dake_brace_key = session_keys.get("brace_key")
-
-                session._dake_output = session_keys.get("_dake_output")
+                # Both from the Rust DAKE; a missing one fails the handshake.
+                session.session_id = session_keys["session_id"]
+                session._dake_output = session_keys["_dake_output"]
 
                 pub_key_data = session_keys.get("peer_long_term_pub")
                 if isinstance(pub_key_data, bytes):
@@ -286,13 +281,9 @@ class ManagerDakeMixin:
                     self.tracer.trace(peer, "ERROR", "DAKE3", "NO_KEYS", "")
                     return None
 
-                session.session_id = session_keys.get("session_id") or secrets.token_bytes(32)
-                session.root_key = session_keys.get("root_key")
-                session._dake_chain_key_send = session_keys.get("chain_key_send")
-                session._dake_chain_key_recv = session_keys.get("chain_key_recv")
-                session._dake_brace_key = session_keys.get("brace_key")
-
-                session._dake_output = session_keys.get("_dake_output")
+                # Both from the Rust DAKE; a missing one fails the handshake.
+                session.session_id = session_keys["session_id"]
+                session._dake_output = session_keys["_dake_output"]
 
                 pub_key_data = session_keys.get("peer_long_term_pub")
                 if isinstance(pub_key_data, bytes):
@@ -336,15 +327,31 @@ class ManagerDakeMixin:
                 pass
                 return None
 
-    def take_pq_refusal(self, peer: str) -> Optional[str]:
+    def take_refusal(self, peer: str) -> Optional[str]:
         """Why the last handshake with `peer` was refused (`old_protocol`), once."""
-        return self.__dict__.get("pq_refusals", {}).pop(peer, None)
+        return self.__dict__.get("refusals", {}).pop(peer, None)
 
     def _establish_session(self, session: "EnhancedOTRSession", peer: str, reason: str) -> None:
+        """Start the double ratchet, then drive the session to ENCRYPTED.
+
+        The ratchet first: a session is ENCRYPTED only with one. It used to
+        be the other way round, and a ratchet that would not start was
+        traced and passed over -- the session showed as encrypted, every
+        send failed, and as initiator we still sent the peer a DAKE3. Now
+        this raises: the caller's handshake fails (no DAKE3 is
+        returned, no live session is replaced) and the half-made session
+        goes back to PLAINTEXT, so the next message starts a new DAKE.
         """
-        Drive EnhancedOTRSession from PLAINTEXT/DAKE_IN_PROGRESS → ENCRYPTED
-        and initialise the double ratchet.
-        """
+        if session.ratchet is None:
+            try:
+                session._initialize_ratchet()
+            except Exception as e:
+                self.tracer.trace(peer, "ERROR", "RATCHET", "INIT_FAILED", str(e))
+                if self._pending_sessions.get(peer) is session:
+                    self._pending_sessions.pop(peer, None)
+                self._reset_handshake(peer, session)
+                raise
+
         if session.session_state == SessionState.PLAINTEXT:
             try:
                 session.transition_session(
@@ -365,12 +372,6 @@ class ManagerDakeMixin:
         else:
             session.session_state = SessionState.ENCRYPTED
             session.security_level = UIConstants.SecurityLevel.ENCRYPTED
-
-        if session.ratchet is None:
-            try:
-                session._initialize_ratchet()
-            except Exception as e:
-                self.tracer.trace(peer, "ERROR", "RATCHET", "INIT_FAILED", str(e))
 
     def handle_dake1(self, peer: str, payload: str) -> Optional[str]:
         result = self.handle_incoming_message(peer, payload)

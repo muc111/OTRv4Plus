@@ -148,7 +148,7 @@ class ChaquopyOtrCore private constructor(
                     py.getModule("android_bridge.account_identity").callAttr(
                         "for_android", KeystoreVault.open(appContext, KeystoreVault.IDENTITY)))
             }
-            // P1: each account's contact pins (fingerprints, ML-DSA keys,
+            // P1: each account's contact pins (Ed448 fingerprints and
             // "They match"), kept between runs in the vault's own trust
             // section -- apart from identities and from chat history. Only a
             // real KeystoreVault keeps them: on the in-memory fallback Python

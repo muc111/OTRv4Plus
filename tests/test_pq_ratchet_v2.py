@@ -39,7 +39,7 @@ def _pair(monkeypatch, alice_versions=None, bob_versions=None, rekey=3):
     a, b = E._manager(), E._manager()
     if alice_versions is not None or bob_versions is not None:
         # v1 interop needs the policy off: by default an old peer is refused.
-        a.config.require_pq_v2 = b.config.require_pq_v2 = False
+        a.config.require_current_protocol = b.config.require_current_protocol = False
     if alice_versions is not None:
         a.client_profile.versions = alice_versions
     if bob_versions is not None:

@@ -70,13 +70,13 @@ def test_a_peer_on_an_earlier_protocol_is_refused(old, who):
     (a if who == "initiator" else b).client_profile.versions = list(old)
     assert not _handshake(a, b), "no fallback to the signed handshake"
     refuser, peer = (b, A) if who == "initiator" else (a, B)
-    assert refuser.take_pq_refusal(peer) == "old_protocol"
+    assert refuser.take_refusal(peer) == "old_protocol"
 
 
 def test_with_the_policy_off_an_older_profile_still_talks():
-    """Interop tests only: `require_pq_v2` off."""
+    """Interop tests only: `require_current_protocol` off."""
     a, b = E._manager(), E._manager()
-    a.config.require_pq_v2 = b.config.require_pq_v2 = False
+    a.config.require_current_protocol = b.config.require_current_protocol = False
     b.client_profile.versions = [otr.OTRConstants.PROTOCOL_VERSION]
     assert _handshake(a, b)
 
@@ -128,8 +128,8 @@ def test_the_app_is_told_why_with_a_registered_code():
     app = OtrApp.__new__(OtrApp)
     seen = []
     app._emit = seen.append
-    app._engine = types.SimpleNamespace(take_pq_refusal=lambda peer: "old_protocol")
-    app._report_pq_refusal(B)
+    app._engine = types.SimpleNamespace(take_refusal=lambda peer: "old_protocol")
+    app._report_refusal(B)
     assert [(e.peer, e.code) for e in seen] == [(B, "old_protocol")]
     assert "old_protocol" in codes.CODES
     for gone in ("pq_downgrade", "pq_key_changed", "pq_v2_required"):
@@ -170,14 +170,14 @@ def test_a_v2_dake1_is_refused_and_named_as_an_older_protocol():
     a, b = E._manager(), E._manager()
     assert b.handle_incoming_message(A, _v2_shaped(_dake1(a))) is None
     assert not b.has_encrypted_session(A)
-    assert b.take_pq_refusal(A) == "old_protocol"
+    assert b.take_refusal(A) == "old_protocol"
 
 
 def test_a_malformed_v3_dake1_is_refused_without_a_reason_given():
     """Advisory only: junk after a v3 profile is not called an old app."""
     a, b = E._manager(), E._manager()
     assert b.handle_incoming_message(A, _v2_shaped(_dake1(a), versions_byte=0x52)) is None
-    assert b.take_pq_refusal(A) is None
+    assert b.take_refusal(A) is None
 
 
 def test_the_old_protocol_hint_never_raises_on_hostile_bytes():

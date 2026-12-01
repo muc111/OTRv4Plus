@@ -76,6 +76,9 @@ object FailureText {
         // refused, never talked to with less.
         "old_protocol" to "Encryption with this contact was refused: their app runs an older version of the protocol. Both of you need this version or newer.",
         "smp_not_produced" to "The verification could not be started. Try again.",
+        // rc.216: SMP 0x04 only. A contact on an earlier build is refused at
+        // the first message; that is not a wrong answer.
+        "smp_version_mismatch" to "Verification stopped: this contact's app is a different version, so the check cannot run. This is not a wrong answer. Both of you need the same version; then verify again.",
         "smp_respond_failed" to "Your verification answer could not be sent. Try again.",
         "smp_resume_failed" to "The verification could not be continued. Ask them to start it again.",
         "smp_resume_unsupported" to "The verification could not be continued. Ask them to start it again.",

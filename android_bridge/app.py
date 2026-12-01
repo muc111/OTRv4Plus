@@ -709,7 +709,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
                       reply_to: str = ""):
         """(payload, should_send) for a typed line: with its MESSAGE_META
         (id, reply) when a session is up, otherwise exactly what
-        `handle_outgoing_message` does (queueing included)."""
+        `handle_outgoing_message` does (a DAKE1 for a peer with no session;
+        the engine keeps no copy of the line)."""
         send_meta = getattr(self._engine, "send_text_with_tlv", None)
         if message_id and send_meta is not None and _actions.valid_id(message_id):
             try:
@@ -968,10 +969,10 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             return True     # cannot tell: do not send a request on a guess
         return False
 
-    def _report_pq_refusal(self, peer: str) -> None:
+    def _report_refusal(self, peer: str) -> None:
         """The engine refused a handshake because the contact's app runs an
         older protocol (before v3): `old_protocol`."""
-        take = getattr(self._engine, "take_pq_refusal", None)
+        take = getattr(self._engine, "take_refusal", None)
         refused = take(peer) if take is not None else None
         if refused == "old_protocol":
             self._emit(ErrorOccurred(peer=peer, code="old_protocol"))
@@ -1166,9 +1167,10 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         goes out in the clear, even if the handshake fails. Success is reported
         from the send itself, not from creating the session --
         `handle_outgoing_message` returns `(payload, should_send)` and the payload
-        must be handed to the transport. The transport fragments it
-        (`otrv4plus_fragment.MAX_FRAGMENT`): a DAKE2 is ~11.7 KB after base64,
-        above I2P's ~8 KB comfortable message size.
+        must be handed to the transport. The transport fragments what needs it
+        (`otrv4plus_fragment.MAX_FRAGMENT`): a v3 DAKE frame is under 2.6 KB and
+        goes whole; the SMP frames (to ~16.5 KB) are above I2P's ~8 KB
+        comfortable message size.
         """
         peer = self.canonical_peer(peer)
         self._refuse_room(peer, 'room_not_encryptable')
@@ -1418,8 +1420,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         if not secure:
             # Not encrypted and nothing above decided: it waits for the
             # session, which is started now. Never the engine's opportunistic
-            # path, which would answer with a DAKE1 "to send" and keep the
-            # text in a queue of its own.
+            # path, which would answer with a DAKE1 "to send" and keep no
+            # copy of the text.
             if not self._hold(peer, body, message_id, reply_to):
                 return self.SEND_FAILED
             try:
@@ -1435,8 +1437,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             return self.SEND_FAILED
 
         if not should_send:
-            # No session yet. The OUTBOX holds it (the engine's own queue is
-            # dropped when its handshake completes) and sends it then.
+            # No session yet. The OUTBOX holds it (the engine keeps no copy)
+            # and sends it then.
             return self.SEND_QUEUED if self._hold(peer, body, message_id, reply_to) else self.SEND_FAILED
         if not payload:
             return self.SEND_FAILED
@@ -1523,7 +1525,7 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         self._send_final_revelations()
 
         if result is None:
-            self._report_pq_refusal(peer)
+            self._report_refusal(peer)
             # Protocol frame (DAKE/SMP), not user text: surface any state change.
             after = self.security_state(peer)
             if kind and after == before:

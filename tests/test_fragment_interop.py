@@ -12,10 +12,14 @@ Before the extraction the answer was no, in both directions:
     into `?OTRv4F|` stanzas. The Android transport passed each one straight to
     `OtrApp.receive_message`, so the engine saw fragments where it expected a
     frame.
-  * Android -> Termux. The Android transport sent the payload whole. A DAKE2
-    is about 11.7 KB after base64 -- 1568 bytes of ML-KEM-1024 ciphertext, a
-    2592-byte ML-DSA-87 public key and a 4627-byte signature -- and that is
-    aimed straight at the ~8 KB I2P cliff.
+  * Android -> Termux. The Android transport sent the payload whole. A v2
+    DAKE2 was about 11.7 KB after base64 -- 1568 bytes of ML-KEM-1024
+    ciphertext, a 2592-byte ML-DSA-87 public key and a 4627-byte signature --
+    and that was aimed straight at the ~8 KB I2P cliff.
+
+Since protocol v3 a DAKE frame is under 2.6 KB and goes out whole. The frames
+that fragment now are SMP's (SMP2 is about 16.5 KB: it carries that same
+ciphertext, key and signature) and every MLS frame.
 
 So the tests here drive the REAL objects on both sides. The terminal side is
 `OTRv4PlusXMPP.send_otr_fragmented` / `_reassemble_fragment`, unbound against a
@@ -41,11 +45,13 @@ JID = "alice@otrv4plus.i2p"
 SERVER = "hq4t24b7vkllfbk55e5xfocqhfi7hxprwc47zyuilbg6wgzikidq.b32.i2p"
 PEER = "bob@otrv4plus.i2p"
 
-#: Sizes that matter, and why.
-DAKE2 = 11716      # forces fragmentation; the frame that blocked interop
-DAKE1 = 4455       # under the threshold: must stay a single stanza
-DAKE3 = 4857       # likewise
-SMP1 = 8100        # observed SMP1 size; fragments
+#: Sizes that matter, and why: the v3 wire as measured at rc.216, base64
+#: armour and OTR framing included.
+SMP2 = 16560       # the largest 1:1 frame: three stanzas
+SMP1 = 8078        # two stanzas
+DAKE1 = 2494       # under the threshold: must stay a single stanza
+DAKE2 = 2579       # likewise
+DAKE3 = 313        # likewise
 
 
 def payload_of(size, fill="A"):
@@ -170,7 +176,7 @@ def android():
 class TestTermuxToAndroid:
     """The terminal client fragments; the Android transport reassembles."""
 
-    @pytest.mark.parametrize("size", [DAKE2, SMP1, 13000, 24000])
+    @pytest.mark.parametrize("size", [SMP2, SMP1, 13000, 24000])
     def test_a_fragmented_frame_reaches_the_engine_whole(
             self, terminal_cls, android, size):
         original = payload_of(size, "D")
@@ -182,14 +188,14 @@ class TestTermuxToAndroid:
             android.receive(body)
 
         assert android.delivered == [(PEER, original)], (
-            "the engine was handed %d payload(s); a Termux peer's DAKE2 must "
+            "the engine was handed %d payload(s); a Termux peer's SMP2 must "
             "arrive as exactly one whole frame"
             % len(android.delivered))
 
     def test_nothing_reaches_the_engine_until_the_set_is_complete(
             self, terminal_cls, android):
         tx = TerminalStub()
-        terminal_cls.send_otr_fragmented(tx, PEER, payload_of(DAKE2))
+        terminal_cls.send_otr_fragmented(tx, PEER, payload_of(SMP2))
         for body in tx.sent[:-1]:
             android.receive(body)
         assert android.delivered == [], (
@@ -206,7 +212,7 @@ class TestTermuxToAndroid:
             android.receive(body)
         assert android.delivered == [(PEER, original)]
 
-    @pytest.mark.parametrize("size", [DAKE1, DAKE3, 500])
+    @pytest.mark.parametrize("size", [DAKE1, DAKE2, DAKE3, 500])
     def test_an_unfragmented_frame_is_unchanged(
             self, terminal_cls, android, size):
         """Ordinary messages and the small DAKE frames must behave exactly as
@@ -229,7 +235,7 @@ class TestTermuxToAndroid:
 class TestAndroidToTermux:
     """The Android transport fragments; the terminal client reassembles."""
 
-    @pytest.mark.parametrize("size", [DAKE2, SMP1, 13000, 24000])
+    @pytest.mark.parametrize("size", [SMP2, SMP1, 13000, 24000])
     def test_a_large_frame_is_fragmented_before_it_goes_out(
             self, terminal_cls, android, size):
         original = payload_of(size, "G")
@@ -253,7 +259,7 @@ class TestAndroidToTermux:
         """The strongest statement of interoperability available without a
         network: for the same payload and the same counter state, both sides
         put exactly the same bytes on the wire."""
-        original = payload_of(DAKE2, "H")
+        original = payload_of(SMP2, "H")
 
         android.transport.send(PEER, original)
 
@@ -263,7 +269,7 @@ class TestAndroidToTermux:
         assert android.sent == tx.sent, (
             "the two clients disagree on the wire format")
 
-    @pytest.mark.parametrize("size", [DAKE1, DAKE3, 500])
+    @pytest.mark.parametrize("size", [DAKE1, DAKE2, DAKE3, 500])
     def test_a_small_frame_goes_out_whole_and_unwrapped(self, android, size):
         original = payload_of(size, "I")
         android.transport.send(PEER, original)
@@ -383,7 +389,7 @@ class TestTheCounterSemanticsSurvived:
     def test_the_return_value_is_the_stanza_count(self, terminal_cls):
         tx = TerminalStub()
         assert terminal_cls.send_otr_fragmented(
-            tx, PEER, payload_of(DAKE2)) == 2
+            tx, PEER, payload_of(SMP1)) == 2
 
     def test_it_works_without_an_init(self, terminal_cls):
         """The pump reads it off a client that the fragmentation tests build
@@ -414,7 +420,7 @@ class TestTheAndroidSessionDoesNotHoardFragments:
         reason to keep them."""
         side = AndroidSide()
         tx = TerminalStub()
-        terminal_cls.send_otr_fragmented(tx, PEER, payload_of(DAKE2))
+        terminal_cls.send_otr_fragmented(tx, PEER, payload_of(SMP2))
         side.receive(tx.sent[0])
         assert side.transport._reassembler.pending() == 1
         side.close()

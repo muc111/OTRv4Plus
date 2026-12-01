@@ -51,7 +51,7 @@ instead of restating it.
 | G1 | `RustDAKEAdapter.is_expired()` is a stub; DAKE handshake timeout absent | Low | **RESOLVED** (2026-10-24) -- `tests/test_dake_timeout.py`; `test_08_dake_timeout` no longer an expected failure |
 | G2 | Two divergent copies of `otrv4_testlib.py`; which loads depends on collection order | Low | **RESOLVED** (2026-10-24) -- one copy, `tests/otrv4_testlib.py`; `tests/test_dake_timeout.py::test_there_is_one_test_library` |
 | B1-seed | Persisting an identity requires the seed to exist in Python | Design | **RESOLVED** |
-| A1 | Ratchet brace key is never folded into root/chain keys (SPEC §5.2 not implemented): no post-quantum post-compromise recovery | Design / High (spec divergence) | **MITIGATED** (2026-10-24) -- mitigated by the new v2 ratchet, which rotates ML-KEM secrets about every round trip once the first DH ratchet step has happened (after 100 messages in one direction or 24 hours; before it the handshake's ML-KEM secret protects the keys) and folds each into the root (SPEC §5.1-5.2; `ratchet::pq_ratchet`, `tests/test_pq_ratchet_v2.py`). A peer without v2 is refused by default (`require_pq_v2`, code `pq_v2_required`), so the v1 derivation is no longer reached; its code remains for that switch and stays pinned by `ratchet::audit_brace_folding`. Kept listed as a known limitation: the combiner and its interleaving with loss want expert review (CRYPTO_AUDIT §7 item 3), and SPEC §5.1 states a residual |
+| A1 | Ratchet brace key is never folded into root/chain keys (SPEC §5.2 not implemented): no post-quantum post-compromise recovery | Design / High (spec divergence) | **MITIGATED** (2026-10-24) -- mitigated by the new v2 ratchet, which rotates ML-KEM secrets about every round trip once the first DH ratchet step has happened (after 100 messages in one direction or 24 hours; before it the handshake's ML-KEM secret protects the keys) and folds each into the root (SPEC §5.1-5.2; `ratchet::pq_ratchet`, `tests/test_pq_ratchet_v2.py`). A peer without v2 is refused by default (`require_current_protocol`, code `pq_v2_required`), so the v1 derivation is no longer reached; its code remains for that switch and stays pinned by `ratchet::audit_brace_folding`. Kept listed as a known limitation: the combiner and its interleaving with loss want expert review (CRYPTO_AUDIT §7 item 3), and SPEC §5.1 states a residual |
 | A2 | DAKE post-quantum authentication is initiator-only and strippable by an active quantum adversary | Design / Medium | **OPEN, by decision** (rc.214, owner, 2026-11-29: "clean break is fine", choosing participation deniability). Protocol v3 has no post-quantum authentication at all: the handshake is authenticated by the Ed448 ring signature, the DAKE2 MAC and prekey X448 (SPEC §4.3), so an adversary who breaks Ed448 or X448 *during* a handshake can impersonate, as with Signal's PQXDH. ML-KEM-1024 still keys the session against recording now and decrypting later. History: v2 (2026-10-24 to rc.213) resolved this with long-term ML-DSA-87 signatures both ways, pinned per contact (`pq_downgrade`, `pq_key_changed`); those made a transcript prove that two identities talked (SPEC §10.1) and are removed, with the pins, the `.mldsa` identity records (left in place, not read; Wipe & Exit removes them) and the refusal codes. Every build before v3 is refused (`old_protocol`). The route to deniable post-quantum authentication is KEM-based, and needs review. `dake::deniable_handshake_tests`, `tests/test_deniable_handshake_v3.py`. Residual: TOFU (shared residual) |
 | A3 | Crafted `.otrv` header overflowed `8 * p` before bounding p: process abort (overflow-checks + panic=abort) | Medium (DoS) | **RESOLVED** -- `container::tests::a_huge_lane_count_is_refused_not_an_overflow`; found by `fuzz/container_header` |
 | A4 | Ring verifier accepted the identity point as a ring member (signable by anyone) | Low | **RESOLVED** -- `ring_sig::audit_identity_point` |
@@ -63,6 +63,41 @@ instead of restating it.
 | X1 | With TLS certificate checks off (I2P, .onion), a server reached by a human-readable `.i2p` NAME is bound only by the router's address book; a substituted server can offer only SASL PLAIN and capture the XMPP account password | Medium | **RESOLVED-CLAIM** (Android and the terminal client; claim: a changed destination receives no byte, and no password is sent where certificate checks are off) -- both options, combined: the resolved destination is pinned per server name and a changed one is refused before STREAM CONNECT (nothing reaches it; explicit, confirmed re-approval of exactly that destination), and SASL is SCRAM-only wherever certificate checks are off. `tests/test_x1_destination_pinning.py`, `tests/test_x1_terminal_client.py`. Residuals: TOFU (shared residual); SCRAM guessing and first registration (X1 section). An unreadable pins file is refused, never read as empty (residual 5, fixed 2026-10-27; `TestAnUnreadablePinsFileIsRefused`). NOT yet confirmed by a handset login |
 
 ---
+
+## S1 — An SMP verification could be forged by the side that started it
+
+**RESOLVED** (rc.216, SMP wire `0x04`).
+
+### What was wrong
+
+SMP is the out-of-band check the TOFU residual above relies on. Under wire
+`0x03` its third message carried no proof that Pa and Qa were built from one
+exponent and the initiator's secret, and the proofs for Ra and Rb were not
+bound to the exponents in `g3a` and `g3b`. The responder's final comparison
+reads values the initiator chose, so an initiator who did not know the secret
+could choose them to pass it (docs/SPEC.md §6.5). Anyone holding a session
+under the contact's address could start a check; the victim who answered it
+was shown that party as verified, and on Android a key-change block on calls,
+files and groups was cleared. A check the victim started was sound.
+
+### The fix
+
+The proofs OTRv4 §4.5 specifies (SPEC §6.6.2, §6.6.3), in wire `0x04`, the
+only version a build sends or accepts. A peer on `0x03` is refused as a version
+mismatch, shown in words (`smp_version_mismatch`), never as a wrong answer.
+
+### Regression gate
+
+`Rust/src/smp.rs`, `hostile_smp_tests`: the forged SMP3, with and without a
+guessed proof (it verified before the fix); an Ra and an Rb under another
+exponent; tampered Pa/Qa and Pb/Qb proofs. Each check was also removed in turn
+and a test failed (docs/SECURITY_AUDIT_2026-11-29.md, addendum 2).
+`tests/test_smp_version_mismatch_reported.py` holds the mismatch report.
+
+### Residual
+
+A verification made by *answering* a check under `0x03` (rc.215 or earlier)
+proves nothing about the other side: verify again with rc.216.
 
 ## L1 — MAC-key revelation reveals all-zeros
 

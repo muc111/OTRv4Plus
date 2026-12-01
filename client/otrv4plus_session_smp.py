@@ -12,11 +12,10 @@ is told, and the session's verified flag once Rust says so.
 Moved out of otrv4+.py (2026-11-11, so a reviewer can read the SMP flow on
 its own); the inbound handler was split into one method per message.
 """
-import struct
 import time
 from typing import Any, Dict, Optional, Tuple
 
-from otrv4plus_states import SessionState, StateMachineError, UIConstants, colorize
+from otrv4plus_states import SessionState, UIConstants, colorize
 from otrv4plus_tlv import OTRv4TLV
 
 
@@ -43,29 +42,6 @@ def _is_smp_version_mismatch(exc: BaseException) -> bool:
 class SessionSmpMixin:
     """SMP for one OTR session. Mixed into EnhancedOTRSession, which owns
     the state it reads (`rust_smp`, `smp_vault`, `peer`, `tracer`, ...)."""
-
-    def transition_smp(self, new_state: UIConstants.SMPState, reason: str = ""):
-        """Transition SMP state with validation"""
-        if not self._acquire_lock():
-            raise StateMachineError("Failed to acquire lock for SMP transition")
-
-        try:
-            if self.session_state != SessionState.ENCRYPTED:
-                raise StateMachineError("SMP requires encrypted session")
-
-            old_state = self.smp_state
-
-            self.smp_state = new_state
-            self.tracer.trace(self.peer, "SMP", old_state.name, new_state.name, reason)
-
-            if new_state == UIConstants.SMPState.SUCCEEDED:
-                self.security_level = UIConstants.SecurityLevel.SMP_VERIFIED
-                self.tracer.trace(
-                    self.peer, "SECURITY", "ENCRYPTED", "SMP_VERIFIED", "SMP succeeded"
-                )
-
-        finally:
-            self._release_lock()
 
     def initialize_smp(self):
         """Initialize the Rust SMP engine and secret vault (lazy, idempotent)."""
@@ -490,6 +466,9 @@ class SessionSmpMixin:
         # byte.  The generic handler truncates to 60 characters, which
         # would cut the message off before it says what to do about it.
         if _is_smp_version_mismatch(e):
+            # Kept for the apps (`take_smp_failure`): Android says so in
+            # words instead of a bare "verification failed".
+            self._smp_failure = "smp_version_mismatch"
             self._smp_progress_notify(
                 0, 4, SMP_VERSION_MISMATCH_HELP,
                 role=None, color="yellow", final=True,
@@ -735,93 +714,6 @@ class SessionSmpMixin:
             return self.encrypt_with_tlvs(
                 "", [OTRv4TLV(OTRv4TLV.SMP_ABORT,
                               reason or OTRv4TLV.SMP_ABORT_DECLINED)])
-        finally:
-            self._release_lock()
-
-    def process_smp_message(self, data: bytes) -> Optional[str]:
-        """Process a raw SMP TLV (type+len+value) using the Rust engine.
-
-        Used by the SessionManager-level dispatch path.  For the session-level
-        TLV handler see _enh_handle_smp_tlv.
-        """
-        if not self._acquire_lock():
-            return None
-        try:
-            if len(data) < 4:
-                return None
-            self.initialize_smp()
-            tlv_type = struct.unpack_from("!H", data, 0)[0]
-            tlv_len = struct.unpack_from("!H", data, 2)[0]
-            tlv_val = data[4 : 4 + tlv_len]
-            out_type = None
-            resp = None
-            if tlv_type in (OTRv4TLV.SMP_MSG_1, OTRv4TLV.SMP_MSG_1Q):
-                if self.rust_smp.get_phase() in ("FAILED", "ABORTED"):
-                    self.rust_smp.restart_after_failure()
-                resp = self.rust_smp.process_smp1_generate_smp2(tlv_val)
-                out_type = OTRv4TLV.SMP_MSG_2
-            elif tlv_type == OTRv4TLV.SMP_MSG_2:
-                resp = self.rust_smp.process_smp2_generate_smp3(tlv_val)
-                out_type = OTRv4TLV.SMP_MSG_3
-            elif tlv_type == OTRv4TLV.SMP_MSG_3:
-                resp = self.rust_smp.process_smp3_generate_smp4(tlv_val)
-                out_type = OTRv4TLV.SMP_MSG_4
-
-                if self.rust_smp.is_verified():
-                    self.auto_smp_completed = True
-                    self.auto_smp_started = False
-                    self.security_level = UIConstants.SecurityLevel.SMP_VERIFIED
-                elif self.rust_smp.is_failed():
-                    self.auto_smp_started = False
-                    self.auto_smp_completed = False
-            elif tlv_type == OTRv4TLV.SMP_MSG_4:
-                verified = self.rust_smp.process_smp4(tlv_val)
-                if verified:
-                    self.auto_smp_completed = True
-                    self.auto_smp_started = False
-                    self.security_level = UIConstants.SecurityLevel.SMP_VERIFIED
-                    self.tracer.trace(
-                        self.peer, "SMP", "VERIFIED", "STATE_UPDATED", "role=initiator"
-                    )
-                    self._smp_progress_notify(
-                        4,
-                        4,
-                        "🔵✅ SMP VERIFIED - identity confirmed!",
-                        role=None,
-                        color="blue",
-                        final=True,
-                    )
-                else:
-                    self.auto_smp_started = False
-                    self.auto_smp_completed = False
-                    self.smp_step = 0
-                    self.tracer.trace(
-                        self.peer,
-                        "SMP",
-                        "FAILED",
-                        "STATE_UPDATED",
-                        "secrets did not match (initiator)",
-                    )
-                    self._smp_progress_notify(
-                        0,
-                        4,
-                        "🔴❌ SMP FAILED - secrets did not match",
-                        role=None,
-                        color="red",
-                        final=True,
-                    )
-                return None
-            elif tlv_type == OTRv4TLV.SMP_ABORT:
-                if self.rust_smp.get_phase() != "VERIFIED":
-                    self.rust_smp.abort()
-                return None
-            if resp is not None and out_type is not None:
-                return self.encrypt_with_tlvs("", [OTRv4TLV(out_type, bytes(resp))])
-            return None
-        except Exception:
-
-            self.logger.debug("process_smp_message FAILED")
-            return None
         finally:
             self._release_lock()
 
@@ -1081,6 +973,17 @@ class ManagerSmpMixin:
         with self.lock:
             sess = self.sessions.get(peer)
         return bool(sess is not None and sess.smp_secret_required())
+
+    def take_smp_failure(self, peer: str) -> Optional[str]:
+        """Why this peer's last SMP run stopped, when it was not about the
+        answer (`smp_version_mismatch`), once; else None."""
+        with self.lock:
+            sess = self.sessions.get(peer)
+            if sess is None:
+                return None
+            code = getattr(sess, "_smp_failure", None)
+            sess._smp_failure = None
+            return code
 
     def abort_smp(self, peer: str) -> Optional[str]:
         """Cancel *peer*'s SMP run. Returns the SMP_ABORT message to send.

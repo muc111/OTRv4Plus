@@ -31,6 +31,14 @@ class SmpMixin:
             return
         if after in (SmpState.VERIFIED, SmpState.FAILED, SmpState.CANCELLED):
             self._emit(SmpResult(peer=peer, state=after))
+            if after is not SmpState.VERIFIED:
+                # Not about the answer: the contact's app speaks another SMP
+                # version (rc.216 refuses everything before 0x04). Said in
+                # words, so it is not taken for a wrong answer.
+                take = getattr(self._engine, "take_smp_failure", None)
+                code = self._safe(lambda: take(peer), default=None) if take else None
+                if code:
+                    self._emit(ErrorOccurred(peer=peer, code=code))
             if after is SmpState.VERIFIED:
                 # A passing SMP authenticates the key the run went over, so a
                 # pin mismatch that was blocking calls, files and groups is
@@ -52,7 +60,7 @@ class SmpMixin:
     def _send_protocol(self, peer: str, payload) -> None:
         """Put the engine's protocol response back on the wire.
 
-        Fragmented by the transport, which is what makes an 11.7 KB DAKE2
+        Fragmented by the transport, which is what makes a 16.5 KB SMP2
         survive the I2P size cliff. Failures are reported as an error event
         rather than raised: this runs on the transport's own inbound path, and
         an exception there would take down the callback that delivers every

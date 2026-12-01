@@ -36,7 +36,7 @@ alternatives for messaging**, with different properties — see
 > [Honest caveats](#honest-caveats) are not boilerplate — read them.
 
 <p align="center">
-<code>v10.32.1 · Rust core 0.15.0 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.16.1 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
+<code>v10.33.0 · Rust core 0.16.0 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.17.0 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
 </p>
 
 ---
@@ -321,7 +321,7 @@ Implemented primitives, all inside the Rust `otrv4_core` module:
 | **ML-DSA-87** (FIPS 204) | Post-quantum signatures in SMP (per run) and in group chats; not in the 1:1 handshake since protocol v3 |
 | **SHAKE-256** | Key schedule, ring-signature challenge, transcript hashing |
 | **AES-256-GCM** | Authenticated encryption of messages, voice media and at-rest stores |
-| **Argon2id** | SMP passphrase stretch on wire version 0x03, salted with the session ID and both fingerprints |
+| **Argon2id** | SMP passphrase stretch on wire versions 0x03 and 0x04 (0x04 since rc.216, the only one spoken), salted with the session ID and both fingerprints |
 
 Architecture:
 
@@ -1687,7 +1687,9 @@ SMP provides out-of-band identity verification via a hybrid four-step protocol: 
 
 As of v10.9.0, identity verification uses a hybrid post-quantum SMP protocol. The classical OTRv4 four-step Schnorr ZKP over a 3072-bit safe prime group runs alongside an ML-KEM-1024 and ML-DSA-87 binding layer.
 
-SMP itself is not new: the Socialist Millionaires' Protocol has shipped in libotr-based clients (Pidgin, Adium, Jitsi, ChatSecure) since around 2007. What is unusual here is wrapping it in a post-quantum hybrid: the classical equality proof is the same one OTR has always used, with ML-KEM-1024 and ML-DSA-87 added on top.
+SMP itself is not new: the Socialist Millionaires' Protocol has shipped in libotr-based clients (Pidgin, Adium, Jitsi, ChatSecure) since around 2007. What is unusual here is wrapping it in a post-quantum hybrid: the classical equality proof is the one OTR uses, with ML-KEM-1024 and ML-DSA-87 added on top.
+
+**Until rc.216 it was not quite that proof.** SMP3 carried no proof that Pa and Qa were built from one exponent and the initiator's secret, and the proofs for Ra and Rb did not tie them to `g3a` and `g3b`. The responder's final check reads Pa, Qa and Ra, so an initiator who did not know the secret could choose them to pass it, and the responder showed the session as verified: a man in the middle could get the green state on the victim's screen. Wire version `0x04` carries both proofs as OTRv4 §4.5 specifies (docs/SPEC.md §6.5), the forged SMP3 is a test in `Rust/src/smp.rs`, and `0x04` is the only version a build sends or accepts.
 
 **How it works:**
 
@@ -1707,12 +1709,15 @@ Neither is part of the proof. Listing AES-256-GCM among SMP's primitives would
 say the construction uses it, which it does not.
 
 **Wire version.** `0x01` is classical-only, `0x02` is the hybrid PQ format with
-the passphrase stretched through 50,000 rounds of SHAKE-256, and `0x03` — the
-default since v10.13.0 — is the same wire layout with Argon2id instead, salted
-with the session id and both fingerprints. `0x02` and `0x03` are byte-identical
-on the wire and differ only in how `set_secret` turns the passphrase into a
-scalar, so a `0x02` peer and a `0x03` peer derive different scalars and the
-proof fails as though the passphrases disagreed. A downgrade to the
+the passphrase stretched through 50,000 rounds of SHAKE-256, and `0x03`
+(v10.13.0) is the same wire layout with Argon2id instead, salted with the
+session id and both fingerprints. `0x04` — the default since v10.33.0 (rc.216),
+and the only version a build sends or accepts — derives the scalar as `0x03`
+does and adds the proofs `0x03` lacked: SMP3's proof for Pa and Qa, and proofs
+binding Ra and Rb to `g3a` and `g3b` (docs/SPEC.md §6.5). Under `0x03` a peer
+that started a check without knowing the secret could make the side answering
+it show "verified". A peer on another version is refused at the version check,
+and told so, never as a passphrase that did not match. A downgrade to the
 classical-only format is not silent, which is a checkable implementation fact
 rather than a security proof.
 

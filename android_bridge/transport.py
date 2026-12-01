@@ -2640,7 +2640,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         if _fragment.is_fragment(body):
             body = self._reassembler.feed(peer, body)
             if body is None:
-                # The first part of a multi-part frame (a DAKE2 is ~11.7 KB)
+                # The first part of a multi-part frame (an SMP2 is ~16.5 KB)
                 # is in the report, counts only: a set that never completes
                 # shows as this line with no "_received" after it.
                 held = self._reassembler.progress(peer)

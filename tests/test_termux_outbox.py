@@ -91,3 +91,20 @@ def test_a_capable_contact_online_starts_otr_from_the_lower_jid():
     other._otr_capable.add(BOB)
     other._presence_ready(BOB)
     assert other.started == []                        # the higher JID waits
+
+
+def test_a_line_the_engine_could_not_send_is_held_not_shown_as_sent(capsys):
+    """The client took the session to be up (`_encrypted`); the engine had
+    none -- it ended under the client. What the engine handed back was the
+    DAKE1 it started, not the line, and it keeps no copy: shown as sent, the
+    line was lost. Review of 2026-11-30 (rc.216)."""
+    import test_smp_end_to_end as E
+    c = _Client()
+    c.otr = E._manager()
+    c._encrypted.add(BOB)
+    c._peer_resources[BOB] = {"phone"}
+    c.send_user_text(BOB, "hello")
+    assert len(c.sent) == 1 and c.sent[0][1].startswith("?OTRv4 "), "no DAKE1 went"
+    assert c._outbox.get(BOB) == ["hello"], "the line was not held"
+    assert BOB not in c._encrypted
+    assert "[queued]" in capsys.readouterr().out

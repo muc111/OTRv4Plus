@@ -618,11 +618,19 @@ impl DakeState {
             return Err(OtrError::AeadDecrypt);
         }
 
-        let peer = Self::extract_identity_from_profile(profile_slice)?;
-        if let Err(e) = Self::refuse_our_own_identity(&peer, &self.our_identity_pub) {
-            self.peer_profile_bytes = None;
-            return Err(e);
-        }
+        // A profile that fails here (signature, expiry, a degenerate or our
+        // own identity) is dropped like one whose MAC failed: nothing of a
+        // refused DAKE2 stays behind.
+        let peer = match Self::extract_identity_from_profile(profile_slice)
+            .and_then(|peer| Self::refuse_our_own_identity(&peer, &self.our_identity_pub)
+                .map(|()| peer))
+        {
+            Ok(peer) => peer,
+            Err(e) => {
+                self.peer_profile_bytes = None;
+                return Err(e);
+            }
+        };
         self.peer_identity_pub = peer;
         // peer_profile_bytes already stored before DH (line above).
         self.transcript.extend_from_slice(data);
@@ -1721,5 +1729,148 @@ mod deniable_handshake_tests {
         d3.push(0x00);                                 // v2's flag byte
         assert!(verify_dake3(&x.r.s.transcript[..x.d1.len() + x.d2.len()], &d3,
                              &x.i.s.our_identity_pub, &x.r.s.our_identity_pub).is_err(), "v2 DAKE3");
+    }
+
+    // ── Review of 2026-11-30 (rc.216). A mutation run took each check out in
+    // turn; these are the ones no test noticed missing. Each test below fails
+    // if its check is removed.
+
+    /// Where the prekey sits in a profile from `party` (three versions).
+    const PREKEY_AT: usize = 2 + 3 + ED448_PUB_SIZE;
+
+    /// A profile signed by `signer` that names `id` and `prekey`.
+    fn profile_naming(id: &[u8; 57], prekey: &[u8], signer: u8) -> Vec<u8> {
+        let sk = SigningKey::try_from(&[signer; 57][..]).expect("seed");
+        let versions = [4u8, 0x50, DENIABLE_VERSION];
+        let mut body = vec![4u8, versions.len() as u8];
+        body.extend_from_slice(&versions);
+        body.extend_from_slice(id);
+        body.extend_from_slice(prekey);
+        body.extend_from_slice(&(DakeState::unix_now() + 3600).to_be_bytes());
+        let sig: [u8; 114] = sk.sign_raw(&body).to_bytes();
+        body.extend_from_slice(&sig);
+        body
+    }
+
+    /// Both parties after the responder sent DAKE2, which the initiator has
+    /// not yet read: (initiator, responder, DAKE1, DAKE2).
+    fn to_dake2() -> (Party, Party, Vec<u8>, Vec<u8>) {
+        let (mut i, mut r) = (party(0x41, 1), party(0x52, 2));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        r.s.process_dake1(&d1).expect("process dake1");
+        let (d2, _) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
+        (i, r, d1, d2)
+    }
+
+    /// Audit H3: the profile signature binds the prekey to the identity. A
+    /// DAKE1 whose profile changed under it is refused, and nothing kept.
+    #[test]
+    fn a_dake1_whose_profile_was_changed_is_refused() {
+        let mut i = party(0x41, 1);
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        let at = 1 + X448_PUB_SIZE + MLKEM_EK_SIZE;
+        for (what, pos) in [("prekey", at + PREKEY_AT + 3), ("signature", d1.len() - 60)] {
+            let mut bad = d1.clone();
+            bad[pos] ^= 0x01;
+            let mut r = party(0x52, 2);
+            assert!(matches!(r.s.process_dake1(&bad), Err(OtrError::SignatureInvalid)), "{what}");
+            assert!(r.s.peer_profile_bytes.is_none() && r.s.phase == DakePhase::Idle, "{what}");
+        }
+        party(0x52, 3).s.process_dake1(&d1).expect("the genuine DAKE1");
+    }
+
+    /// Audit H3 end to end: a responder answers under someone else's
+    /// identity with its own prekey, so its DAKE2 MAC is right. It cannot
+    /// sign that profile: refused, and nothing of it kept.
+    #[test]
+    fn a_responder_cannot_answer_under_another_identity() {
+        let victim = party(0x56, 9);
+        let (mut i, mut mallory) = (party(0x41, 1), party(0x4d, 2));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        mallory.s.process_dake1(&d1).expect("mallory reads it");
+        let prekey = mallory.profile[PREKEY_AT..PREKEY_AT + X448_PUB_SIZE].to_vec();
+        let forged = profile_naming(&victim.s.our_identity_pub, &prekey, 0x4d);
+        let (d2, _) = mallory.s.generate_dake2(&forged, None).expect("DAKE2 with a good MAC");
+        assert!(matches!(i.s.process_dake2(&d2, None), Err(OtrError::SignatureInvalid)));
+        assert!(i.s.phase == DakePhase::SentDake1 && i.s.peer_profile_bytes.is_none());
+    }
+
+    /// Each message carries its own type byte, and only that one.
+    #[test]
+    fn a_message_under_another_type_is_refused() {
+        let mut i = party(0x41, 1);
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        for t in [0x00, MSG_DAKE2, MSG_DAKE3, 0xff] {
+            let mut bad = d1.clone();
+            bad[0] = t;
+            assert!(matches!(party(0x52, 2).s.process_dake1(&bad), Err(OtrError::WireFormat)),
+                    "DAKE1 as {t:#04x}");
+        }
+        let (mut i, _r, _d1, d2) = to_dake2();
+        let mut bad = d2.clone();
+        bad[0] = MSG_DAKE1;
+        assert!(matches!(i.s.process_dake2(&bad, None), Err(OtrError::WireFormat)), "DAKE2");
+        i.s.process_dake2(&d2, None).expect("the genuine DAKE2");
+    }
+
+    /// The initiator takes one DAKE2. A copy of it, replayed, is refused
+    /// and the transcript is not extended.
+    #[test]
+    fn a_dake2_is_taken_once() {
+        let (mut i, mut r, _d1, d2) = to_dake2();
+        i.s.process_dake2(&d2, None).expect("first");
+        let t = i.s.transcript.clone();
+        assert!(matches!(i.s.process_dake2(&d2, None), Err(OtrError::Dake(_))), "replayed");
+        assert_eq!(i.s.transcript, t);
+        assert!(r.s.process_dake2(&d2, None).is_err(), "a responder takes none");
+    }
+
+    /// DAKE3 is the only thing that authenticates the initiator, and
+    /// `process_dake3` is where it is checked: changed anywhere, or from
+    /// another handshake between the same two identities, it is refused and
+    /// nothing is established.
+    #[test]
+    fn process_dake3_checks_the_ring_signature() {
+        for pos in [1usize, 57, 114, RING_SIGMA_SIZE] {
+            let (mut i, mut r, _d1, d2) = to_dake2();
+            i.s.process_dake2(&d2, None).expect("dake2");
+            let mut d3 = i.s.generate_dake3().expect("dake3");
+            d3[pos] ^= 0x01;
+            assert!(r.s.process_dake3(&d3).is_err(), "byte {pos}");
+            assert!(r.s.phase == DakePhase::SentDake2, "byte {pos}: nothing established");
+        }
+        let other = run();
+        let (_i, mut r, _d1, _d2) = to_dake2();
+        assert!(matches!(r.s.process_dake3(&other.d3), Err(OtrError::SignatureInvalid)),
+                "a DAKE3 from another handshake");
+        assert!(r.s.phase == DakePhase::SentDake2);
+    }
+
+    /// Only a responder that has sent its DAKE2 takes a DAKE3. A correct
+    /// ring signature over what the responder holds before that (DAKE1
+    /// alone) establishes nothing; nor does one the responder makes itself
+    /// over the initiator's transcript, sent to the initiator.
+    #[test]
+    fn a_dake3_out_of_turn_is_refused() {
+        let (mut i, mut r) = (party(0x41, 1), party(0x52, 2));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        r.s.process_dake1(&d1).expect("process dake1");
+        let (ip, rp) = (i.s.our_identity_pub, r.s.our_identity_pub);
+        let msg = kdf::kdf_1(usage::AUTH_I_MSG, &d1, 64);
+        let sigma = crate::ring_sig::ring_sign_bytes(&[0x41u8; 57], &ip, &rp, &msg).expect("sign");
+        let early: Vec<u8> = [&[MSG_DAKE3][..], &sigma[..]].concat();
+        assert!(verify_dake3(&d1, &early, &ip, &rp).is_ok(), "the signature itself is good");
+        assert!(matches!(r.s.process_dake3(&early), Err(OtrError::Dake(_))), "before DAKE2");
+        assert!(r.s.phase == DakePhase::ReceivedDake1);
+
+        let (mut i, _r, d1, d2) = to_dake2();
+        i.s.process_dake2(&d2, None).expect("dake2");
+        let (ip, rp) = (i.s.our_identity_pub, i.s.peer_identity_pub);
+        let msg = kdf::kdf_1(usage::AUTH_I_MSG, &[d1, d2].concat(), 64);
+        let sigma = crate::ring_sig::ring_sign_bytes(&[0x52u8; 57], &rp, &ip, &msg).expect("sign");
+        let back: Vec<u8> = [&[MSG_DAKE3][..], &sigma[..]].concat();
+        assert!(verify_dake3(&i.s.transcript, &back, &rp, &ip).is_ok(), "good, as the ring sees it");
+        assert!(matches!(i.s.process_dake3(&back), Err(OtrError::Dake(_))), "to the initiator");
+        assert!(i.s.phase == DakePhase::ReceivedDake2);
     }
 }
