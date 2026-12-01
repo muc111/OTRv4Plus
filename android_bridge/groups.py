@@ -1226,6 +1226,12 @@ class SecureGroups:
     SUITE_HYBRID = 0xF0A1
     SUITE_PQ_ONLY = 0x0907
 
+    # TODO(0x0907, 2026-12-01): the "keeps working" claim in this docstring
+    # is under investigation (CHANGELOG, dev after rc.216). The Rust
+    # provider's list of served suites does not include 0x0907
+    # (Rust/mls/src/provider.rs `served`), and the only test of this path
+    # fakes the suite (tests/test_secure_groups.py TestHybridSuite). Not
+    # changed until the investigation is settled.
     def suite(self, room: str) -> str:
         """"hybrid" (X448+ML-KEM-1024 / Ed448+ML-DSA-87, every group made
         since rc.27) or "pq-only" (ML-KEM-1024 / ML-DSA-87, a group made
