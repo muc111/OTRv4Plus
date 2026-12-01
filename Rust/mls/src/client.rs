@@ -7,9 +7,11 @@
 //! MLS signs every message with the sender leaf's signature key, and a
 //! signature is evidence anyone can check (docs/MLS_SECURITY_HARDENING.md §1). To
 //! keep that evidence as narrow as RFC 9420 allows:
-//!   * every group gets its own ML-DSA-87 key -- made for the KeyPackage that
+//!   * every group gets its own signing key -- made for the KeyPackage that
 //!     brought us in, or when we created the group -- so a member cannot be
-//!     linked across groups by key;
+//!     linked across groups by key. The group signing key is an Ed448 +
+//!     ML-DSA-87 composite; both halves must verify; either half is
+//!     attributable to a third party (`provider::composite_verify`);
 //!   * every self-update replaces it (`self_update_with_new_signer`), so a
 //!     key signs only until our next rekey; the old private key is retired
 //!     once the new one is in the group, and later published (below);
@@ -198,8 +200,9 @@ fn state_aad(context: &[u8]) -> Vec<u8> {
     aad
 }
 
-/// SHA-512 of an ML-DSA-87 signature public key: what a member's MLS
-/// identity is compared by. Public, so it may be shown and sent.
+/// SHA-512 of a group signing public key (the Ed448 + ML-DSA-87 composite,
+/// both halves: 57 + 2592 bytes): what a member's MLS identity is compared
+/// by. Public, so it may be shown and sent.
 pub fn fingerprint(signature_public_key: &[u8]) -> Vec<u8> {
     Sha512::digest(signature_public_key).to_vec()
 }

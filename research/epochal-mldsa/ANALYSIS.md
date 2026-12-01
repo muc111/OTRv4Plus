@@ -303,6 +303,13 @@ the chain adds to the handshake.
 For groups, F4 (rotate and publish the retired leaf key) already delivers
 the core of C2 and C3 within RFC 9420. Its keys are composite Ed448 +
 ML-DSA-87, published as 57 + 4896 B private halves. Releasing them in seed
-form (57 + 32 B) would cut each publication by about 55x. That needs the
-ML-DSA half generated from a seed: RustCrypto `ml-dsa`, as here, instead of
-`pqcrypto-mldsa`, which does not expose one. Worth doing if F4 is kept.
+form (57 + 32 B) would cut each publication by about 55x. The library is
+not the obstacle: the core and the MLS crate use RustCrypto `ml-dsa`, as
+here (`Rust/mls/Cargo.toml`; the PQClean `pqcrypto-mldsa` bindings were
+removed in v10.32), and the MLS provider already makes every ML-DSA-87 key
+from a fresh 32-byte seed (`Rust/mls/src/provider.rs`, `mldsa87_keypair`).
+It keeps only the expanded key, so seed-form release needs the seed kept
+beside it: a change to the sealed group state and to the publication
+format, not a new dependency. Worth doing if F4 is kept. (Corrected
+2026-12-01: this paragraph said the core used `pqcrypto-mldsa`, which
+exposes no seed. The recommendation above does not rest on it.)

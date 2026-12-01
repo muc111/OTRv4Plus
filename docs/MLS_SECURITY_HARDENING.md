@@ -28,9 +28,13 @@ the property comes from the protocol, not from a library bug.
 - The credential is a `BasicCredential` carrying the bare JID as a label.
   It is not signed by any long-term identity key, so it proves nothing: a
   leaf can claim any JID.
-- The leaf signature key is an ML-DSA-87 key that the MLS client generates
-  itself. It is **not** the OTRv4+ long-term identity key and is never
-  certified by it.
+- The group signing key (the leaf signature key) is an Ed448 + ML-DSA-87
+  composite; both halves must verify; either half is attributable to a
+  third party (`Rust/mls/src/provider.rs`: `SignatureKeyPair::generate`,
+  `composite_verify`). Removing one half would not make a message deniable:
+  the other half is a signature anyone can check. The MLS client generates
+  the key itself. It is **not** the OTRv4+ long-term identity key and is
+  never certified by it.
 - The only link between "leaf key K" and "this person" is the inviter's
   fingerprint, sent **inside the OTRv4+ session** (deniable DAKE, deniable
   MACs) when inviting, and checked against the group
@@ -45,7 +49,8 @@ the property comes from the protocol, not from a library bug.
 2. **Rotation of the leaf signature key on every self-update**
    (`self_update_with_new_signer`). Each key signs only one epoch window.
 3. **Optional key publication (owner decision).** After rotation, the old
-   ML-DSA private key could be sent to the group inside an MLS message,
+   private key (since M4, both halves of the composite) could be sent to
+   the group inside an MLS message,
    the way OTRv4 reveals old MAC keys. From then on anyone in the group
    could have produced signatures under it, so old signatures stop being
    evidence. This is an extension outside RFC 9420. It only helps against
@@ -133,6 +138,23 @@ Publication needs the app running and every member to come online after
 the rotation; a member on a client from before acknowledgements holds it up
 until that member updates or is removed. Past 16 retired keys per group the
 oldest are wiped unpublished.
+
+**The server's record joins the two residuals.** Residual (a) is a capture
+made before the release; residual (b) is that containment relies on every
+member's client deleting past epochs (`max_past_epochs(0)` is what an honest
+client does; nobody can check another's). The room's server joins them. It
+relays every group message and sees the ciphertext and who posted it
+(`android_bridge/groups.py`, module docstring), the room's history keeps
+messages for members who come back (`SecureGroups.send_bulk`'s docstring),
+and any server can log what it relays (SPEC §10.1). So a capture before the
+release does not need anyone to have made it at the time. A member whose
+client kept a past epoch (b) can, after the publication, decrypt a message
+from the server's dated record. Its signature still verifies under K, and
+the server's date puts it before the release, when only K's holder could
+sign: residual (a), obtained after the fact from the server and one member
+whose client did not delete. This changes nothing today: group chats are
+not offered as deniable (SPEC §10.1). Any future claim that group content
+is deniable has to answer it.
 
 **UI copy constraint.** No text in any client may say "past messages are
 deniable", or anything equivalent. Group copy may say only that earlier keys

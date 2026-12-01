@@ -524,7 +524,7 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
 ## Known issues and limitations
 
-1. **Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448, and `x448` 0.6 the X448, but neither has had a formal review. `pqcrypto-mlkem 0.1.1` (FIPS 203 ML-KEM-1024) and `pqcrypto-mldsa 0.1.2` (ML-DSA-87) are PQClean-derived reference implementations.
+1. **Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448, and its `kex` feature the X448 (it replaced `x448` 0.6); it has had no formal review. ML-KEM-1024 and ML-DSA-87 are RustCrypto's pure-Rust `ml-kem` 0.3.4 (FIPS 203) and `ml-dsa` 0.1.2 (FIPS 204), checked against NIST ACVP vectors in `Rust/audit` but not formally reviewed. (Until v10.32 they were the PQClean-derived `pqcrypto-mlkem` and `pqcrypto-mldsa`.)
 
 2. **No persistent identity vault for IRC.** IRC identity keys regenerate at every launch and fingerprints change each time — correct for ephemeral IRC nicks. **XMPP is different as of v10.12.0**: it holds a persistent sealed identity so that a stable JID has a stable fingerprint and TOFU can mean something. See caveats 5 and 5b.
 

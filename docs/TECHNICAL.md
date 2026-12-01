@@ -84,7 +84,7 @@ by version, all traceable in [CHANGELOG.md](../CHANGELOG.md):
 |---|---|
 | **OTR + IRC over I2P** | The starting point: encrypted chat where the network layer does not learn your IP |
 | **A Rust cryptographic core** | Key material moved out of the Python heap into `SecretBytes` with `ZeroizeOnDrop`. Every C extension was retired along the way |
-| **Hybrid post-quantum throughout** | ML-KEM-1024 and ML-DSA-87 added at each stage rather than only at the handshake — including SMP, the identity check itself (v10.9.1) |
+| **Hybrid post-quantum** | ML-KEM-1024 in the handshake and folded into the ratchet; ML-DSA-87 in SMP (the identity check itself, v10.9.1) and group chats; 1:1 handshake authentication is classical, as in PQXDH (protocol v3, rc.214; SPEC §4.3, §10.1) |
 | **XMPP alongside IRC** | A durable identity needs a durable name, which a JID is and an IRC nick is not: persistent identity and fingerprint pinning followed |
 | **Encrypted voice over I2P** | v10.11.0. Then v10.12.0 added liveness detection and authenticated recovery, because an anonymising network's media path moves and stops |
 | **The voice key path into Rust** | v10.13.2 — the epoch root, media keys and X448 scalar, finishing what the chat migration started |
@@ -514,7 +514,7 @@ see [Hybrid PQC SMP](#hybrid-pqc-smp-v1091) — but every SMP message travels as
 a TLV through the ratchet above, so it is AES-256-GCM in transit like anything
 else.
 
-**Single-author research prototype. Not a finished product, and not audited.** The author is not a cryptographer. The protocol composition (the DAKE wiring, the hybrid SMP construction) has had no external review, and the Rust crypto crates it depends on (`ed448-goldilocks-plus`, `x448`, `pqcrypto-mlkem`, `pqcrypto-mldsa`) have had no formal review either. Use it to study or extend, not because you need a hardened tool today. If your safety depends on the security of your messaging, use something audited.
+**Single-author research prototype. Not a finished product, and not audited.** The author is not a cryptographer. The protocol composition (the DAKE wiring, the hybrid SMP construction) has had no external review, and the Rust crypto crates it depends on (`ed448-goldilocks-plus`, whose `kex` feature also gives X448, and RustCrypto's `ml-kem` and `ml-dsa`) have had no formal review either. Use it to study or extend, not because you need a hardened tool today. If your safety depends on the security of your messaging, use something audited.
 
 ## Authorship
 
@@ -958,8 +958,8 @@ and `otrv4plus_actions`; the app's half in `android_bridge/sync.py` and
 | XEP-0280 | Carbons. Accepted only from our own bare JID. Plaintext copies are shown; OTR frames are marked `<private/>`/`<no-copy/>` and a copied frame is never given to the engine. |
 | XEP-0313 | Archive catch-up on connect, after a per-account cursor (newest page first time). Plaintext only; OTR frames carry `<no-permanent-store/>`. |
 | XEP-0359 | Every typed message has a random origin-id = id; a stanza-id is trusted only from our own server. |
-| XEP-0184 / XEP-0333 | Delivered and read ticks; answered only to contacts with a presence subscription from us. Read markers can be switched off. |
-| XEP-0085 | Typing, same rule, can be switched off. |
+| XEP-0184 / XEP-0333 | Delivered and read ticks; answered only to contacts with a presence subscription from us. Read markers can be switched off. **Outside the OTR channel**, in encrypted conversations too: they are XMPP elements, so the server sees that (and when) a message was delivered or read, never what it said. |
+| XEP-0085 | Typing, same rule, can be switched off. **Outside the OTR channel** like the ticks: the server sees when someone is typing. Presence is outside it too. |
 | XEP-0352 | Client state indication from app visibility. |
 | XEP-0191 / XEP-0377 | Server-side blocking, optional spam report; pushes accepted only from our own server. |
 | XEP-0402 | Private (whitelist) room bookmarks with autojoin; not published if publish-options are not honoured; never for secure groups. |
@@ -1615,9 +1615,9 @@ After that, the peer tab is green (encrypted + verified) and your typed messages
 │  ZeroizeOnDrop everywhere                   │
 ├─────────────────────────────────────────────┤
 │  Pure-Rust crypto crates                    │
-│  ed448-goldilocks-plus, x448, sha3,         │
-│  aes-gcm, pqcrypto-mlkem (FIPS 203          │
-│  ML-KEM-1024), pqcrypto-mldsa (FIPS 204     │
+│  ed448-goldilocks-plus (Ed448, X448), sha3, │
+│  aes-gcm, ml-kem (FIPS 203                  │
+│  ML-KEM-1024), ml-dsa (FIPS 204             │
 │  ML-DSA-87)                                 │
 └─────────────────────────────────────────────┘
 ```
@@ -1848,7 +1848,7 @@ limits: [VOICE_NOTES.md](VOICE_NOTES.md).
 
 2. **AI-generated codebase.** See Authorship near the top of this document. Each substantive change was live-tested between two peers before being committed; that testing does not substitute for review, and confident-looking mistakes are exactly the failure mode AI-written crypto code is prone to.
 
-3. **The Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448 implementation but has no formal review. `x448` 0.6 is a pure-Rust X448 with no formal review. `pqcrypto-mlkem 0.1.1` (FIPS 203 ML-KEM-1024) and `pqcrypto-mldsa 0.1.2` (ML-DSA-87) are PQClean-derived reference implementations.
+3. **The Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448 implementation, and its `kex` feature is the X448 (it replaced `x448` 0.6); it has no formal review. ML-KEM-1024 and ML-DSA-87 are RustCrypto's pure-Rust `ml-kem` 0.3.4 (FIPS 203) and `ml-dsa` 0.1.2 (FIPS 204), checked against NIST ACVP vectors in `Rust/audit` but not formally reviewed. (Until v10.32 they were the PQClean-derived `pqcrypto-mlkem` and `pqcrypto-mldsa`.)
 
 4. **Chat and voice are both Rust-core-only — chat since v10.7.5, voice since v10.13.2.** Every C extension (`otr4_crypto_ext`, `otr4_ed448_ct`, `otr4_mldsa_ext`) has been retired and the Python `cryptography` library was removed from the messaging path at v10.7, which lives entirely inside the Rust `otrv4_core` PyO3 module. **Voice did not meet that standard until v10.13.2**, and this caveat said so until v10.16.1: its media AES-256-GCM, HKDF-SHA512 key schedule and X448 came from the Python `cryptography` library, so there were two AES-256-GCM implementations in the tree and voice key material sat in Python `bytearray`s. That is no longer true — the epoch root, the media keys and the X448 private scalar are Rust-owned with no accessor, `_require_rust_voice()` is a hard requirement with no fallback, and there are no `AESGCM(` call sites left in the repository (the archived pre-Rust copy under `.attic/` that held the last ones was deleted in 0.6.0-experimental). What voice still does not have is what no amount of moving code can supply: review, and more than one pair of devices. See [SECURITY.md](../SECURITY.md) caveat 11 and the voice caveat below. As of v10.7.6 (Phase 5.4) the SMP modular exponentiation is constant-time via `crypto-bigint` `DynResidue`, intended to close a timing side-channel on the secret SMP exponents (not independently verified to be constant-time on every target). As of v10.9.1 the SMP protocol is hybrid post-quantum. As of v10.10.4 the XMPP transport has production-grade security hardening (subscription approval gate, rate limiting, SMP secret validation, block list, stream management, delivery receipts, and I2P-aware reconnect). See the CHANGELOG for the full migration history.
 
@@ -1858,7 +1858,7 @@ limits: [VOICE_NOTES.md](VOICE_NOTES.md).
 
 7. **Voice is the newest and least-tested surface.** The hybrid voice key exchange, two-phase rekey, and AAudio backend landed in v10.11.0; the security fixes above landed in v10.11.1. v10.12.0 added liveness detection and authenticated endpoint recovery around it. Coverage is 239 Python tests in the root voice/audio suites (113 adversarial voice-protocol, 61 audio backend, 48 voice/audio integration, 17 MAC-key-revelation) inside a repo total of 1992 passed / 43 skipped / 1 xfailed, plus 87 Rust tests. Two-way audio has been verified live between two Android phones over I2P, with mid-call hybrid rekeys, a 4-hour soak, and a Wi-Fi-to-mobile transition from which authenticated media recovered in 51 s. That is still one pair of devices on a small number of network paths — unit tests and a working call are not the same as review. Treat voice as more experimental than chat, which is itself marked experimental.
 
-8. **Termux/aarch64 specific build flags.** Both `pqcrypto-mlkem` and `pqcrypto-mldsa` are pinned to `default-features = false, features = ["std"]` because their NEON-optimised C paths trigger `SIGILL` on some aarch64 phones. The portable C reference is correct on any platform; the speed difference is invisible at session scale.
+8. **Termux/aarch64 build flags (resolved in v10.32).** The former `pqcrypto-mlkem` and `pqcrypto-mldsa` C bindings had to be built with `default-features = false` because their NEON-optimised paths triggered `SIGILL` on some aarch64 phones. Their pure-Rust replacements, `ml-kem` and `ml-dsa`, have no platform-specific assembly, so the concern is gone (docs/DEVELOPMENT.md).
 
 ## Reviewers welcome
 
