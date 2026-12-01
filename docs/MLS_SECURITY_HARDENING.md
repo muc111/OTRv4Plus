@@ -395,3 +395,60 @@ to the commit event (one core change for both).
 | M4 | hybrid ciphersuite via patched OpenMLS (decision C1) — **done, rc.27** | yes; new groups |
 | M5 | group audio calls over MLS exporter keys and I2P — **done for Termux, rc.28 / core 0.13.0; Android screen open** | yes |
 | M2b | publish rotated signature keys (decision D1-3) — **done as F4, 2026-10-26** | yes |
+
+## 9. Proposal (v2, not implemented): epoch-rotated signing keys
+
+**Status: a proposal for discussion. Nothing here is built or scheduled.**
+Group chats stay non-deniable: every message carries its sender's Ed448 +
+ML-DSA-87 signature, and anyone shown one can check that the holder of that
+group key signed it (§1; SPEC §10.1).
+
+**The goal.** Signatures made in one epoch should not be linkable to a
+long-term identity, or to the same member's signatures in other epochs.
+
+**Where it starts from (what is built today).** Much of the goal is met at
+the key level already, so a v2 has to be judged against this, not against a
+long-term key:
+
+- The group signing key is never a long-term key and is never certified by
+  one. Each group, and each KeyPackage, gets a fresh Ed448 + ML-DSA-87 key
+  (`Rust/mls/src/client.rs` `key_package`, `create_group`).
+- It rotates on every self-update, at most every 50 messages or 30 minutes
+  (§4; `client.rs` `self_update`), and the retired key is published to the
+  group once every member is past it (F4, §1).
+- What ties a key to a person is outside the signature: the OTRv4+ session
+  that carried the KeyPackage, the self-asserted JID label, and the server's
+  view of who posts (§1, and "The server's record joins the two residuals").
+
+**The proposal.** Rotate every member's signing key with every epoch (every
+commit), not only on that member's own self-update, and publish each epoch's
+keys when the epoch closes, so a key never signs across an epoch boundary.
+
+**Open questions.**
+
+1. **Epoch keying.** Only its owner can replace a leaf's key (its own
+   commit's update path, or an Update proposal). Rotating every key at every
+   epoch means an Update from every member per epoch: O(n) proposals and
+   about 2.6 KB of composite public key per member per epoch. Fresh random
+   keys, or a one-way chain (as in `research/epochal-mldsa`), whose seed must
+   then be erased on time? Who publishes a member's old key if that member is
+   offline when the epoch closes (§1, residual c)?
+2. **Cross-epoch verification.** No past epoch is kept
+   (`max_past_epochs(0)`), so live traffic never needs a closed epoch's key.
+   But a rotation is authenticated by the old key (the commit is signed with
+   it; `client.rs` module notes), and that chain of signatures links all of a
+   member's epoch keys together, which is the linking this proposal wants to
+   remove. Binding each new key over the OTRv4+ session instead costs a
+   message per member pair per epoch. Which, if either, is acceptable?
+3. **Within-epoch deniability, and the ring signature.** MLS+ has no Ed448
+   ring signature. The leaf signature is the composite Ed448 + ML-DSA-87:
+   both halves must verify, and either half alone is a signature a third
+   party can check. Shorter epochs shorten the window in which a signature
+   is attributable; they create no deniability inside it. Deniability within
+   an epoch needs ring or designated-verifier signatures in place of the
+   leaf signature, which RFC 9420 and OpenMLS do not offer without forking
+   (§1, "Full OTRv4-style deniability inside MLS").
+4. **The residuals stay.** A signature captured before its key is published
+   stays attributable, and the room server's dated record lets one member
+   whose client kept an epoch recover such a capture later (§1). Epoch
+   rotation changes neither.
