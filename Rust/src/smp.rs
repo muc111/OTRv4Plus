@@ -872,7 +872,7 @@ impl SmpState {
     }
 
     /// The proof that P = g3^r and Q = g1^r g2^x for one exponent r and the
-    /// sender's secret x (OTRv4 section 4.5: cP, D5, D6). Bob's, version 5,
+    /// sender's secret x (OTRv4's SMP: cP, D5, D6). Bob's, version 5,
     /// is in SMP2 (Pb, Qb); Alice's, version 6, in SMP3 (Pa, Qa). `r5` and
     /// `r6` are fresh exponents. From 0x04 the challenge also covers P and
     /// Q themselves, not only the commitments.
@@ -929,7 +929,7 @@ impl SmpState {
     }
 
     /// The proof for R = (Qa/Qb)^x that x is the exponent of the sender's g3
-    /// share, g3x = g1^x: log_g1(g3x) == log_base(R) (OTRv4 section 4.5: cR,
+    /// share, g3x = g1^x: log_g1(g3x) == log_base(R) (OTRv4's SMP: cR,
     /// D7). Alice's, version 7, is in SMP3 (Ra, x = a3); Bob's, version 8, in
     /// SMP4 (Rb, x = b3). A proof of knowledge of log_base(R) alone, which
     /// is what 0x03 had, lets the sender use any exponent it likes.

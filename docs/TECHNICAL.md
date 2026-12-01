@@ -1689,7 +1689,7 @@ As of v10.9.0, identity verification uses a hybrid post-quantum SMP protocol. Th
 
 SMP itself is not new: the Socialist Millionaires' Protocol has shipped in libotr-based clients (Pidgin, Adium, Jitsi, ChatSecure) since around 2007. What is unusual here is wrapping it in a post-quantum hybrid: the classical equality proof is the one OTR uses, with ML-KEM-1024 and ML-DSA-87 added on top.
 
-**Until rc.216 it was not quite that proof.** SMP3 carried no proof that Pa and Qa were built from one exponent and the initiator's secret, and the proofs for Ra and Rb did not tie them to `g3a` and `g3b`. The responder's final check reads Pa, Qa and Ra, so an initiator who did not know the secret could choose them to pass it, and the responder showed the session as verified: a man in the middle could get the green state on the victim's screen. Wire version `0x04` carries both proofs as OTRv4 §4.5 specifies (docs/SPEC.md §6.5), the forged SMP3 is a test in `Rust/src/smp.rs`, and `0x04` is the only version a build sends or accepts.
+**Until rc.216 it was not quite that proof.** SMP3 carried no proof that Pa and Qa were built from one exponent and the initiator's secret, and the proofs for Ra and Rb did not tie them to `g3a` and `g3b`. The responder's final check reads Pa, Qa and Ra, so an initiator who did not know the secret could choose them to pass it, and the responder showed the session as verified: a man in the middle could get the green state on the victim's screen. Wire version `0x04` carries both proofs as the OTRv4 specification's SMP does (docs/SPEC.md §6.5), the forged SMP3 is a test in `Rust/src/smp.rs`, and `0x04` is the only version a build sends or accepts.
 
 **How it works:**
 

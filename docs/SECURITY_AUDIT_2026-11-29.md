@@ -211,7 +211,7 @@ This pass asks of the new handshake what an attacker would.
 
 **The SMP paragraph under "Tried, and held" was wrong.** It checked that each
 proof SMP carried was verified; it did not check SMP against the list of
-proofs OTRv4 §4.5 requires. Two were missing. SMP3 carried no proof that Pa
+proofs the OTRv4 specification's SMP requires. Two were missing. SMP3 carried no proof that Pa
 and Qa were built from one exponent and the initiator's secret (cP, D5, D6),
 and the proofs for Ra and Rb showed knowledge of *an* exponent for the base
 Qa/Qb, not that it was the one in `g3a` or `g3b`. The responder's final

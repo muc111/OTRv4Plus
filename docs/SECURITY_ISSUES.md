@@ -82,7 +82,7 @@ files and groups was cleared. A check the victim started was sound.
 
 ### The fix
 
-The proofs OTRv4 §4.5 specifies (SPEC §6.6.2, §6.6.3), in wire `0x04`, the
+The proofs the OTRv4 specification's SMP has (SPEC §6.6.2, §6.6.3), in wire `0x04`, the
 only version a build sends or accepts. A peer on `0x03` is refused as a version
 mismatch, shown in words (`smp_version_mismatch`), never as a wrong answer.
 

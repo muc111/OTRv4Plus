@@ -1113,7 +1113,8 @@ who did not know the secret could pick `Qa = Qb · g^t`, `Pa = Pb · g3^t` and
 responder reported the run as verified. A man in the middle could make the
 victim's app show the session as verified. The proof for Pa and Qa makes the
 initiator commit to Qa through its own secret, and the two-base proofs bind
-Ra and Rb to the exponents in `g3a` and `g3b`, as OTRv4 §4.5 specifies.
+Ra and Rb to the exponents in `g3a` and `g3b`, as the OTRv4 specification's
+SMP does.
 `Rust/src/smp.rs` (`hostile_smp_tests`) carries the forged SMP3 as a test.
 
 The ZKP for each statement uses a per-statement version byte in the challenge
