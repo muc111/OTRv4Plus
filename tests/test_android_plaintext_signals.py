@@ -3,24 +3,23 @@
 """Android: a protocol signal that arrives OUTSIDE the OTR channel does nothing.
 
 Call, file and group setup, and the "keys published" notice, travel inside the
-OTR session (SPEC §9.3, §9A.6; android_bridge/groups.py). The terminal client
-refuses them in the clear at the transport (`otrv4plus_xmpp._on_message`). The
-Android transport hands every body up unfiltered (`transport._on_message`) and
-`OtrApp.receive_message` dispatches on the prefix of whatever the engine
-returns, so on Android it is the engine and the handlers that keep a plaintext
-signal from acting:
+OTR session (SPEC §5.7, §9.3, §9A.6; android_bridge/groups.py). Both clients
+now refuse them in the clear before anything acts on them: the terminal at its
+transport (`otrv4plus_xmpp._on_message`), Android at the top of
+`OtrApp.receive_message`, before the engine sees the body (audit 2026-12-01,
+finding 3). Behind that, two more layers stay:
 
   * with an encrypted session, the engine refuses any plaintext body
     (`handle_incoming_message`: "possible downgrade attack") and returns None;
-  * with no encrypted session, the engine returns the plaintext, and each
-    handler refuses: a call needs an encrypted session before it can ring
-    (`_on_invite` -> `_otr_material`), a file offer needs an SMP-verified peer,
-    a group signal needs an encrypted session (`SecureGroups.on_signal`), and
-    the keys-published notice needs one too (`on_keys_published_signal`).
+  * each handler keeps its own gate: a call needs an encrypted session before
+    it can ring (`_on_invite` -> `_otr_material`), a file offer needs an
+    SMP-verified peer, a group signal needs an encrypted session
+    (`SecureGroups.on_signal`), the keys-published notice needs one too
+    (`on_keys_published_signal`).
 
-These tests hold both halves through the real Android inbound path, so a
-change to either the engine's refusal or a handler's gate shows up here.
-(Investigation 2026-12-01, Part B: which paths go through the ratchet.)
+The first two are held through the real Android inbound path; the gates are
+called directly, so each is still tested now that the inbound path no longer
+reaches them with a plaintext body.
 """
 import os
 import sys
@@ -154,16 +153,51 @@ class TestWithNoSession:
         body = _plaintext_signals()["call"]
         assert alice._engine.handle_incoming_message(bob_jid, body) is not None
 
-    def test_none_of_them_acts_through_the_android_inbound_path(self, apart,
-                                                                voice_log):
+    def test_none_of_them_acts_through_the_android_inbound_path(self, apart):
         alice, bob_jid, sink = apart
+        seen = []
+        real = alice._engine.handle_incoming_message
+        alice._engine.handle_incoming_message = (
+            lambda peer, body: (seen.append(body), real(peer, body))[1])
         for body in _plaintext_signals().values():
             assert alice.receive_message(bob_jid, body) is None, (
                 "a protocol signal was returned as chat text")
         _nothing_acted(alice, sink, bob_jid)
-        # Refused by the right gate, each one (a refusal for another reason
-        # would leave the gate untested).
-        assert any("no encrypted OTR session" in line for line in voice_log), (
-            "the INVITE was not refused for want of a session: %r" % voice_log[-4:])
+        # Refused at the door: the engine never saw any of them, and the
+        # group screens still say why a group signal went nowhere.
+        assert seen == [], "a plaintext signal reached the engine"
         assert "group_signal_unencrypted" in sink.codes(), sink.codes()
         assert not alice.files.transfers(), "a plaintext offer made a transfer"
+
+    def test_a_plaintext_invite_never_reaches_handle_outgoing_message(self, apart):
+        """Finding 3, pinned: the INVITE is refused before anything could
+        answer it, so no REJECT is encrypted and no handshake is started
+        toward whoever sent it."""
+        alice, bob_jid, _sink = apart
+        out = []
+        real = alice._engine.handle_outgoing_message
+        alice._engine.handle_outgoing_message = (
+            lambda peer, body: (out.append(body), real(peer, body))[1])
+        sent_before = len(alice._transport.sent)
+        assert alice.receive_message(bob_jid, _plaintext_signals()["call"]) is None
+        _settle(alice)
+        assert out == [], "the INVITE reached handle_outgoing_message: %r" % out
+        assert alice._transport.sent[sent_before:] == [], "something was sent back"
+        assert alice._engine.get_session(bob_jid) is None, "a handshake was started"
+
+    def test_each_handler_still_refuses_on_its_own(self, apart, voice_log):
+        """The gates behind the door, called directly with plaintext and no
+        session, each refusing for its own reason."""
+        alice, bob_jid, sink = apart
+        signals = _plaintext_signals()
+        alice.calls.handle_signal(bob_jid, signals["call"])
+        _settle(alice)
+        assert any("no encrypted OTR session" in line for line in voice_log), (
+            "the INVITE was not refused for want of a session: %r" % voice_log[-4:])
+        alice.files.handle_signal(bob_jid, signals["file"])
+        assert not alice.files.transfers(), "a plaintext offer made a transfer"
+        alice.groups.on_signal(bob_jid, signals["group"])
+        assert "group_signal_unencrypted" in sink.codes(), sink.codes()
+        alice.on_keys_published_signal(bob_jid)
+        _nothing_acted(alice, sink, bob_jid)
+        assert alice._engine.get_session(bob_jid) is None, "a handshake was started"

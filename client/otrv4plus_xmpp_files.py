@@ -53,8 +53,20 @@ class FilesMixin:
 
         This is the ONLY thing tying the transfer engine to XMPP.  Replacing
         it with a SAM-stream writer is the whole of a future transport swap.
+
+        Only into an ENCRYPTED session, checked first, as group setup does:
+        with no session `handle_outgoing_message` starts a handshake and
+        returns its DAKE1, so a signal sent then was reported as sent while
+        only a handshake went (audit 2026-12-01, finding 4). The real engine
+        always has `has_encrypted_session`; a stand-in without it keeps the
+        old path.
         """
         body = FILE_PREFIX + verb + ((":" + payload) if payload else "")
+        has = getattr(self.otr, "has_encrypted_session", None)
+        if callable(has) and not has(peer):
+            print("[file] dropped — no encrypted OTR session (file transfer "
+                  "is never sent in the clear)")
+            return False
         try:
             frame, should_send = self.otr.handle_outgoing_message(peer, body)
         except Exception as exc:

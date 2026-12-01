@@ -1490,6 +1490,23 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         """
         peer = self.canonical_peer(peer)
         otr_in = _fragment.is_otr_protocol(payload)
+        # Call, file and group signalling is only legitimate INSIDE the OTR
+        # channel (SPEC §5.7, §9.3, §9A.6). Arriving in the clear it is an
+        # outdated client or someone injecting at the server, so it is
+        # refused here, before the engine or any handler sees it -- as the
+        # terminal client refuses it at its transport
+        # (otrv4plus_xmpp._on_message). The handlers keep their own gates.
+        # Refused before the engine: a plaintext INVITE with no session used
+        # to reach the call manager, whose REJECT started a handshake toward
+        # whoever sent it (audit 2026-12-01, finding 3).
+        if not otr_in and isinstance(payload, str) and (
+                is_call_signal(payload) or is_file_signal(payload)
+                or is_group_signal(payload)):
+            _TRACE.record("otr", "plaintext_signal_refused", "warning", jid=peer)
+            if is_group_signal(payload):
+                # The code the group screens already explain.
+                self._emit(ErrorOccurred(peer=peer, code="group_signal_unencrypted"))
+            return None
         # MESSAGE_META arrives through the engine's TLV handler DURING this
         # call; anything left from an earlier frame is not this frame's.
         self._meta_stash.pop(peer, None)

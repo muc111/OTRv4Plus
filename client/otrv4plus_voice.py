@@ -3173,9 +3173,22 @@ class VoiceCallManager:
         link — including the server operator — would otherwise learn who
         called whom and when, and would see the initiator's I2P destination.
         If OTR is unavailable the signal is dropped rather than downgraded.
+
+        Only into an ENCRYPTED session, checked first, as group setup does
+        (android_bridge/app_rooms.py `_send_group_signal`):
+        `handle_outgoing_message` with no session starts a handshake and
+        returns its DAKE1, so a signal sent then was reported as sent while
+        only a handshake went -- one nobody asked for (audit 2026-12-01,
+        finding 4). The real engine always has `has_encrypted_session`; a
+        stand-in without it keeps the old path.
         """
         payload = "|".join(str(f) for f in fields)
         body = CALL_PREFIX + verb + ((":" + payload) if payload else "")
+        has = getattr(self.client.otr, "has_encrypted_session", None)
+        if callable(has) and not has(peer):
+            _print("[voice] call signal dropped — no encrypted OTR session "
+                   "(signalling is never sent in the clear)")
+            return False
         try:
             frame, should_send = self.client.otr.handle_outgoing_message(
                 peer, body)

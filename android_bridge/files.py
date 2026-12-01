@@ -208,9 +208,19 @@ class FileBridge:
         to whom and let an off-session party inject a transfer, so this
         refuses rather than downgrading: if the engine will not encrypt it,
         it does not go.
+
+        Only into an ENCRYPTED session, checked first, as group setup does
+        (app_rooms.py `_send_group_signal`): with no session
+        `handle_outgoing_message` starts a handshake and returns its DAKE1,
+        so a signal sent then was reported as sent while only a handshake
+        went (audit 2026-12-01, finding 4). The real engine always has
+        `has_encrypted_session`; a stand-in without it keeps the old path.
         """
         import otrv4plus_filetransfer as ft
         body = ft.FILE_PREFIX + verb + ((":" + payload) if payload else "")
+        has = getattr(self._app._engine, "has_encrypted_session", None)
+        if callable(has) and not has(peer):
+            return False
         try:
             frame, should_send = self._app._engine.handle_outgoing_message(
                 peer, body)
