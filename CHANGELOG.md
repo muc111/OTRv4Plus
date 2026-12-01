@@ -45,8 +45,10 @@ calls and files between them still work.
   addendum 2). A handshake message whose profile fails its signature check
   now leaves nothing of itself behind.
 
-**Verification.** Python 9119 passed, 8 skipped (the full suite; three tests
-that pinned SMP 0x03 and the removed manager were updated). Rust core 247
+**Verification.** Python 9121 passed, 8 skipped (the full suite; three tests
+that pinned SMP 0x03 and the removed manager were updated, and a new one holds
+every Cargo.lock to the core's version: the ACVP crate's still said 0.15.0 and
+failed CI's `--locked` build). Rust core 247
 passed (13 new), MLS 78 (1 new); clippy clean on both; the fuzz targets
 build. Mutation check: 27 checks in the core removed in turn; 12 went
 unnoticed, one of them equivalent (D6: the Ed448 library refuses that key
