@@ -212,8 +212,12 @@ Offset  Size           Field
 
 **Total ClientProfile size** = `1 + 1 + V + 57 + 56 + 8 + 114 = 237 + V` bytes.
 
-For the typical case of a single version (`V = 1`, value `0x04`), the
-ClientProfile is **238 bytes**.
+This release lists three versions (`V = 3`: the bytes `0x04`, `0x50`, `0x52`:
+OTRv4, the v2 ratchet of §5, the v3 handshake of §4.3), so its ClientProfile
+is **240 bytes** and a DAKE1 is 1865 bytes (§4.1). A profile listing `0x04`
+alone (`V = 1`, 238 bytes) is historical: it was the typical case before
+`0x50` and `0x52` existed, and a peer whose profile lacks either is refused
+(§4.3, "a clean break").
 
 The Ed448 identity public key is located at offset `2 + V`. Implementations MUST
 parse `num_versions` to locate it; the offset is not fixed.
@@ -439,10 +443,12 @@ ML-KEM-1024.
 
 **Transcript.** Both parties maintain a running DAKE transcript `t`, the in-order
 byte concatenation of every DAKE wire message as it is sent or received. After
-DAKE2, `t = DAKE1_bytes || DAKE2_bytes`. The DAKE3 signatures are computed over `t`
-as it stands at that point; `t` does NOT include DAKE3 itself at signing time.
-After a DAKE3 is verified, its bytes are appended to `t` for any later binding.
-Both peers MUST accumulate the transcript identically, byte for byte.
+DAKE2, `t = DAKE1_bytes || DAKE2_bytes`. DAKE3's one signature (sigma, below)
+signs `m = KDF_1(0x05, t, 64)` (`AUTH_I_MSG`, §2.2; OTRv4's Auth-I message)
+with `t` as it stands at that point; `t` does NOT include DAKE3 itself at
+signing time. After a DAKE3 is verified, its bytes are appended to `t` for any
+later binding. Both peers MUST accumulate the transcript identically, byte for
+byte.
 
 **Ring signature (sigma).** DAKE3 carries an Ed448 Schnorr ring signature that
 proves the signer holds the private key for one of two long-term identity keys:
@@ -451,28 +457,42 @@ the signature authenticates the handshake while remaining deniable to any third
 party. This is a 1-out-of-2 OR proof, encoded as four 57-byte scalars, total
 **228 bytes**.
 
-Let `G` be the Ed448 base point, `Q` the group order, `seed` the signer's identity
-seed, and `usage = 0x1C`. The ring is the ordered pair of identity public keys
-`(A1, A2)` and the signed message is the transcript `t`. The signer knows the
-discrete log of one ring member; the construction below is written for a signer
-who knows `a1` with `A1 = a1·G`, simulating the `A2` clause:
+**Ring order (normative).** The ring is the ordered pair `(A1, A2)` of Ed448
+identity public keys with `A1` = the **initiator's** key and `A2` = the
+**responder's**: role order, not lexicographic order, the same on both sides.
+Only the initiator signs (DAKE3), so the signer always knows `a1` (its own
+key) and simulates the `A2` clause. The responder verifies with `A1` = its
+peer's key and `A2` = its own. (Reference implementation: `generate_dake3` and
+`verify_dake3` in `Rust/src/dake.rs`, over `ring_sign_bytes` /
+`ring_verify_bytes` in `Rust/src/ring_sig.rs`.)
+
+Let `G` be the Ed448 base point, `Q` the group order, `seed` the initiator's
+57-byte identity seed, `a1` its secret scalar (RFC 8032 §5.2.5:
+`SHAKE-256(seed, 114)`, the low 57 bytes clamped, read little-endian, reduced
+mod `Q`; `A1 = a1·G`), `m = KDF_1(0x05, t, 64)` as above, and `usage = 0x1C`.
+`||` is plain concatenation (no length prefixes), and a 57-byte SHAKE-256
+output is read as a little-endian integer and reduced mod `Q`:
 
 ```
-Sign:
-  t1     = SHAKE-256(seed || 0x01, 57) mod Q          # ephemeral nonce
+Sign (initiator):
+  t1     = fresh secret scalar mod Q, never reused     # see "The nonce" below
   T1     = t1 · G
   c2, r2 = uniform random scalars in [0, Q-1]         # simulated clause
   T2     = r2 · G + c2 · A2
-  c      = SHAKE-256(0x1C || t || A1 || A2 || T1 || T2, 57) mod Q
+  c      = SHAKE-256(0x1C || m || A1 || A2 || T1 || T2, 57) mod Q
   c1     = (c - c2) mod Q
   r1     = (t1 - c1 · a1) mod Q
   sigma  = c1 || r1 || c2 || r2                        # 4 x 57 = 228 bytes
 
-Verify:
+Verify (responder):
+  refuse if A1 == A2, or if either key does not decode to a point of prime
+         order (small order or a torsion component is refused)
   parse (c1, r1, c2, r2) from sigma                    # each 57-byte LE scalar
+  refuse unless each is canonical: below Q, i.e. reducing it mod Q and
+         re-encoding gives back the same 57 bytes
   T1'    = r1 · G + c1 · A1
   T2'    = r2 · G + c2 · A2
-  c'     = SHAKE-256(0x1C || t || A1 || A2 || T1' || T2', 57) mod Q
+  c'     = SHAKE-256(0x1C || m || A1 || A2 || T1' || T2', 57) mod Q
   ACCEPT iff c' == (c1 + c2) mod Q
 ```
 
@@ -480,9 +500,21 @@ Scalars are 57-byte little-endian (the high byte is `0x00` for canonical scalars
 reduced mod `Q`, which is below 2^446). Points are 57-byte compressed Edwards
 encodings per RFC 8032. Verification accepts regardless of which clause the signer
 simulated, so the verifier need not know which party signed; both peers MUST,
-however, place the two identity keys in the **same order** in the challenge hash.
-The reference implementation fixes this order, and a conforming implementation MUST
-match it.
+however, place the two identity keys in the **same order** in the challenge
+hash: the role order above.
+
+**The nonce.** `t1` MUST be uniform and fresh for every signature. Two
+signatures with the same `t1` and different `m` give away the identity key:
+`a1 = (r1 - r1')·(c1' - c1)^-1 mod Q`. An earlier revision of this section
+gave `t1 = SHAKE-256(seed || 0x01, 57) mod Q`, a function of the seed alone,
+so every signature an identity made used the same `t1`. That was the
+reference implementation's own bug before audit C1, and it MUST NOT be
+implemented. The reference implementation now hedges:
+`prefix = SHAKE-256("OTRv4-ringsig-nonce-prefix-v1" || seed, 57)`,
+`rnd` = 32 bytes from the operating system's RNG, and
+`t1 = SHAKE-256("OTRv4-ringsig-nonce-v1" || prefix || rnd || m, 114) mod Q`
+(`derive_ephemeral_scalar` in `Rust/src/ring_sig.rs`). The verifier never
+sees how `t1` was made, so any derivation with that property interoperates.
 
 **Nothing else signs the transcript** (v3). v2 also signed it with each side's
 long-term ML-DSA-87 key, which was attributable; v3 has no such signature
@@ -521,9 +553,9 @@ security. Each peer holds two chains at any time (`chain_key_send`,
 
 State variables per direction: `prev_chain_len` (the number of messages sent under
 the previous sending chain, transmitted as the header field `prev_chain_len`) and
-`msg_num` (the index of the current message within its chain). Both are 32-bit and
-are used by the receiver to bound skipped-key derivation across ratchet steps
-(§5.5).
+`msg_num` (the index of the current message within its chain). Both are 32-bit.
+`msg_num` bounds skipped-key derivation within a chain (§5.5). The reference
+implementation carries `prev_chain_len` but does not use it on receipt (§5.5).
 
 ### 5.1 Brace Key Rotation
 
@@ -699,8 +731,14 @@ recover without compromising forward secrecy.
 the current receiving chain, the receiver advances the chain to catch up and stores
 each intermediate message key, indexed by `(dh_pub, msg_num)`, so a later-arriving
 message can still be decrypted. When a header presents a new `dh_pub` (a DH ratchet
-step), the receiver first skips and stores up to `prev_chain_len` keys from the
-previous receiving chain, then performs the DH ratchet (§5.2).
+step), the reference implementation performs the DH ratchet (§5.2) and derives and
+stores, within the same bounds, the keys of the new chain up to `msg_num`. It does
+**not** first store the rest of the previous receiving chain: `prev_chain_len` is
+carried in the header but not used on receipt, so a message of the previous chain
+that arrives after the first message of the next one is refused (no state changes)
+unless its key was already stored. That costs availability only, not security
+(CRYPTO_AUDIT_2026-09 A10). An implementation MAY store up to `prev_chain_len`
+keys of the previous chain first, within the bounds below; the two interoperate.
 
 **Bounds (REQUIRED).**
 
@@ -817,21 +855,34 @@ the intended fallback.
 
 ### 5.7 Application-Layer Message Prefixes
 
-One OTRv4+ feature travels as a marked message body rather than as a TLV, and
-is recorded here so that an implementer reading a transcript is not surprised
-by it.
+Several OTRv4+ features travel as a marked message body rather than as a TLV,
+and are recorded here so that an implementer reading a transcript is not
+surprised by them. Each is the body of an ordinary data message (§5.4), so it
+goes through the double ratchet like typed text.
 
 | Prefix | Feature | Carried in |
 |--------|---------|------------|
+| `?OTRv4-CALL:` | voice control: INVITE … MEDIAPATH, END (§9.3) | data message body |
+| `?OTRv4-FILE:` | file transfer: OFFER, ACCEPT, DECLINE, DONE, CANCEL, and in the reference implementation the sealed chunks too (DATA; §9A.6) | data message body |
+| `?OTRv4-MLS:` | secure-group setup with one contact: INVITE, ROOMPW, KP (KeyPackage), WELCOME, DECLINE, FP, JOINED, DELETED; also PUBLISHED, the 1:1 notice that the sender ended the chat and published its keys (§5.8) | data message body |
 | `?OTRv4-TRADE:` | trade courier | data message body |
 
 The prefix is inside the encrypted body and is therefore invisible on the
 network; it is a convention between the two endpoints, not a wire marker. A
-receiver that does not implement the feature MUST display or discard the
-message as ordinary text and MUST NOT treat the prefix as protocol.
+receiver MUST act on one of these only when it came out of a data message
+that decrypted; the same text in a plaintext message is refused (it would let
+a server, or anyone able to send a message under the peer's address, steer a
+call, a transfer or a group join). A receiver that does not implement the
+feature MUST display or discard the message as ordinary text and MUST NOT
+treat the prefix as protocol.
 
-Like the TIP TLV (§5.6.2), this is application-layer and carries no key
-material. An implementation MAY omit it and remain conformant.
+Not in this table, and not inside the OTR channel: `?OTRv4MLS1:`, the body of
+a secure group's room message. It carries MLS ciphertext (RFC 9420
+`PrivateMessage`) to the room and never passes through the double ratchet;
+the group's own keys protect it.
+
+Like the TIP TLV (§5.6.2), the trade courier is application-layer and carries
+no key material. An implementation MAY omit it and remain conformant.
 
 ---
 
@@ -1779,6 +1830,11 @@ channels are distinguished:
   MUST be authenticated. These MUST travel inside the OTR channel.
 * **Bulk** — sealed chunks. Already encrypted and authenticated by §9A.4
   before a transport sees them, so a transport MAY carry them by any means.
+  The reference implementation has one transport and sends the chunks
+  inside the OTR channel as well (`?OTRv4-FILE:DATA`, §5.7): each chunk is
+  sealed under the FileKey and then carried in a double-ratchet data
+  message, so the server cannot tell a file from chat. A transport that
+  carries chunks elsewhere changes nothing in §9A.3-§9A.5.
 
 An implementation MUST NOT make the chunk format, the transfer-key
 derivation, the hashes or the receiver obligations depend on which transport
@@ -1827,8 +1883,12 @@ An implementation claiming conformance MUST:
 
 5. Validate every received group element per §6.3 before use.
 
-6. Verify both the Ed448 ring signature and (when present) the ML-DSA-87 signature
-   in DAKE3.
+6. Verify the Ed448 ring signature in DAKE3 (§4.5), in the ring order
+   (initiator, responder). It is the only signature in the handshake
+   (protocol v3, §4.3). There is no ML-DSA-87 check: v2's long-term ML-DSA-87
+   key and signature are gone, and a v2 handshake message that carries them
+   is refused by its length before anything in it is used (DAKE1 §4.1,
+   DAKE2 §4.2, DAKE3 §4.3).
 
 7. Reject any SMP version mismatch without downgrade.
 
@@ -1841,7 +1901,12 @@ An implementation claiming conformance MUST:
 10. Enforce the skipped-key bounds (`MAX_SKIP`, `MAX_MESSAGE_KEYS`) and reject
     replayed `(dh_pub, msg_num)` pairs (§5.5).
 
-11. In a secure group (MLS+, F4: publication of retired leaf signing keys):
+11. In a secure group (MLS+: MLS, RFC 9420, on the private ciphersuite
+    `0xF0A1`, `MLS_256_X448MLKEM1024_AES256GCM_SHA384_ED448MLDSA87`. The
+    code point's name keeps a historical `SHA384` token; the suite hashes
+    and HKDFs with **SHA-512**. Its signature scheme `0xFEA1` is the
+    Ed448 + ML-DSA-87 composite: both halves must verify. F4: publication
+    of retired leaf signing keys):
     - delete each epoch's secrets when a commit moves the group past it, and
       keep no past epoch (OpenMLS: `max_past_epochs(0)`, set explicitly in
       every group configuration), so that no message of a closed epoch is
@@ -1939,6 +2004,6 @@ Order `q = (p - 1) / 2`. Generator `g = 2`.
 
 ---
 
-*End of specification. This document describes OTRv4+ v10.12.0 as implemented. It is
+*End of specification. This document describes OTRv4+ v10.33.0 as implemented. It is
 a research prototype specification and has not undergone formal cryptographic
 review.*
