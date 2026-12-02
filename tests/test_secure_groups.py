@@ -965,7 +965,13 @@ class TestMaintenance:
 class TestHybridSuite:
     """docs/MLS_SECURITY_HARDENING.md §2 / M4: every new group is
     X448+ML-KEM-1024 / Ed448+ML-DSA-87 (0xF0A1); a group of the earlier
-    PQ-only suite keeps working but takes no new members."""
+    PQ-only suite (0x0907) is refused new members.
+
+    A real 0x0907 group does not work on this build at all: the provider
+    serves 0xF0A1 alone (Rust/mls/src/provider.rs `served`). The test below
+    fakes the suite on a hybrid group, so it checks the refusal and that the
+    refusal leaves the group's messages alone; it is not a test of a 0x0907
+    group."""
 
     def test_every_new_group_is_hybrid_for_every_member(self):
         w, members = _group(3)
@@ -981,7 +987,7 @@ class TestHybridSuite:
         with pytest.raises(GroupError) as e:
             a.groups.invite(ROOM, "carol@x.i2p")
         assert e.value.code == "legacy_group"
-        # ... and still carries messages.
+        # ... and the refusal leaves the (really hybrid) group's messages alone.
         a.groups.send(ROOM, "still here")
         assert ("alice@x.i2p", "still here", True) in b.texts()
 

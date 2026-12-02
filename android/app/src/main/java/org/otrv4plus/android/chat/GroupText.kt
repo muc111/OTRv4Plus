@@ -284,7 +284,7 @@ object GroupText {
         "otrv4plus_unavailable" -> "This contact's app does not support OTRv4+, " +
             "so they cannot be invited to a secure group."
         "legacy_group" -> "This group was made before the hybrid (X448 + ML-KEM-1024) " +
-            "suite and cannot take new members. Create a new group to add people."
+            "suite and does not work on this version. Create a new group."
         "commit_pending" -> "Waiting for the room to confirm a group change. Try again shortly."
         "passphrase_needed" -> "Type the group passphrase to verify the group."
         "only_the_creator_starts" -> "Only the group's creator starts verifying it. " +

@@ -1226,16 +1226,18 @@ class SecureGroups:
     SUITE_HYBRID = 0xF0A1
     SUITE_PQ_ONLY = 0x0907
 
-    # TODO(0x0907, 2026-12-01): the "keeps working" claim in this docstring
-    # is under investigation (CHANGELOG, dev after rc.216). The Rust
-    # provider's list of served suites does not include 0x0907
-    # (Rust/mls/src/provider.rs `served`), and the only test of this path
-    # fakes the suite (tests/test_secure_groups.py TestHybridSuite). Not
-    # changed until the investigation is settled.
     def suite(self, room: str) -> str:
-        """"hybrid" (X448+ML-KEM-1024 / Ed448+ML-DSA-87, every group made
-        since rc.27) or "pq-only" (ML-KEM-1024 / ML-DSA-87, a group made
-        before). A pq-only group keeps working but takes no new members."""
+        """"hybrid" (0xF0A1: X448+ML-KEM-1024 / Ed448+ML-DSA-87, every group
+        made since rc.27) or "pq-only" (0x0907: ML-KEM-1024 / ML-DSA-87, a
+        group made before).
+
+        A pq-only group does not work on this build. The MLS provider serves
+        0xF0A1 alone (Rust/mls/src/provider.rs `served`) and refuses
+        0x0907's SHA-384 hash and ML-KEM-only HPKE (`sha512_only`,
+        `hpke_suite`), so the group can neither send nor read; `invite`
+        refuses it with "legacy_group". 0xF0A1 itself moved from SHA-384 to
+        SHA-512 in rc.194, so groups made before rc.194 do not work after
+        updating; recreate them (docs/MIGRATION.md)."""
         client = self._need()
         if not hasattr(client, "ciphersuite"):
             return "pq-only"
@@ -1303,8 +1305,8 @@ class SecureGroups:
             if self.suite(room) != "hybrid":
                 raise GroupError("legacy_group",
                                  "this group uses the earlier post-quantum-only "
-                                 "suite and cannot take new members; create a "
-                                 "new group (hybrid X448+ML-KEM-1024)")
+                                 "suite, which this version no longer serves; "
+                                 "create a new group (hybrid X448+ML-KEM-1024)")
             self._require_otr(peer)
             fp = bytes(client.own_fingerprint(room.encode())).hex()
             self._outgoing[(room, peer)] = _Outgoing(room=room, at=self._clock())

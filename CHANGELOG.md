@@ -35,9 +35,14 @@ tested on devices is still rc.194.
   Android, with or without a session; a MEDIAPATH tag made under a pending
   (unconfirmed) voice root is refused; a late voice frame is checked against
   its own epoch's replay window.
-- **Under investigation, not changed:** the claim that a group made before
-  rc.27 (suite 0x0907) "keeps working but takes no new members"
-  (`android_bridge/groups.py` `SecureGroups.suite`, `Rust/src/mls_group.rs`).
+- **Groups made before rc.194 do not work after updating; recreate them.**
+  rc.194 changed the group suite 0xF0A1's hash from SHA-384 to SHA-512 under
+  the same code point and stopped serving the earlier PQ-only suite 0x0907
+  (`Rust/mls/src/provider.rs` `served`); its notes did not say so
+  (docs/MIGRATION.md). The claim that a 0x0907 group "keeps working but takes
+  no new members" is removed (`android_bridge/groups.py`
+  `SecureGroups.suite`, `Rust/src/mls_group.rs` `ciphersuite`), and the app's
+  "legacy_group" message now says the group does not work on this version.
 
 ## Android 0.7.0-experimental.rc.216-untested — 2026-12-01 — a forgeable verification fixed
 
