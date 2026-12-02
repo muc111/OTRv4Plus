@@ -10,7 +10,8 @@ version = 1
 [[annotations]]
 path = ["**/*.py", "**/*.rs", "**/*.kt", "**/*.kts", "**/*.toml", "**/*.yml",
         "**/*.sh", "**/*.xml", "**/*.json", "**/*.cfg", "**/*.ini",
-        "**/*.pro", "**/*.properties", "tests/data/**", "qubes/**"]
+        "**/*.pro", "**/*.properties", "tests/data/**", "qubes/**",
+        "fuzz/seeds/**"]
 precedence = "closest"
 SPDX-FileCopyrightText = "2025-2026 muc111"
 SPDX-License-Identifier = "AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial"
@@ -87,6 +88,7 @@ path = [
     "docs/RUST_SECURITY_PATCHES.md",
     "Rust/VOICE_TUNING.md",
     "Rust/fuzz/FUZZING.md",
+    "fuzz/README.md",
     "SECURITY.md",
     "docs/SECURITY_INVARIANTS.md",
     "docs/SECURITY_ISSUES.md",

@@ -1,0 +1,39 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+#
+# cargo-fuzz harness for the Opus DECODER the Android app ships:
+# Rust/opus-codec (`otrv4-opus-codec`) over libopus, built from source by
+# opusic-sys. One target, `opus_decode`; see fuzz/README.md.
+#
+# Its own workspace, apart from the core's fuzzing (Rust/fuzz) and from every
+# build that ships: nothing depends on this crate, and no app, test or CI job
+# on a push or pull request runs it. The nightly job in
+# .github/workflows/fuzz.yml is the only thing that does.
+[package]
+name = "otrv4-opus-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+license = "AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.otrv4-opus-codec]
+path = "../Rust/opus-codec"
+
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "opus_decode"
+path = "fuzz_targets/opus_decode.rs"
+test = false
+doc = false
+bench = false

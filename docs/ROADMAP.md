@@ -203,10 +203,22 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
   Proposed: the receiver sends an empty data message (the OTRv4 heartbeat)
   every 50 chunks, each publishing 50 keys; no wire change. Deferred
   because it adds outgoing messages, with their own edge cases.
-- **A fuzz target for the Opus codec.** `Rust/fuzz/fuzz_targets/` has none,
-  and libopus runs in the same process as the core. Only a contact can reach
-  it, because frames are authenticated before they are decoded
-  (docs/SECURITY_AUDIT_2026-11-29.md:294).
+- **Run the Opus decoder in an isolated process (higher priority than the
+  fuzz target below).** libopus is C and decodes call audio inside the app's
+  main process, next to the Rust core and the keys; received PDFs and
+  pictures are already decoded in `isolatedProcess` services
+  (android/app/src/main/AndroidManifest.xml, `PdfRenderService`,
+  `ImageDecodeService`), Opus is not. The threat model is a verified peer or
+  a compromised device, not a remote attacker: a voice frame is
+  authenticated before it is decoded, so only the contact, or whoever
+  controls the contact's device, can send the decoder bytes
+  (docs/SECURITY_AUDIT_2026-11-29.md:294). A device change (the call path's
+  audio), so its own cycle.
+- **Opus decoder fuzz target (`fuzz/opus_decode`), nightly CI, corpus
+  cached, crashes open issues.** Harness and wiring added 2026-12-02
+  (fuzz/README.md, .github/workflows/fuzz-opus.yml). Not yet a result: it
+  starts running nightly once the workflow is on `main`, and nothing is
+  claimed for libopus until it has run for weeks.
 - **Drop `mldsa87_verify`, the last ML-DSA-87 Python export (a device
   change, so its own cycle).** Checked 2026-12-02: it is the only ML-DSA
   name in a release build (`Rust/src/lib.rs:120`), and nothing calls it
