@@ -863,7 +863,7 @@ goes through the double ratchet like typed text.
 | Prefix | Feature | Carried in |
 |--------|---------|------------|
 | `?OTRv4-CALL:` | voice control: INVITE … MEDIAPATH, END (§9.3) | data message body |
-| `?OTRv4-FILE:` | file transfer: OFFER, ACCEPT, DECLINE, DONE, CANCEL, and in the reference implementation the sealed chunks too (DATA; §9A.6) | data message body |
+| `?OTRv4-FILE:` | file transfer: OFFER, ACCEPT, DECLINE, DONE, CANCEL, RECEIVED, and the sealed chunks (DATA; §9A.6) | data message body |
 | `?OTRv4-MLS:` | secure-group setup with one contact: INVITE, ROOMPW, KP (KeyPackage), WELCOME, DECLINE, FP, JOINED, DELETED; also PUBLISHED, the 1:1 notice that the sender ended the chat and published its keys (§5.8) | data message body |
 | `?OTRv4-TRADE:` | trade courier | data message body |
 
@@ -941,6 +941,18 @@ per closing message. The queue holds at most 4000; past that the oldest is wiped
 unpublished, which loses deniability for that one message and publishes nothing
 early. A key is wiped from the queue as it is written into the field, and the
 field is the only form in which retired keys leave the ratchet.
+
+**A long file transfer received without a reply (residual).** File chunks
+are data messages (§9A.6), so each chunk received retires one MAC key, and
+the reference implementation's receiver sends nothing while a transfer runs
+until it has checked the whole file (`RECEIVED`). With B retired keys already waiting when a transfer starts, a file of
+more than 4000 − B chunks pushes the oldest out unpublished: first those of
+the messages received before the transfer that the receiver had not yet
+answered, then the earliest chunks'. At the reference implementation's 16 KiB
+chunks, 4000 chunks is 62.5 MiB. End chat & publish keys does not cover the
+messages whose keys were pushed out. Any message the receiver sends during
+the transfer publishes up to 50 of the waiting keys
+(`ratchet::l1_retirement::residual_past_max_retired_unanswered_the_oldest_key_is_never_published`).
 
 **Partial close (residual).** A close with more retired keys than one
 closing message may carry is split into parts, each with its own contiguous
@@ -1853,26 +1865,25 @@ sender and MUST be verified against what actually arrives.
 
 ### 9A.6 Transport
 
-The file-transfer engine is transport-independent by construction. Two
-channels are distinguished:
+Two kinds of file-transfer message are distinguished:
 
-* **Control** — offer, accept, decline, done, cancel. Small, ordered, and
-  MUST be authenticated. These MUST travel inside the OTR channel.
-* **Bulk** — sealed chunks. Already encrypted and authenticated by §9A.4
-  before a transport sees them, so a transport MAY carry them by any means.
-  The reference implementation has one transport and sends the chunks
-  inside the OTR channel as well (`?OTRv4-FILE:DATA`, §5.7): each chunk is
-  sealed under the FileKey and then carried in a double-ratchet data
-  message, so the server cannot tell a file from chat. A transport that
-  carries chunks elsewhere changes nothing in §9A.3-§9A.5.
+* **Control** — offer, accept, decline, done, cancel, received. Small,
+  ordered, and MUST be authenticated.
+* **Bulk** — sealed chunks (`DATA`), encrypted and authenticated under §9A.4
+  before they are sent.
+
+Both MUST travel inside the OTR channel, each as the body of a double-ratchet
+data message (`?OTRv4-FILE:`, §5.7), and over no other path. The server
+cannot tell a file from chat, and a chunk is authenticated twice: by the
+ratchet as part of the session and by §9A.4 as part of its file. Each chunk
+received retires one MAC key (§5.8), which is why a long transfer received
+without a reply has a residual there.
 
 An implementation MUST NOT make the chunk format, the transfer-key
-derivation, the hashes or the receiver obligations depend on which transport
-is in use. The chunk size is a transport parameter, bounded above by 65536;
-changing it changes the number of chunks and nothing else about the file.
-
-A transport MUST NOT carry control messages over the bulk path, or bulk data
-over a path that is not authenticated as the OTR channel is.
+derivation, the hashes or the receiver obligations depend on how the chunks
+are framed. The chunk size is a parameter, bounded above by 65536 (the
+reference implementation uses 16384); changing it changes the number of
+chunks and nothing else about the file.
 
 ### 9A.7 Receiver obligations
 

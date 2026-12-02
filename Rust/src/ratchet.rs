@@ -2708,6 +2708,34 @@ mod l1_retirement {
         }
     }
 
+    /// The residual of a long file transfer received without a reply (SPEC
+    /// §5.8; docs/SECURITY_ISSUES.md L1): every chunk is a received message,
+    /// so it retires one key; the queue keeps MAX_RETIRED and past it the
+    /// oldest is wiped unpublished. Bob receives one message more than that
+    /// and sends nothing in between, as a file's receiver does; even his
+    /// close then publishes every key but the first, which is held nowhere.
+    #[test]
+    fn residual_past_max_retired_unanswered_the_oldest_key_is_never_published() {
+        use std::collections::HashSet;
+        let (mut a, mut b) = pair();
+        let sent: Vec<_> = (0..=MAX_RETIRED).map(|i| {
+            let m = send(&mut a, format!("c{i}").as_bytes());
+            recv(&mut b, &m).expect("received");
+            m
+        }).collect();
+        assert_eq!(b.r.retired_count(), MAX_RETIRED, "the queue is bounded");
+        b.r.retire_all();
+        let mut out = HashSet::new();
+        while b.r.retired_count() > 0 {
+            out.extend(published(&b.r.encrypt_final(b"").expect("final")));
+        }
+        assert!(!out.contains(&sent[0].mac_key.to_vec()), "the oldest key was never published");
+        assert!(!b.r.holds_mac_key(&sent[0].mac_key), "and it is held nowhere");
+        assert!(sent[1..].iter().all(|m| out.contains(&m.mac_key.to_vec())),
+                "every later key is published at the close");
+        assert_eq!(out.len(), MAX_RETIRED);
+    }
+
     #[test]
     fn r3_retire_all_publishes_every_held_key_in_the_final_message() {
         let (mut a, mut b) = started();

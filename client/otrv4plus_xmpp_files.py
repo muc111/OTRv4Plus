@@ -51,8 +51,9 @@ class FilesMixin:
         a transfer.  If OTR is unavailable the frame is dropped rather than
         downgraded.
 
-        This is the ONLY thing tying the transfer engine to XMPP.  Replacing
-        it with a SAM-stream writer is the whole of a future transport swap.
+        This is the ONLY thing tying the transfer engine to XMPP.  Chunks go
+        through it too: SPEC §9A.6 says bulk MUST travel inside the OTR
+        channel, so a writer that sent them anywhere else would not conform.
 
         Only into an ENCRYPTED session, checked first, as group setup does:
         with no session `handle_outgoing_message` starts a handshake and

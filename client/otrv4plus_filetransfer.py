@@ -18,10 +18,11 @@ and never a key -- there is no accessor to hold one with.
 TRANSPORT INDEPENDENCE
 ======================
 The engine takes a `send` callable and is fed inbound control lines.  It does
-not know what carries them.  Phase A passes it the XMPP client's OTR channel;
-a later phase can pass it an I2P SAM stream without changing the protocol, the
-file format, the integrity checks or the storage handling.  That is the whole
-reason the pump is a parameter rather than a method.
+not know what carries them, which keeps the format, the integrity checks and
+the storage handling apart from the transport.  What carries them is fixed by
+SPEC §9A.6: control and chunks alike travel inside the OTR channel, as
+double-ratchet data messages, and over no other path.  A pump that sent chunks
+anywhere else (an I2P SAM stream, say) would not conform.
 
 WHY NOT A TLV
 =============
@@ -68,9 +69,10 @@ PROTOCOL_VERSION = 2          # the offer/accept protocol
 FORMAT_VERSION = 1            # the encrypted-file format, mirrored from Rust
 
 #: Base64 of a 64 KiB chunk is ~87 KiB, which is comfortable for an XMPP
-#: stanza but not for anything smaller.  A future SAM-stream pump can raise
-#: this without touching the format: it is a transport parameter, not a
-#: cryptographic one.
+#: stanza but not for anything smaller.  It can be raised up to 64 KiB
+#: without touching the format: it is a parameter, not a cryptographic one
+#: (SPEC §9A.6).  Each chunk is one data message and retires one MAC key on
+#: receipt, so a larger chunk also means fewer keys per byte (SPEC §5.8).
 WIRE_CHUNK_PLAIN = 16 * 1024
 
 MAX_FILENAME_LEN = 120
@@ -722,16 +724,17 @@ class ChunkTransport:
         These are small, ordered and must be authenticated, so they belong on
         the OTR channel whatever else changes.
 
-      * `send_chunk` carries one already-sealed ciphertext chunk.  It is bulk
-        data that is *already* encrypted and authenticated before it gets
-        here, so a transport may move it however it likes.
+      * `send_chunk` carries one already-sealed ciphertext chunk, encrypted
+        and authenticated before it gets here.  It too goes inside the OTR
+        channel (SPEC §9A.6: bulk MUST travel there, so the server cannot
+        tell a file from chat).
 
-    Splitting them is the whole point.  A future torrent or SAM-stream
-    transport keeps `send_control` on XMPP/OTR and replaces only
-    `send_chunk`; the engine, the format and every security test are
-    untouched.  The two are separate methods rather than one `send` so that
-    a transport CANNOT accidentally end up carrying signalling over the bulk
-    path, or bulk data over the signalling path.
+    The two are separate methods so that the chunk path is one place, with
+    one format, whatever frames it; a transport that moved chunks outside
+    the OTR channel would no longer conform to SPEC §9A.6.
+    (tests/test_file_transfer_boundary.py `BulkTransport` still drives the
+    engine through such a transport, to show the format does not depend on
+    the framing.)
 
     Inbound chunks re-enter the engine through
     `FileTransferManager.deliver_chunk`, whatever brought them.
@@ -1279,10 +1282,9 @@ class FileTransferManager:
                       sealed: bytes) -> None:
         """One sealed chunk, however it arrived.  THE INBOUND SEAM.
 
-        Every transport funnels here, so the ordering rule, the
-        authentication and the write are defined once and cannot diverge
-        between transports.  A torrent or SAM-stream receiver calls this with
-        raw bytes off the wire.
+        Every chunk funnels here, so the ordering rule, the authentication
+        and the write are defined once.  The DATA handler calls it with the
+        chunk taken from a decrypted data message (SPEC §9A.6).
         """
         transfer = self._require_incoming(transfer_id)
         if transfer.peer != peer:
