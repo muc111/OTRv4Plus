@@ -160,11 +160,11 @@ copy of would decrypt the call. See caveat 11.
 
 The Python module enforces these at import time via `_check_rust_requirements()`:
 
-- `otrv4_core.RustDAKE` present with methods `new_from_bytearrays`, `sign_profile_body_and_construct`, `sign_profile_body_and_construct_with_handles`, `ed448_sign_test`, `generate_dake2_output`, `process_dake2_output`
-- `otrv4_core.py_ring_sign` and `otrv4_core.py_ring_verify` present
-- `otrv4_core.Ed448KeyHandle`, `otrv4_core.X448KeyHandle`, `otrv4_core.generate_ed448_keypair`, `otrv4_core.generate_x448_keypair`, `otrv4_core.verify_ed448_sig` present
-- `otrv4_core.mldsa87_keygen`, `mldsa87_sign`, `mldsa87_verify` present
-- `otrv4_core.aes256gcm_encrypt`, `aes256gcm_decrypt` present
+- `otrv4_core.RustDAKE` present with the handle-based methods the live path uses: `sign_profile_body_and_construct_with_handles`, `generate_dake2_output`, `process_dake2_output`, `generate_dake3`, `process_dake3`
+- `otrv4_core.py_ring_verify` present
+- `otrv4_core.Ed448KeyHandle`, `X448KeyHandle`, `generate_ed448_keypair`, `generate_x448_keypair`, `verify_ed448_sig`, `mldsa87_verify`, `MlKem1024Keypair`, `MessageMacKey` present (`mldsa87_verify` has had no caller since protocol v3; whether to drop it, and this requirement with it, is listed in [docs/ROADMAP.md](docs/ROADMAP.md))
+
+The raw-key entry points (among them `RustDAKE`'s raw-key constructors, `sign_profile_body_and_construct`, `ed448_sign_test`, `py_ring_sign`, `mldsa87_keygen`, `mldsa87_sign`, `aes256gcm_*`, `mlkem1024_*`) exist in test builds only (Cargo feature `raw-key-test-api`), so the startup check does not ask for them; `tests/test_release_guard.py` asserts a release artifact has none of them.
 
 Missing anything raises `ImportError` at startup with a rebuild instruction. The app cannot accidentally fall back to a less-safe code path — and as of v10.7 there is no Python-crypto fallback path to fall back to.
 

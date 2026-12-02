@@ -207,13 +207,19 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
   and libopus runs in the same process as the core. Only a contact can reach
   it, because frames are authenticated before they are decoded
   (docs/SECURITY_AUDIT_2026-11-29.md:294).
-- **Remove the unused ML-DSA-87 Python exports.** `mldsa87_keygen`, `_sign`
-  and `_verify` (`Rust/src/mldsa.rs:104-135`, registered at
-  `Rust/src/lib.rs:117-120`) have had no production caller since protocol
-  v3; only symbol checks name them (`client/otrv4+.py:197`,
-  `android_bridge/diagnostics.py:129`). SMP and groups use ML-DSA-87 inside
-  Rust. Removing them changes the core's Python API, so the core version
-  goes up with it.
+- **Drop `mldsa87_verify`, the last ML-DSA-87 Python export (a device
+  change, so its own cycle).** Checked 2026-12-02: it is the only ML-DSA
+  name in a release build (`Rust/src/lib.rs:120`), and nothing calls it
+  since protocol v3; SMP and groups use ML-DSA-87 inside Rust. But the
+  startup self-check requires it (`client/otrv4+.py:197`) and so does the
+  diagnostics report, whose symbol count a device shows
+  (`android_bridge/diagnostics.py:125-136`), so removing it changes what a
+  device runs and shows. `mldsa87_keygen` and `mldsa87_sign` are already
+  test-build only (`raw-key-test-api`); the hostile-input harness uses
+  them against `mldsa87_verify` (`tests/hostile_core.py:228-231`) and goes
+  with it. The core's Python API changes, so the core version goes up.
+  `tests/test_release_guard.py` lists the ML-DSA names each build may
+  export, so the removal is recorded there too.
 
 ### Better trust UX
 

@@ -777,3 +777,133 @@ def test_the_raw_key_surface_is_fully_enumerated():
     # +2: the PyByteArray import in dake.rs is gated on the same feature, and
     # so is the feature's own name in lib.rs's build label.
     assert gated == _RAW_KEY_SURFACE_SIZE + 2, (gated, _RAW_KEY_SURFACE_SIZE)
+
+
+# ── v3: no ML-DSA in the 1:1 handshake, and its v2 surface stays gone ───────
+#
+# Protocol v3 (rc.214) took ML-DSA-87 out of the 1:1 handshake (commit
+# 98113c2b), and rc.215 removed the long-term key handle and its sealing
+# (1bafcef4). What v2 exposed to Python for that is listed below, so a
+# refactor cannot bring it back unnoticed on any build. Every ML-DSA name an
+# artifact may still export is listed too, each with its reason; anything
+# else about ML-DSA in the module fails.
+
+#: Module names v2 needed for the long-term ML-DSA identity.
+V3_REMOVED_ML_DSA_MODULE_NAMES = (
+    "MlDsa87KeyHandle", "seal_mldsa_identity_under", "unseal_mldsa_identity_under",
+)
+#: RustDAKE members v2 had for the ML-DSA half of the handshake. (Its
+#: `mldsa_priv` / `mldsa_pub` / `mldsa_handle` keyword arguments are caught
+#: by the signature scan below.)
+V3_REMOVED_ML_DSA_DAKE_MEMBERS = ("pq_auth", "peer_mldsa_verified", "remote_mldsa_pub")
+#: The ML-DSA name a release artifact exports. Nothing calls it since v3, but
+#: the startup self-check (client/otrv4+.py `_check_rust_requirements`) and
+#: the diagnostics report (android_bridge/diagnostics.py) require it, so
+#: removing it changes what a device runs and shows: an owner decision, not
+#: a cleanup (docs/ROADMAP.md, "Next minor release").
+PRODUCTION_ML_DSA_NAMES = ("mldsa87_verify",)
+#: Test build only (`raw-key-test-api`; absent from a release, asserted by
+#: test_production_artifact_exposes_no_raw_key_entry_point): the
+#: hostile-input harness (tests/hostile_core.py) makes a valid key and
+#: signature with them to attack `mldsa87_verify`.
+TEST_ONLY_ML_DSA_NAMES = ("mldsa87_keygen", "mldsa87_sign")
+
+
+def _about_ml_dsa(text):
+    text = text.lower()
+    return "mldsa" in text or "ml_dsa" in text
+
+
+def _ml_dsa_surface(module):
+    """Every name `module` exposes that is about ML-DSA: module attributes,
+    class members, and any parameter of a constructor or method, read from
+    its text signature."""
+    found = set()
+    for name in dir(module):
+        if name.startswith("__"):
+            continue
+        obj = getattr(module, name)
+        if _about_ml_dsa(name):
+            found.add(name)
+        if not isinstance(obj, type):
+            continue
+        signature = getattr(obj, "__text_signature__", None) or ""
+        if _about_ml_dsa(signature):
+            found.add("%s%s" % (name, signature))
+        for member in dir(obj):
+            if member.startswith("__"):
+                continue
+            if _about_ml_dsa(member):
+                found.add("%s.%s" % (name, member))
+            try:
+                signature = getattr(getattr(obj, member), "__text_signature__", None) or ""
+            except Exception:
+                signature = ""
+            if _about_ml_dsa(signature):
+                found.add("%s.%s%s" % (name, member, signature))
+    return found
+
+
+def test_the_ml_dsa_surface_v3_removed_stays_removed():
+    for name in V3_REMOVED_ML_DSA_MODULE_NAMES:
+        assert not hasattr(otrv4_core, name), (
+            "%s is back: protocol v3 has no long-term ML-DSA key" % name)
+    for member in V3_REMOVED_ML_DSA_DAKE_MEMBERS:
+        assert not hasattr(otrv4_core.RustDAKE, member), (
+            "RustDAKE.%s is back: the v3 handshake has no ML-DSA" % member)
+
+
+def test_an_artifact_exports_no_ml_dsa_name_beyond_the_listed_ones():
+    """On every build: the production name, plus the two test-only ones on a
+    test build. A new ML-DSA function, member or keyword argument fails here
+    until it is listed above with its reason."""
+    allowed = set(PRODUCTION_ML_DSA_NAMES)
+    if raw_key_artifact() != "release":
+        allowed |= set(TEST_ONLY_ML_DSA_NAMES)
+    extra = _ml_dsa_surface(otrv4_core) - allowed
+    assert not extra, (
+        "otrv4_core exposes ML-DSA names nobody listed: %s. The 1:1 handshake "
+        "has carried no ML-DSA since v3; SMP and groups use it inside Rust."
+        % sorted(extra))
+
+
+def test_a_release_artifact_exports_exactly_the_production_ml_dsa_name():
+    """The release wheel, as CI builds it (.github/workflows/python.yml, with
+    OTRV4PLUS_EXPECT_RELEASE_ARTIFACT=1): exactly the production list, so a
+    removal is recorded here as well as an addition."""
+    if raw_key_artifact() != "release":
+        pytest.skip("a test build: CI runs this on the release wheel")
+    assert _ml_dsa_surface(otrv4_core) == set(PRODUCTION_ML_DSA_NAMES)
+
+
+def test_the_ml_dsa_scan_finds_what_v2_exposed():
+    """The scan above is only worth its silence if it would have caught the
+    v2 surface. A stand-in module carries one of each kind of v2 name: a
+    module function, a member, and a keyword argument in a constructor's and
+    a method's signature."""
+    import types
+
+    class _Builtin:
+        def __init__(self, signature):
+            self.__text_signature__ = signature
+
+    class RustDAKE:
+        # How a PyO3 class carries its constructor's signature: in the
+        # docstring, under the class's own name, which
+        # `type.__text_signature__` reads (a class attribute of that name
+        # would be shadowed by type's own descriptor).
+        __doc__ = "RustDAKE(is_initiator, our_profile_bytes, mldsa_priv=None)\n--\n\n"
+        peer_mldsa_verified = _Builtin("($self)")
+        generate_dake1 = _Builtin("($self, our_profile_bytes=None, mldsa_pub_bytes=None)")
+        process_dake3 = _Builtin("($self, data)")
+
+    assert RustDAKE.__text_signature__, "the stand-in does not carry a signature"
+    fake = types.SimpleNamespace(RustDAKE=RustDAKE,
+                                 seal_mldsa_identity_under=_Builtin("(dek, sk)"),
+                                 verify_ed448_sig=_Builtin("(pub, msg, sig)"))
+    found = _ml_dsa_surface(fake)
+    assert "seal_mldsa_identity_under" in found
+    assert "RustDAKE.peer_mldsa_verified" in found
+    assert any(f.startswith("RustDAKE(") for f in found), found
+    assert any(f.startswith("RustDAKE.generate_dake1(") for f in found), found
+    assert not any("process_dake3" in f or "verify_ed448_sig" in f for f in found), found
