@@ -191,6 +191,30 @@ defend against.
 
 ## Other planned work
 
+### Next minor release (logged 2026-12-02)
+
+Deferred by the owner after the rc.217 review. None of these is built yet.
+
+- **Publish MAC keys during a long incoming file.** A file of more than
+  about 62.5 MiB received without a reply wipes the oldest unpublished MAC
+  keys, so End chat & publish keys does not cover those messages (SPEC §5.8;
+  docs/SECURITY_ISSUES.md L1; asserted by
+  `ratchet::l1_retirement::residual_past_max_retired_unanswered_the_oldest_key_is_never_published`).
+  Proposed: the receiver sends an empty data message (the OTRv4 heartbeat)
+  every 50 chunks, each publishing 50 keys; no wire change. Deferred
+  because it adds outgoing messages, with their own edge cases.
+- **A fuzz target for the Opus codec.** `Rust/fuzz/fuzz_targets/` has none,
+  and libopus runs in the same process as the core. Only a contact can reach
+  it, because frames are authenticated before they are decoded
+  (docs/SECURITY_AUDIT_2026-11-29.md:294).
+- **Remove the unused ML-DSA-87 Python exports.** `mldsa87_keygen`, `_sign`
+  and `_verify` (`Rust/src/mldsa.rs:104-135`, registered at
+  `Rust/src/lib.rs:117-120`) have had no production caller since protocol
+  v3; only symbol checks name them (`client/otrv4+.py:197`,
+  `android_bridge/diagnostics.py:129`). SMP and groups use ML-DSA-87 inside
+  Rust. Removing them changes the core's Python API, so the core version
+  goes up with it.
+
 ### Better trust UX
 
 `/trust` currently asks `y` or `n` after fingerprint display. Trust decisions do not persist across launches (consistent with the ephemeral-identity choice in 5.3g).
