@@ -1382,10 +1382,28 @@ anyone else that the two of you ran it. Reference: `Rust/src/smp.rs`,
 `PqBundle::generate` / `generate_responder` (keys per run),
 `mldsa_sign_with_context` (the binding key in the signed input).
 
-**Security argument:** breaking the equality proof requires breaking **all three**
-of: the 3072-bit discrete logarithm (to forge the classical ZKPs), ML-KEM-1024 (to
-recover `kem_ss` and derive `pq_binding_key`), and ML-DSA-87 (to forge any step's
-signature). None alone is sufficient.
+> **Owner sign-off required** (audit 2026-12-01, finding 1): the security
+> argument below was corrected on `dev`. It is a security claim; it does not
+> go to `main` until the owner confirms it.
+
+**Security argument:** against an attacker who is **not an endpoint** of the
+OTR session, breaking the equality proof requires breaking **all three** of:
+the 3072-bit discrete logarithm (to forge the classical ZKPs), ML-KEM-1024 (to
+recover `kem_ss` and derive `pq_binding_key`), and ML-DSA-87 (to forge any
+step's signature). None alone is sufficient.
+
+That does not hold against an attacker who **is** an endpoint: a man in the
+middle who completed a handshake with each of you (anyone on the path at a
+first contact, before a key is pinned; since v3, also an active quantum
+adversary against a contact you know, §10.1). It runs each SMP leg with its
+own fresh ML-KEM-1024 and ML-DSA-87 keys, so the binding layer constrains
+nothing it does not control. Without discrete logarithms in the 3072-bit
+group it still gets one online guess at the passphrase per run, and the
+attempt limit applies (§6.9). With them, it recovers the secret scalar of
+each run from the values it receives (Pa, Qa or Pb, Qb) and tests passphrase
+guesses offline against Argon2id (§6.4 Step 1a), then passes both legs. So
+against an active quantum adversary SMP is only as strong as the passphrase,
+and the 3072-bit group adds nothing post-quantum.
 
 ### 6.8 Equality Test
 

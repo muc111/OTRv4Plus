@@ -1683,7 +1683,7 @@ and told so, never as a passphrase that did not match. A downgrade to the
 classical-only format is not silent, which is a checkable implementation fact
 rather than a security proof.
 
-**Design intent (not a verified result):** the hybrid layer is meant so that the equality proof is no weaker than the strongest of its three components (the 3072-bit discrete log, ML-KEM-1024, and ML-DSA-87), so that defeating it would require breaking all three rather than any one. This is the goal of the construction, not a proven property: it was AI-generated, unreviewed, and has not been analysed by anyone qualified to confirm it. 
+**Design intent (not a verified result):** the hybrid layer is meant so that the equality proof is no weaker than the strongest of its three components (the 3072-bit discrete log, ML-KEM-1024, and ML-DSA-87), so that defeating it would require breaking all three rather than any one. This is the goal of the construction, not a proven property: it was AI-generated, unreviewed, and has not been analysed by anyone qualified to confirm it. It holds at most against an attacker who is not an endpoint of the OTR session: a man in the middle who can take discrete logarithms in the 3072-bit group (an active quantum adversary, since v3 able to impersonate in the handshake) recovers each run's secret scalar and guesses the passphrase offline against Argon2id, so SMP is then only as strong as the passphrase (SPEC §6.7; owner sign-off required on that wording). 
 
 **Wire overhead:** SMP1 grows from ~1.4 KB to ~8.1 KB (18 fragments), SMP2 from ~3.1 KB to ~16.4 KB (49 fragments) due to ML-KEM-1024 and ML-DSA-87 key material.
 
