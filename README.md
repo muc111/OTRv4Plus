@@ -12,8 +12,7 @@
 
 OTRv4+ is an open-source, end-to-end encrypted messenger built on XMPP and the I2P network. Anyone can run the server: an ordinary Prosody XMPP server behind i2pd. The app ships pointing at a public test server (`otrv4plus.i2p`) so you can try it straight away. That is a default, not a lock-in: change one field and it talks to your own. Tor and TLS also work for chat.
 
-**Security status: extensively tested and hardened through developer-led and AI-assisted analysis, but not independently audited.**
-Treat it as experimental. See [Security assessment and audit status](#security-assessment-and-audit-status) for what that covers and what it does not.
+**Production release, not yet independently audited.** Extensively tested and hardened through developer-led and AI-assisted analysis, which is not the same as an independent audit: [Security assessment and audit status](#security-assessment-and-audit-status) says what it covers and what it does not.
 
 ### Why another messenger?
 
@@ -47,11 +46,11 @@ Prosody, an i2pd server tunnel in front of it, and the free [modules and limits 
 
 <p><img src="android/docs/android-1-chats.png" width="180" alt="Android: chats"> <img src="android/docs/android-2-chat.png" width="180" alt="Android: a verified conversation"> <img src="android/docs/android-3-group.png" width="180" alt="Android: an encrypted group"> <img src="android/docs/android-4-people.png" width="180" alt="Android: people"><br><sub>Android, left to right: chats, a verified conversation, an encrypted group, people. Both apps' screenshots are rendered by their tests from made-up accounts.</sub></p>
 
-## Android app (experimental)
+## Android app
 
 **Download:** open the
 [Releases page](https://github.com/muc111/OTRv4Plus/releases). Only the
-newest Android build is kept there, so the one you see is the one to test.
+newest Android build is kept there, so the one you see is the one to install.
 
 1. Under **Assets**, tap `otrv4plus-<commit>-release.apk` (the `-debug.apk`
    is for diagnostics); optionally check its `release sha256`.

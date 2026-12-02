@@ -206,7 +206,8 @@ bumped to mark a release.
 
 ## Scope of the security posture
 
-The project is a research prototype. It has not had a third-party cryptographic
-review, and nothing in a pull request should describe it as if it had. Claims in
+The project is a production release that has not had a third-party
+cryptographic review, and nothing in a pull request should describe it as if it
+had. Claims in
 documentation must be traceable to code or to a measurement — see
 [SECURITY.md](SECURITY.md) for the standard the existing caveats are held to.

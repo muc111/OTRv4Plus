@@ -552,7 +552,7 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
    SMP trust binding is meaningful within a session. Across sessions, peers must re-verify. See ROADMAP Phase 5.3g.
 
-6. **Single-author project, AI-assisted.** Each release is live-tested between two I2P peers but has not been reviewed by another human cryptographer. Use as a research prototype.
+6. **Single-author project, AI-assisted.** Each release is live-tested between two I2P peers but has not been reviewed by another human cryptographer. It is a production release that has not been independently audited; weigh that before relying on it.
 
 7. **No interop with stock OTRv4.** Wire-incompatible with `pidgin-otr4`, CoyIM, and similar implementations due to ML-KEM-1024, SHAKE-256 and the other OTRv4+ additions.
 

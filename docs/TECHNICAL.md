@@ -30,8 +30,8 @@ fragmentation sizes and the reconnect behaviour. **Tor and TLS are supported
 alternatives for messaging**, with different properties — see
 [Network transports](#network-transports).
 
-> **Experimental, single-author, unaudited research prototype.** It is
-> published to invite the review it has not had. If your safety depends on the
+> **Production release, single-author, not yet independently audited.** It
+> is published to invite the review it has not had. If your safety depends on the
 > security of your messaging, use something audited. The
 > [Honest caveats](#honest-caveats) are not boilerplate — read them.
 
@@ -546,15 +546,10 @@ Signal is faster, asynchronous, and the right choice for almost everyone. OTRv4+
 
 For someone who wants to try it in about ten minutes on Termux (Android, aarch64).
 
-> **There is an Android APK, and it is not this.** A native app is under
-> construction, and CI publishes each green build as an
-> [experimental prerelease](https://github.com/muc111/OTRv4Plus/releases).
-> It **has** been installed and driven on a handset — that testing is what
-> found the defects recorded in
-> [ANDROID_FOUNDATION_REPORT.md](ANDROID_FOUNDATION_REPORT.md) — but its
-> acceptance run is incomplete and it is published to be tested, not relied on.
-> **Termux is the supported environment** and the rest of this section is the
-> real instructions.
+> **There is also an Android app, and this is not it.** CI publishes each
+> green build on the [Releases page](https://github.com/muc111/OTRv4Plus/releases);
+> what was tested on phones, and when, is in the README's "Android app". This
+> section is the terminal client on Termux.
 
 ### 1. Install dependencies
 
@@ -1856,7 +1851,7 @@ limits: [VOICE_NOTES.md](VOICE_NOTES.md).
 
 6. **Wire-incompatible with stock OTRv4.** Implementations such as `pidgin-otr4` and CoyIM cannot talk to OTRv4+. The ML-DSA-87 extension, the ML-KEM-1024 brace key, and the SHAKE-256 transcript hashing are OTRv4+ additions and there is no negotiation path. Both peers must run OTRv4+.
 
-7. **Voice is the newest and least-tested surface.** The hybrid voice key exchange, two-phase rekey, and AAudio backend landed in v10.11.0; the security fixes above landed in v10.11.1. v10.12.0 added liveness detection and authenticated endpoint recovery around it. Coverage is 239 Python tests in the root voice/audio suites (113 adversarial voice-protocol, 61 audio backend, 48 voice/audio integration, 17 MAC-key-revelation) inside a repo total of 1992 passed / 43 skipped / 1 xfailed, plus 87 Rust tests. Two-way audio has been verified live between two Android phones over I2P, with mid-call hybrid rekeys, a 4-hour soak, and a Wi-Fi-to-mobile transition from which authenticated media recovered in 51 s. That is still one pair of devices on a small number of network paths — unit tests and a working call are not the same as review. Treat voice as more experimental than chat, which is itself marked experimental.
+7. **Voice is the newest and least-tested surface.** The hybrid voice key exchange, two-phase rekey, and AAudio backend landed in v10.11.0; the security fixes above landed in v10.11.1. v10.12.0 added liveness detection and authenticated endpoint recovery around it. Coverage is 239 Python tests in the root voice/audio suites (113 adversarial voice-protocol, 61 audio backend, 48 voice/audio integration, 17 MAC-key-revelation) inside a repo total of 1992 passed / 43 skipped / 1 xfailed, plus 87 Rust tests. Two-way audio has been verified live between two Android phones over I2P, with mid-call hybrid rekeys, a 4-hour soak, and a Wi-Fi-to-mobile transition from which authenticated media recovered in 51 s. That is still one pair of devices on a small number of network paths — unit tests and a working call are not the same as review. Treat voice as less proven than chat.
 
 8. **Termux/aarch64 build flags (resolved in v10.32).** The former `pqcrypto-mlkem` and `pqcrypto-mldsa` C bindings had to be built with `default-features = false` because their NEON-optimised paths triggered `SIGILL` on some aarch64 phones. Their pure-Rust replacements, `ml-kem` and `ml-dsa`, have no platform-specific assembly, so the concern is gone (docs/DEVELOPMENT.md).
 
