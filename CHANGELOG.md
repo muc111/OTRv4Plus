@@ -4,10 +4,76 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 
 ---
 
-## dev, after rc.216 — 2026-12-01 — documents and tests; no new build
+## Android 0.7.0-experimental.rc.217-untested — 2026-12-02 — release candidate: production, not yet independently audited
 
-Nothing the apps do has changed: the rc.216 build stands, and the last build
-tested on devices is still rc.194.
+Client 10.33.1, Rust core 0.16.0, desktop 0.17.1. Talks to rc.216: the
+protocol and the wire format are unchanged. The last build tested on devices
+is still rc.194. **Groups made before rc.194 do not work after updating;
+recreate them** (docs/MIGRATION.md).
+
+OTRv4+ is now described as a production release that has not been
+independently audited (README; the audit status is unchanged and linked from
+the top). The APK's version keeps `-experimental` and `-untested`, and its
+release notes their warning, until it is tested on devices
+(docs/VERSIONING.md). **Not for `main` until the owner signs off** the SMP
+security wording below and the device test passes.
+
+- **Android ignores call, file and group signals sent in the clear.** A
+  call invitation sent as plain text, with no encrypted session, reached the
+  call manager, whose refusal went out through the engine and started a
+  handshake toward whoever sent it. Such a signal is now refused as it
+  arrives, before the engine or any handler sees it, as the terminal client
+  already did; each handler keeps its own check (`android_bridge/app.py`
+  `receive_message`).
+- **Call and file signals are sent only inside an encrypted session.**
+  Without one, the engine started a handshake and returned its first
+  message, and the call or file was reported as signalled when only a
+  handshake had gone. The call manager and both file senders now check
+  first, as group setup does (`client/otrv4plus_voice.py` `_signal`,
+  `android_bridge/files.py`, `client/otrv4plus_xmpp_files.py`).
+- **Groups made before rc.194 do not work after updating; recreate them.**
+  rc.194 changed the group suite 0xF0A1's hash from SHA-384 to SHA-512 under
+  the same code point and stopped serving the earlier PQ-only suite 0x0907
+  (`Rust/mls/src/provider.rs` `served`); its notes did not say so
+  (docs/MIGRATION.md). The claim that a 0x0907 group "keeps working but takes
+  no new members" is removed (`android_bridge/groups.py`
+  `SecureGroups.suite`, `Rust/src/mls_group.rs` `ciphersuite`), and the app's
+  "legacy_group" message now says the group does not work on this version.
+- **What authenticates a 1:1 message is deniable.** No ML-DSA-87 takes part:
+  only keys both sides hold (SPEC §5.8). After End chat & publish keys a
+  third party cannot tell the real sender's message from one the other party
+  made; pinned in the Rust ratchet and end to end
+  (`tests/test_release_keys_indistinguishable.py`). SMP's ML-DSA-87 keys are
+  made for one run and wiped after it, and what they sign begins with a
+  secret only the two ends hold, so an SMP transcript proves nothing to anyone
+  else either (SPEC §6.7). docs/FEATURES.md no longer says ML-DSA-87
+  authenticates the handshake, or that the ring signature spans three keys
+  (it spans two), and lists SMP as 0x04 only.
+- **Group messages are non-repudiable**, now said in the README: each
+  carries its sender's Ed448 + ML-DSA-87 signature. Epoch-rotated signing
+  keys are proposed, not built (docs/MLS_SECURITY_HARDENING.md §9).
+- **SMP's security argument, corrected (owner sign-off required).** Breaking
+  SMP needs the 3072-bit discrete log, ML-KEM-1024 and ML-DSA-87 together
+  only for an attacker who is not an endpoint of the session. A man in the
+  middle who can take 3072-bit discrete logs (an active quantum adversary,
+  who since v3 can also impersonate in the handshake) guesses the passphrase
+  offline against Argon2id, so SMP is then only as strong as the passphrase
+  (SPEC §6.7; SECURITY.md caveat 10, docs/TECHNICAL.md, docs/FEATURES.md).
+- **File chunks MUST travel inside the OTR channel** (SPEC §9A.6), as the
+  code does; the specification had said they MAY travel by any means.
+- **A file of more than about 62.5 MiB received without a reply** pushes
+  the oldest unpublished MAC keys out (4000 are kept), and End chat &
+  publish keys does not cover those messages, which can include chat received
+  just before the transfer. Documented (SPEC §5.8, docs/SECURITY_ISSUES.md
+  L1) and asserted in Rust; not fixed. Replying during a long transfer avoids
+  it.
+- **Leftovers of the old PQClean crates are gone:** the voice key exchange
+  calls itself `otrv4_core/ml-kem`; the musl `__GNUC_PREREQ` build fix, its
+  section in docs/TECHNICAL.md and its tests are removed (nothing built has
+  needed it since v10.32; the musl `crt-static` fix stays); build comments no
+  longer give PQClean as a reason.
+
+Earlier on `dev` after rc.216, documents and tests only:
 
 - **The specification showed a handshake-signature nonce that leaks the
   identity key.** SPEC §4.5 still gave `t1 = SHAKE-256(seed || 0x01)`, the
@@ -18,7 +84,7 @@ tested on devices is still rc.194.
   what a verifier refuses; requirement 6 (§10) no longer asks for the
   ML-DSA-87 check that v3 removed.
 - SPEC, also: the profile lists three versions (240 bytes); the closing
-  line names v10.33.0; `prev_chain_len` is carried but not used on receipt;
+  line names the current version; `prev_chain_len` is carried but not used on receipt;
   every marked body that rides the ratchet is listed (`?OTRv4-CALL:`,
   `?OTRv4-FILE:`, `?OTRv4-MLS:`, `?OTRv4-TRADE:`), and the room's
   `?OTRv4MLS1:` is said not to; the group suite 0xF0A1 is named with its
@@ -27,7 +93,8 @@ tested on devices is still rc.194.
   ML-DSA-87 key" (docs/MLS_SECURITY_HARDENING.md §1,
   `Rust/mls/src/client.rs`): both halves must verify, and either one is a
   signature anyone can check.
-- Docs no longer name crates the core dropped (`x448`, `pqcrypto-*`); typing
+- docs/TECHNICAL.md and SECURITY.md no longer name crates the core dropped
+  (`x448`, `pqcrypto-*`; dated audit reports keep them as recorded); typing
   and delivery/read ticks are said to travel outside the OTR channel; the
   epochal prototype's note on seeds is corrected; the server's dated record
   is named as joining two F4 residuals.
@@ -35,14 +102,24 @@ tested on devices is still rc.194.
   Android, with or without a session; a MEDIAPATH tag made under a pending
   (unconfirmed) voice root is refused; a late voice frame is checked against
   its own epoch's replay window.
-- **Groups made before rc.194 do not work after updating; recreate them.**
-  rc.194 changed the group suite 0xF0A1's hash from SHA-384 to SHA-512 under
-  the same code point and stopped serving the earlier PQ-only suite 0x0907
-  (`Rust/mls/src/provider.rs` `served`); its notes did not say so
-  (docs/MIGRATION.md). The claim that a 0x0907 group "keeps working but takes
-  no new members" is removed (`android_bridge/groups.py`
-  `SecureGroups.suite`, `Rust/src/mls_group.rs` `ciphersuite`), and the app's
-  "legacy_group" message now says the group does not work on this version.
+
+**Verification** (2026-12-02, on this tree). Python 9136 passed,
+9 skipped, the full suite. Three test files' assertions changed, each
+because the code they pin changed: tests/test_android_plaintext_signals.py
+(the refusal now comes before the handlers, so the inbound test asserts that
+the engine never sees a plaintext signal, and each handler's own gate is
+asserted directly), tests/test_voice_security.py (the KEM's new name, as
+asked), and tests/test_musl_build_config.py (the pins of the removed musl
+macro fix: eight tests and one assertion, replaced by a check that no PQClean
+crate is locked for anything shipped). Rust core 249 passed (2 new: the
+release-keys guarantee and the long-transfer residual), 249 with `mls`;
+clippy clean; MLS 78, 83 with `reference-interop`; `cargo audit` clean on
+both lockfiles, and the ignored advisories are not in the shipped build; ruff
+and licence headers clean. Mutation: without the Android refusal, either send
+check, or oldest-first eviction, a test fails. CI's Python job failed on
+8e2d7e20 (a function over its length limit), fixed by 5540d528. **Not yet run
+on phones:** a call and a file both ways between two rc.217 phones and the
+desktop, and creating a group and inviting a contact to it.
 
 ## Android 0.7.0-experimental.rc.216-untested — 2026-12-01 — a forgeable verification fixed
 
