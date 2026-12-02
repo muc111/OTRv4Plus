@@ -1477,6 +1477,31 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             return None
         return cls._DAKE_KINDS.get(first[0]) if first else None
 
+    def _refuse_plaintext_signal(self, peer: str, payload: Any) -> bool:
+        """Refuse a call, file or group signal that did not arrive inside
+        the OTR channel; True if refused. `receive_message` asks this of
+        every frame that is not an OTR frame, before the engine or any
+        handler sees it.
+
+        That signalling is only legitimate INSIDE the OTR channel (SPEC §5.7,
+        §9.3, §9A.6). Arriving in the clear it is an outdated client or
+        someone injecting at the server, so it is refused here, as the
+        terminal client refuses it at its transport
+        (otrv4plus_xmpp._on_message). The handlers keep their own gates.
+        Refused before the engine: a plaintext INVITE with no session used to
+        reach the call manager, whose REJECT started a handshake toward
+        whoever sent it (audit 2026-12-01, finding 3).
+        """
+        if not isinstance(payload, str) or not (
+                is_call_signal(payload) or is_file_signal(payload)
+                or is_group_signal(payload)):
+            return False
+        _TRACE.record("otr", "plaintext_signal_refused", "warning", jid=peer)
+        if is_group_signal(payload):
+            # The code the group screens already explain.
+            self._emit(ErrorOccurred(peer=peer, code="group_signal_unencrypted"))
+        return True
+
     def receive_message(self, peer: str, payload: str, meta: Any = None) -> Optional[str]:
         """Feed an inbound frame to the engine; emit a MessageReceived if it was one.
 
@@ -1490,22 +1515,7 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         """
         peer = self.canonical_peer(peer)
         otr_in = _fragment.is_otr_protocol(payload)
-        # Call, file and group signalling is only legitimate INSIDE the OTR
-        # channel (SPEC §5.7, §9.3, §9A.6). Arriving in the clear it is an
-        # outdated client or someone injecting at the server, so it is
-        # refused here, before the engine or any handler sees it -- as the
-        # terminal client refuses it at its transport
-        # (otrv4plus_xmpp._on_message). The handlers keep their own gates.
-        # Refused before the engine: a plaintext INVITE with no session used
-        # to reach the call manager, whose REJECT started a handshake toward
-        # whoever sent it (audit 2026-12-01, finding 3).
-        if not otr_in and isinstance(payload, str) and (
-                is_call_signal(payload) or is_file_signal(payload)
-                or is_group_signal(payload)):
-            _TRACE.record("otr", "plaintext_signal_refused", "warning", jid=peer)
-            if is_group_signal(payload):
-                # The code the group screens already explain.
-                self._emit(ErrorOccurred(peer=peer, code="group_signal_unencrypted"))
+        if not otr_in and self._refuse_plaintext_signal(peer, payload):
             return None
         # MESSAGE_META arrives through the engine's TLV handler DURING this
         # call; anything left from an earlier frame is not this frame's.
