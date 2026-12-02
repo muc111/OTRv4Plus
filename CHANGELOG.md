@@ -7,8 +7,8 @@ OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Ea
 ## Android 0.7.0-experimental.rc.217-untested — 2026-12-02 — release candidate: production, not yet independently audited
 
 Client 10.33.1, Rust core 0.16.0, desktop 0.17.1. Talks to rc.216: the
-protocol and the wire format are unchanged. The last build tested on devices
-is still rc.194. **Groups made before rc.194 do not work after updating;
+protocol and the wire format are unchanged. The last full device test was
+rc.194; calls were also tested on phones on rc.199 and rc.201. **Groups made before rc.194 do not work after updating;
 recreate them** (docs/MIGRATION.md).
 
 OTRv4+ is now described as a production release that has not been
@@ -25,7 +25,8 @@ owner signed off the SMP security wording below on 2026-12-02.
   pattern written for the IRC client's modules (9f71c7a4) that also matched
   the fragment module split out of `otrv4+.py` in c0a602c0, and an exclude
   overrides the include list. Every APK built from c0a602c0 on (rc.208 to
-  rc.217) had the fault; rc.194, the last tested on devices, predates it. The
+  rc.217) had the fault; the builds tested on phones (rc.194, and rc.199 and
+  rc.201 for calls) predate it. The
   IRC client's modules are now excluded by name
   (`android/app/build.gradle.kts`), and the APK is rebuilt under the same
   version with a new build id. Before anything is published, CI now starts
