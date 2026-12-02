@@ -13,6 +13,11 @@
 # tampered ciphertexts, which a KAT file does not exercise from the other
 # side. That equivalence is what made the migration safe; nothing here is
 # shipped (this crate is not a workspace member and nothing depends on it).
+#
+# On musl with GCC, PQClean's `compat.h` fails to compile: it uses glibc's
+# `__GNUC_PREREQ`, which musl does not define. Build this crate with
+# `CC=clang` there (that branch of the header avoids the macro). CI runs it
+# on glibc (.github/workflows/acvp.yml).
 [package]
 name = "otrv4-core-audit"
 version = "0.0.0"

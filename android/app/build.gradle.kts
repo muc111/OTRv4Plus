@@ -113,10 +113,11 @@ android {
 
         ndk {
             // arm64-v8a is the production target. x86_64 is kept for emulator
-            // work. armeabi-v7a is deliberately NOT enabled yet: the Rust core
-            // pins pqcrypto-mlkem/mldsa to the portable C reference to avoid
-            // SIGILL on some aarch64 NEON paths, and the 32-bit build has never
-            // been exercised. Adding it is a Phase 3 task with its own testing.
+            // work. armeabi-v7a is deliberately NOT enabled yet: the 32-bit
+            // build has never been exercised. (The earlier reason, a pin of
+            // the PQClean C code against SIGILL on some NEON paths, left with
+            // that code in v10.32.) Adding it is a Phase 3 task with its own
+            // testing.
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
@@ -138,8 +139,8 @@ android {
     // tens of megabytes per install, which matters and is recoverable later.
     // abiFilters is the guard that keeps armeabi-v7a out of a build, and the
     // reason for that guard is in the block below: the 32-bit build has never
-    // been exercised and the pqcrypto pin exists to avoid SIGILL. Trading a
-    // safety property for an install-size win is the wrong way round.
+    // been exercised. Trading a safety property for an install-size win is
+    // the wrong way round.
     //
     // Revisit in Phase 3, when armeabi-v7a is decided either way: at that
     // point the ABI set is settled and splits can express it alone.
@@ -385,7 +386,8 @@ chaquopy {
         // from Rust/ for this ABI:
         //     maturin build --release --target aarch64-linux-android
         // and placed where staticProxy/pip can see it. Building it needs the
-        // Android NDK, because pqcrypto-mlkem/mldsa compile C reference code.
+        // Android NDK: it links with the NDK's toolchain, and the APK's Opus
+        // codec (feature android-opus, opusic-sys) compiles libopus, in C.
     }
 
     sourceSets {

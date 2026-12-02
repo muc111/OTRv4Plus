@@ -249,7 +249,7 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # Proves: otrv4_core cross-compiles for the two shipped ABIs.
-  # pqcrypto-mlkem/mldsa compile C reference code, so this needs the NDK.
+  # It links with the NDK's toolchain, and android-opus compiles libopus (C).
   # ---------------------------------------------------------------------------
   rust:
     name: Cross-compile otrv4_core (${{ matrix.abi }})

@@ -137,9 +137,10 @@ class TestInitialKeyEstablishment(unittest.TestCase):
         self.assertEqual(bytes(C.mlkem1024_decaps(bytes(ct), bytes(dk))), bytes(ss))
 
     def test_kem_encaps_returns_ciphertext_first(self):
-        # The Rust wrapper inverts pqcrypto's (ss, ct) to (ct, ss).  Getting
-        # this backwards silently desynchronises the key agreement, so the
-        # order is pinned by length rather than by trusting the docstring.
+        # The core returns (ct, ss); the former PQClean binding gave (ss, ct).
+        # Getting this backwards silently desynchronises the key agreement,
+        # so the order is pinned by length rather than by trusting the
+        # docstring.
         import otrv4_core as C
         ek, _ = C.mlkem1024_keygen()
         first, second = C.mlkem1024_encaps(bytes(ek))
@@ -148,7 +149,7 @@ class TestInitialKeyEstablishment(unittest.TestCase):
 
     def test_the_voice_capability_is_the_rust_core_only(self):
         kem = V.kem_provider()
-        self.assertEqual(kem.name, "otrv4_core/pqcrypto-mlkem")
+        self.assertEqual(kem.name, "otrv4_core/ml-kem")
         for gone in ("keygen", "encaps", "decaps"):
             self.assertFalse(hasattr(kem, gone),
                              "the provider hands out raw KEM keys again")

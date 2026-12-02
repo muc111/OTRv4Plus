@@ -1,27 +1,22 @@
 """The Rust core must build on musl, not only on glibc.
 
-`pqcrypto-mlkem` vendors PQClean, whose `pqclean/common/compat.h` does:
+Two things broke it. The first was PQClean's `compat.h`, which used glibc's
+`__GNUC_PREREQ` macro: musl does not define it, so the build died before
+compiling any Rust, and `Rust/.cargo/config.toml` supplied the macro. PQClean
+left the core in v10.32 (the RustCrypto `ml-kem` / `ml-dsa` replaced it), and
+libopus defines its own fallback, so that fix and the tests that held it are
+gone (audit 2026-12-01, finding 7). `TestNoPqcleanIsShipped` holds the reason:
+if a PQClean crate comes back, so does the failure.
 
-    #if defined(__GNUC__) && !defined(__clang__)
-    #include <features.h>
-    #  if !__GNUC_PREREQ(7, 1)
-
-`__GNUC_PREREQ` is a **glibc** macro. musl ships a `<features.h>` that does not
-define it, so the preprocessor meets an undefined identifier followed by `(` --
-not a valid `#if` expression -- and the build dies before compiling any Rust:
-
-    compat.h:20:21: error: missing binary operator before token "("
-
-Reported from an Alpine-style `x86_64-unknown-linux-musl` box. Upstream has no
-fixed release: 0.1.1 is the newest `pqcrypto-mlkem` published. So the macro is
-supplied from `Rust/.cargo/config.toml`, and these tests hold that file to what
-it has to be for the fix to work at all.
+The second is quieter and still real: musl targets default to `crt-static`,
+and rustc then drops the cdylib, so no `.so` is produced. The config turns it
+off, and `build.rs` says so when the config is bypassed. The rest of this file
+holds that.
 """
 
 import io
 import os
 import re
-import tempfile
 
 import pytest
 
@@ -36,180 +31,31 @@ MUSL_TRIPLES = (
 )
 
 
-@pytest.fixture(scope="module")
-def env_table():
-    if not os.path.exists(CONFIG):
-        pytest.fail("Rust/.cargo/config.toml is gone; musl builds fail again")
-    import tomllib
-    with open(CONFIG, "rb") as fh:
-        return tomllib.load(fh).get("env", {})
+class TestNoPqcleanIsShipped:
+    """The macro fix was removed because nothing it fixed is built: no
+    PQClean crate is locked for the core, the MLS crate, the APK's Opus codec
+    or the fuzz targets. (`Rust/audit` still locks PQClean as an unshipped
+    cross-check; its Cargo.toml says to build it with clang on musl.)"""
 
+    @pytest.mark.parametrize("lock", ["Rust/Cargo.lock", "Rust/mls/Cargo.lock",
+                                      "Rust/opus-codec/Cargo.lock",
+                                      "Rust/fuzz/Cargo.lock"])
+    def test_no_pqclean_crate_is_locked(self, lock):
+        with open(os.path.join(ROOT, lock), encoding="utf-8") as fh:
+            names = re.findall(r'^name = "([^"]+)"', fh.read(), re.M)
+        assert names, "%s lists no packages; the check would be empty" % lock
+        back = [n for n in names if n.startswith("pqcrypto")]
+        assert not back, (
+            "%s locks %s again: PQClean's compat.h fails on musl without "
+            "glibc's __GNUC_PREREQ (the fix is in git history, "
+            "Rust/.cargo/config.toml before 2026-12-02)" % (lock, back))
 
-class TestTheConfigSuppliesTheMacro:
-
-    def test_the_file_parses(self, env_table):
-        assert env_table, "[env] is empty, so nothing is supplied to cc-rs"
-
-    @pytest.mark.parametrize("triple", MUSL_TRIPLES)
-    def test_each_musl_target_is_covered(self, triple, env_table):
-        key = "CFLAGS_%s" % triple
-        assert key in env_table, "%s would still fail to build" % triple
-        assert "__GNUC_PREREQ" in env_table[key]
-
-    def test_no_glibc_target_is_touched(self, env_table):
-        """Keyed per-target on purpose. A plain `CFLAGS`, or a gnu-triple key,
-        would push the macro at builds where glibc already defines it and earn
-        a redefinition warning on a project that keeps its build silent."""
-        for key in env_table:
-            assert "musl" in key, (
-                "%s applies outside musl, where the macro already exists" % key)
-
-    def test_the_definition_has_no_spaces(self, env_table):
-        """cc-rs splits CFLAGS on whitespace, so a space anywhere in the macro
-        body silently truncates it into fragments that are not valid flags."""
-        for key, value in env_table.items():
-            body = value.split("=", 1)[1] if "=" in value else value
-            assert " " not in body, (
-                "%s contains a space; cc-rs will split it: %r" % (key, value))
-
-    def test_it_is_a_function_like_macro_of_two_arguments(self, env_table):
-        """The header calls it as `__GNUC_PREREQ(7, 1)`. An object-like
-        definition would not fix the `#if` at all."""
-        for key, value in env_table.items():
-            assert re.search(r"-D__GNUC_PREREQ\(\w+,\w+\)=", value), (
-                "%s is not a two-argument function-like macro: %r"
-                % (key, value))
-
-
-class TestTheDefinitionIsCorrect:
-    """Not merely present -- right. A wrong one compiles and then silently
-    decides whether a polyfill is emitted."""
-
-    def _cc(self):
-        import shutil
-        cc = shutil.which("cc") or shutil.which("gcc")
-        if cc is None:
-            pytest.skip("no C compiler")
-        return cc
-
-    def _is_glibc(self):
-        """Does this libc define __GNUC_PREREQ in <features.h>?
-
-        That shape is what the musl simulation depends on: shadowing
-        <features.h> with an empty one only removes something if the real one
-        was providing it. Asked by compiling rather than by inspecting
-        platform strings, because the question is about the header, and Bionic
-        and musl would both otherwise have to be recognised by name.
-        """
-        import subprocess
-        import tempfile as _tf
-        cc = self._cc()
-        with _tf.TemporaryDirectory() as work:
-            probe = os.path.join(work, "p.c")
-            with open(probe, "w", encoding="utf-8") as fh:
-                fh.write("#include <features.h>\n"
-                         "#ifndef __GNUC_PREREQ\n"
-                         "#error no __GNUC_PREREQ\n"
-                         "#endif\n"
-                         "int main(void){return 0;}\n")
-            return subprocess.run(
-                [cc, "-c", probe, "-o", os.devnull],
-                capture_output=True).returncode == 0
-
-    def test_it_agrees_with_glibcs_own_definition(self, env_table):
-        """Compiled and run, against glibc's
-        `((__GNUC__ << 16) + __GNUC_MINOR__ >= ((maj) << 16) + (min))`,
-        on values either side of the 7.1 boundary the header tests."""
-        import subprocess
-        cc = self._cc()
-        flag = env_table["CFLAGS_%s" % MUSL_TRIPLES[0]]
-        body = flag.split("=", 1)[1]
-        # Cases derived from the compiler's OWN version, not hard-coded.
-        # A fixed list of low versions never reaches the minor-number
-        # comparison at all: `__GNUC__ > maj` short-circuits the `||` and the
-        # `>=` is never evaluated. Mutating `>=` to `>` then passes, which is
-        # exactly what happened the first time this test was written.
-        # The discriminating case is maj == __GNUC__ and min == __GNUC_MINOR__.
-        checks = """
-    for (int maj = __GNUC__ - 2; maj <= __GNUC__ + 2; maj++)
-        for (int min = 0; min <= __GNUC_MINOR__ + 2; min++)
-            if (GLIBC(maj, min) != OURS(maj, min)) return 1;
-    /* The boundary, named explicitly so a reader can see it is covered. */
-    if (GLIBC(__GNUC__, __GNUC_MINOR__) != OURS(__GNUC__, __GNUC_MINOR__))
-        return 1;
-"""
-        with tempfile.TemporaryDirectory() as work:
-            src = os.path.join(work, "equiv.c")
-            with open(src, "w", encoding="utf-8") as fh:
-                fh.write(
-                    "#define GLIBC(maj, min) "
-                    "((__GNUC__ << 16) + __GNUC_MINOR__ >= "
-                    "((maj) << 16) + (min))\n"
-                    "#define OURS(maj,min) %s\n"
-                    "int main(void) {\n%s\n    return 0;\n}\n"
-                    % (body, checks))
-            binary = os.path.join(work, "equiv")
-            built = subprocess.run([cc, "-o", binary, src],
-                                   capture_output=True)
-            assert built.returncode == 0, built.stderr.decode()[:400]
-            assert subprocess.run([binary]).returncode == 0, (
-                "the definition disagrees with glibc's on some version")
-
-    def test_it_actually_fixes_the_header(self, env_table):
-        """The end-to-end check: compile PQClean's own compat.h with musl's
-        behaviour simulated, with and without the flag."""
-        import glob
-        import subprocess
-        matches = glob.glob(os.path.expanduser(
-            "~/.cargo/registry/src/*/pqcrypto-mlkem-*/pqclean/common/compat.h"))
-        if not matches:
-            pytest.skip("pqcrypto-mlkem sources not in the cargo registry")
-        cc = self._cc()
-        with tempfile.TemporaryDirectory() as work:
-            # musl HAS a <features.h>; it simply does not define
-            # __GNUC_PREREQ. Shadowing it with an empty one reproduces that
-            # exactly, which is why this test can run on a glibc box.
-            fake = os.path.join(work, "fake")
-            os.makedirs(fake)
-            open(os.path.join(fake, "features.h"), "w").close()
-            probe = os.path.join(work, "t.c")
-            with open(probe, "w", encoding="utf-8") as fh:
-                fh.write('#include "compat.h"\nint main(void){return 0;}\n')
-            common = [cc, "-I", fake, "-I", os.path.dirname(matches[0]),
-                      "-c", probe, "-o", os.devnull]
-
-            without = subprocess.run(common, capture_output=True)
-            if without.returncode == 0:
-                # Two very different things look identical here, and the
-                # earlier message assumed the wrong one.
-                #
-                # The simulation only reproduces musl's behaviour on a libc
-                # whose compat.h reaches __GNUC_PREREQ through <features.h>.
-                # Bionic does not: on Termux/Android this compiles cleanly
-                # with or without the flag, and the test reported "upstream
-                # may have fixed it, in which case this workaround can go" --
-                # which, acted on, would have deleted a workaround that musl
-                # still needs. It failed only on the project's primary
-                # platform, and told the reader to remove working code.
-                #
-                # A premise that does not hold is a skip, not a pass and
-                # certainly not a finding.
-                if not self._is_glibc():
-                    pytest.skip(
-                        "the __GNUC_PREREQ-via-features.h shape this "
-                        "simulates is glibc's; this libc does not have it, so "
-                        "the musl failure cannot be reproduced here")
-                pytest.fail(
-                    "the musl failure no longer reproduces on a glibc host -- "
-                    "upstream may have fixed it, in which case this "
-                    "workaround can go")
-            assert b"missing binary operator" in without.stderr
-
-            flag = env_table["CFLAGS_%s" % MUSL_TRIPLES[0]]
-            with_flag = subprocess.run(common + [flag], capture_output=True)
-            assert with_flag.returncode == 0, (
-                "the configured flag does not fix the build: %s"
-                % with_flag.stderr.decode()[:400])
+    def test_the_config_no_longer_supplies_the_macro(self):
+        """An `[env]` CFLAGS entry with nothing to fix would only reach the
+        C code that does not need it (libopus defines its own fallback)."""
+        import tomllib
+        with open(CONFIG, "rb") as fh:
+            assert "env" not in tomllib.load(fh)
 
 
 class TestItIsDocumentedWhereSomeoneWillLook:
@@ -234,7 +80,6 @@ class TestItIsDocumentedWhereSomeoneWillLook:
     def test_the_config_says_why_rather_than_just_what(self):
         config = io.open(CONFIG, encoding="utf-8").read()
         assert "glibc" in config and "musl" in config
-        assert "cc-rs splits" in config
 
 
 class TestTheSharedLibraryIsActuallyProduced:

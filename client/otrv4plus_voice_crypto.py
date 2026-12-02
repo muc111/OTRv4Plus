@@ -24,16 +24,16 @@ from otrv4plus_voice_params import (  # noqa: F401
 # ---------------------------------------------------------------------------
 # ML-KEM-1024 provider
 # ---------------------------------------------------------------------------
-# Production uses the Rust core's bindings, which wrap the same pqcrypto-mlkem
-# code path as the DAKE.  No ML-KEM is implemented here: the audit forbids a
-# second copy of a cryptographic primitive, and a hand-rolled lattice KEM
-# would be the single worst thing in this file.
+# Production uses the Rust core's ML-KEM-1024 (the pure-Rust `ml-kem` crate,
+# Rust/src/mlkem.rs), the same code as the DAKE.  No ML-KEM is implemented
+# here: the audit forbids a second copy of a cryptographic primitive, and a
+# hand-rolled lattice KEM would be the single worst thing in this file.
 #
-# The Rust binding returns (ciphertext, shared_secret) from encaps.  The
-# underlying pqcrypto call returns (shared_secret, ciphertext) — the opposite
-# order.  Getting that backwards silently desynchronises the key agreement
-# and presents as "media keys did not agree", so the provider normalises it
-# in exactly one place and the test suite pins the order.
+# The voice exchange runs inside Rust (`RustVoiceKex`), so no KEM output
+# passes through Python.  The core's `mlkem1024_encaps` returns
+# (ciphertext, shared_secret); the former PQClean binding returned them the
+# other way round, and the test suite still pins the order, because getting
+# it backwards presents only as "media keys did not agree".
 
 MLKEM_EK_LEN = 1568          # FIPS 203 ML-KEM-1024 encapsulation key
 MLKEM_CT_LEN = 1568          # ciphertext
@@ -60,7 +60,7 @@ class _RustKem:
     has no voice, which is the honest answer.
     """
 
-    name = "otrv4_core/pqcrypto-mlkem"
+    name = "otrv4_core/ml-kem"
     post_quantum = True
 
     def __init__(self, module):

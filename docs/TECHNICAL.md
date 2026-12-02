@@ -669,30 +669,8 @@ are; `git reset --hard origin/main` discards them.
 
 ### Building on musl
 
-On Alpine, or any musl toolchain, the build fails before compiling a single
-line of Rust:
-
-```
-pqclean/common/compat.h:20:21: error: missing binary operator before token "("
-   20 | #  if !__GNUC_PREREQ(7, 1) // at least GCC 7.1
-error: failed to run custom build command for `pqcrypto-mlkem v0.1.1`
-```
-
-Nothing is wrong with your checkout. `pqcrypto-mlkem` vendors PQClean, whose
-`compat.h` includes `<features.h>` and then uses `__GNUC_PREREQ` — a **glibc**
-macro. musl ships a `<features.h>` that does not define it, so the
-preprocessor meets an undefined identifier followed by `(`, which is not a
-valid `#if` expression. It is an upstream assumption, and there is no fixed
-release to move to: 0.1.1 is the newest `pqcrypto-mlkem` published.
-
-**`Rust/.cargo/config.toml` already fixes this** for the four common musl
-triples, by supplying the macro with a definition equivalent to glibc's own.
-It is keyed per-target, so a glibc build never sees it. Just run cargo from
-inside `Rust/` so the file is found.
-
-**And no `libotrv4_core.so` is produced.** Once the compile succeeds, musl
-hits a second problem, which is quieter than the first because the build
-*succeeds*:
+On Alpine, or any musl toolchain, the build **succeeds and produces no
+`libotrv4_core.so`**, which is quieter than a failure:
 
 ```
 $ cp target/release/libotrv4_core.so ../otrv4_core.so
@@ -730,22 +708,11 @@ The test binary links libpython on purpose — that is why `extension-module`
 is not in `default` — so it needs a *dynamic* link to find
 `libpython3.12.so`. Running cargo from inside `Rust/` covers this too.
 
-If you would rather not rely on that file, build with clang — the clang branch
-of that header avoids `__GNUC_PREREQ` entirely:
-
-```bash
-CC=clang cargo build --release --features extension-module,pq-rust
-```
-
-or supply the macro yourself for one build:
-
-```bash
-CFLAGS='-D__GNUC_PREREQ(maj,min)=((__GNUC__>(maj))||(__GNUC__==(maj)&&__GNUC_MINOR__>=(min)))' \
-  cargo build --release --features extension-module,pq-rust
-```
-
-The definition has no spaces on purpose: `cc-rs` splits `CFLAGS` on
-whitespace.
+Builds before v10.32 also stopped on musl before compiling any Rust, in
+PQClean's `compat.h`, which uses glibc's `__GNUC_PREREQ` macro. The core has
+no PQClean now, so that failure and its fix are gone. Only the unshipped
+cross-check crate `Rust/audit` still compiles PQClean; on musl, build it with
+`CC=clang` (`Rust/audit/Cargo.toml`).
 
 ### 3. Verify the build (recommended)
 
