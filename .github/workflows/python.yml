@@ -230,6 +230,14 @@ jobs:
           print("otrv4_core at", otrv4_core.__file__)
           PY
 
+      # FIRST, on its own, before the suite's thirteen minutes: whether the
+      # APK's Python starts at all (tests/test_apk_starts.py, which
+      # conftest.py also runs first in the suite). rc.217 did not start on a
+      # phone and every test here passed, because the suite imports client/
+      # from the repository rather than what the APK packages.
+      - name: The APK's Python starts
+        run: python -m pytest tests/test_apk_starts.py -q -rs
+
       # tests/test_real_prosody.py signs the hardened client in to a real
       # server, and runs prosody/install-server-limits.sh against one. The
       # stream guard and the SCRAM checks are otherwise tested only against
@@ -286,7 +294,8 @@ jobs:
           pip install --force-reinstall --no-deps ../dist-release/*.whl
           cd .. && python -m pytest -q -rs tests/test_release_guard.py \
             tests/test_gated_build_is_uniform.py \
-            tests/test_dake3_rust_authority.py tests/test_android_diagnostics.py
+            tests/test_dake3_rust_authority.py tests/test_android_diagnostics.py \
+            tests/test_apk_starts.py
 
       # The other half of every gated pair. The test-only-kdf and
       # legacy-dake-keys surfaces (vault read-back, seed injection, the legacy

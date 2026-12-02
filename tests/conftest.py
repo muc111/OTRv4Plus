@@ -263,3 +263,15 @@ def _no_room_pacing(request, monkeypatch):
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "room_pacing: run with SecureGroups' real room pacing")
+
+
+#: Run first: whether the APK's Python starts at all. rc.217 did not, the
+#: suite stayed green, and a failure here should head the run, not arrive
+#: thirteen minutes into it.
+RUN_FIRST = "test_apk_starts.py"
+
+
+def pytest_collection_modifyitems(config, items):
+    first = [item for item in items if item.path.name == RUN_FIRST]
+    if first:
+        items[:] = first + [item for item in items if item.path.name != RUN_FIRST]

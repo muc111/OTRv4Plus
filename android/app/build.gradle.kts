@@ -590,7 +590,19 @@ val syncPythonSources by tasks.registering(Copy::class) {
     // Never package the TUI, the IRC client or the WeeChat plugin. (The
     // test-only SMP shim, which re-implements the SMP KDF in pure Python,
     // lives in tests/, which is never copied.)
-    exclude("otrv4plus_tui.py", "otrv4plus_irc.py", "otrv4plus_irc_*.py", "weechat_otrv4plus.py")
+    //
+    // The IRC client's modules BY NAME, never `otrv4plus_irc_*.py`. An
+    // exclude here overrides the include list above, and that glob also
+    // matched otrv4plus_irc_fragment.py, which otrv4+.py imports at module
+    // scope: rc.217 left it out and could not start ("cannot import
+    // otrv4plus_irc_fragment", engine initialized: false).
+    // tests/test_apk_python_sources.py fails if an exclude matches anything
+    // the include list ships.
+    exclude(
+        "otrv4plus_tui.py", "weechat_otrv4plus.py",
+        "otrv4plus_irc.py", "otrv4plus_irc_net.py", "otrv4plus_irc_pacing.py",
+        "otrv4plus_irc_protocol.py", "otrv4plus_irc_ui.py", "otrv4plus_irc_util.py",
+    )
 }
 
 tasks.named("preBuild") { dependsOn(syncPythonSources) }

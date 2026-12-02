@@ -116,6 +116,44 @@ def excluded_files():
     return _quoted_py(_task_source(), "exclude(")
 
 
+def ant_match(pattern, path):
+    """Gradle's pattern rules (Ant's): `*` and `?` stay within one path
+    segment, `**/` spans any number of directories, case matters."""
+    regex, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            regex, i = regex + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            regex, i = regex + ".*", i + 2
+        elif pattern[i] == "*":
+            regex, i = regex + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            regex, i = regex + "[^/]", i + 1
+        else:
+            regex, i = regex + re.escape(pattern[i]), i + 1
+    return re.fullmatch(regex, path) is not None
+
+
+def excluded_by(name):
+    """The task's exclude patterns that match a file it copies.
+
+    A task-level `exclude` applies to every `from` in the task and wins over
+    its include list: a file both included and excluded is NOT packaged.
+    rc.217 was exactly that. `otrv4plus_irc_*.py`, written for the IRC
+    client's mixins, matched otrv4plus_irc_fragment.py, which the include
+    list names and otrv4+.py imports at module scope; the APK could not start.
+    The tests above compared the closure with the include list alone and
+    never saw it.
+    """
+    return [p for p in excluded_files() if ant_match(p, name)]
+
+
+def shipped_files():
+    """What syncPythonSources really copies from client/: the include list,
+    less every file an exclude matches."""
+    return {f for f in synced_files() if not excluded_by(f)}
+
+
 class TestTheAppShipsWhatItImports:
 
     def test_every_imported_module_is_packaged(self):
@@ -248,3 +286,61 @@ def test_what_the_android_bridge_imports_is_packaged():
             needed.update(m + ".py" for m in mods if m.startswith("otrv4plus_"))
     missing = sorted(needed - synced_files())
     assert missing == [], "android_bridge imports these, the APK lacks them: %s" % missing
+
+
+class TestTheExcludesTakeNothingTheAppNeeds:
+    """What ships is the include list LESS the excludes (rc.217)."""
+
+    def test_no_exclude_matches_a_packaged_module(self):
+        clash = {f: excluded_by(f) for f in sorted(synced_files()) if excluded_by(f)}
+        assert not clash, (
+            "these are in the include list and matched by an exclude, which "
+            "wins, so they are NOT in the APK: %s. Name the excluded files "
+            "one by one instead of with a pattern." % clash)
+
+    def test_no_exclude_matches_an_android_bridge_module(self):
+        # The task-level excludes apply to the android_bridge copy too.
+        clash = {f: excluded_by(f) for f in sorted(os.listdir("android_bridge"))
+                 if f.endswith(".py") and excluded_by(f)}
+        assert not clash, "android_bridge modules the APK would lack: %s" % clash
+
+    def test_every_imported_module_survives_the_excludes(self):
+        missing = sorted(import_closure() - shipped_files())
+        assert missing == [], (
+            "imported at module scope but excluded from the APK, so the app "
+            "would ImportError at launch: %s" % missing)
+
+    def test_what_the_android_bridge_imports_survives_the_excludes(self):
+        needed = set()
+        for name in os.listdir("android_bridge"):
+            if not name.endswith(".py"):
+                continue
+            tree = ast.parse(pathlib.Path(os.path.join("android_bridge", name)).read_text())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    mods = [a.name for a in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module:
+                    mods = [node.module]
+                else:
+                    continue
+                needed.update(m + ".py" for m in mods if m.startswith("otrv4plus_"))
+        missing = sorted(needed - shipped_files())
+        assert missing == [], "android_bridge imports these, the APK lacks them: %s" % missing
+
+    def test_the_irc_client_stays_out_and_the_fragment_format_ships(self):
+        irc = sorted(f for f in os.listdir(CLIENT)
+                     if f.startswith("otrv4plus_irc") and f.endswith(".py"))
+        assert "otrv4plus_irc.py" in irc and len(irc) > 2, irc
+        for name in irc:
+            if name == "otrv4plus_irc_fragment.py":
+                assert name in shipped_files(), "the fragment format otrv4+.py imports must ship"
+            else:
+                assert name not in shipped_files(), "%s is the IRC client; it must not ship" % name
+
+    def test_the_rc217_pattern_is_recognised(self):
+        """The check above, shown to see the exact rc.217 mistake: Gradle's
+        rules match that pattern to that file, and the engine needs it."""
+        assert ant_match("otrv4plus_irc_*.py", "otrv4plus_irc_fragment.py")
+        assert not ant_match("otrv4plus_irc_*.py", "android_bridge/otrv4plus_irc_x.py")
+        assert ant_match("**/otrv4plus_irc_*.py", "android_bridge/otrv4plus_irc_x.py")
+        assert "otrv4plus_irc_fragment.py" in import_closure()

@@ -18,6 +18,22 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **The APK did not start: "failed to load its encryption engine".** The
+  rc.217 APK first published (build e9a5f345) could not import its engine:
+  `otrv4+.py` imports `otrv4plus_irc_fragment` at module scope, and the APK
+  did not carry it. `syncPythonSources` excluded `otrv4plus_irc_*.py`, a
+  pattern written for the IRC client's modules (9f71c7a4) that also matched
+  the fragment module split out of `otrv4+.py` in c0a602c0, and an exclude
+  overrides the include list. Every APK built from c0a602c0 on (rc.208 to
+  rc.217) had the fault; rc.194, the last tested on devices, predates it. The
+  IRC client's modules are now excluded by name
+  (`android/app/build.gradle.kts`), and the APK is rebuilt under the same
+  version with a new build id. Before anything is published, CI now starts
+  the built APK's own Python the way the app does, and runs OTR, SMP, a file
+  transfer, the call codec and an MLS group on it
+  (`.github/scripts/apk_import_smoke.py`, `.github/workflows/android.yml`).
+  The suite does the same with what the build packages, as its first test
+  (`tests/test_apk_starts.py`).
 - **Android ignores call, file and group signals sent in the clear.** A
   call invitation sent as plain text, with no encrypted session, reached the
   call manager, whose refusal went out through the engine and started a

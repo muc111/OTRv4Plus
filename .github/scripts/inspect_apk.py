@@ -34,12 +34,18 @@ REQUIRED_APP_MODULES = ("otrv4_.py", "otrv4plus_xmpp.py", "otrv4plus_voice.py",
                         "otrv4plus_caps.py",
                         # Welcome-room discovery for the People list.
                         "android_bridge/welcome.py",
-                        "android_bridge/voice.py")
+                        "android_bridge/voice.py",
+                        # otrv4+.py imports it at module scope; rc.217
+                        # shipped without it and could not start.
+                        "otrv4plus_irc_fragment.py")
 
 #: Never in the APK: terminal-only programs, test scaffolding, the retired
 #: pre-Rust engine, and anything that would be a second implementation.
+#: The IRC client's modules are named one by one: otrv4plus_irc_fragment is
+#: the engine's fragment format, which otrv4+.py imports, and it must ship.
 FORBIDDEN_APP = re.compile(
-    r"(^|/)(otrv4plus_tui|otrv4plus_irc(_[a-z]+)?|weechat_otrv4plus|smp_engine_compat|otrv4_testlib|"
+    r"(^|/)(otrv4plus_tui|otrv4plus_irc(_(net|pacing|protocol|ui|util))?|weechat_otrv4plus|"
+    r"smp_engine_compat|otrv4_testlib|"
     r"conftest|test_[^/]*|otrv4plus-1)\.pyc?$|(^|/)tests/|(^|/)\.attic/")
 
 #: Python distributions the APK must carry, and ones it must not.

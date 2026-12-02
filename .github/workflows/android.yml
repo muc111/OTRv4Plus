@@ -395,6 +395,54 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
+  # Proves: the Rust core builds for the RUNNER with the APK's features.
+  #
+  # Not for the APK. `apk` and `apk-release` start the APK's own Python on the
+  # runner before anything is published (.github/scripts/apk_import_smoke.py),
+  # and the Android builds above cannot load there. This is the same crate
+  # with the same features, so it has the same names.
+  #
+  # The artifact is host-core-*, NOT otrv4_core-*: the APK jobs download
+  # otrv4_core-* into android/app/wheels, and this wheel must not be there.
+  # ---------------------------------------------------------------------------
+  host-core:
+    name: Build otrv4_core for the runner (the APK's features)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            Rust/target
+          key: cargo-host-apk-features-${{ hashFiles('Rust/Cargo.lock', 'Rust/mls/Cargo.lock') }}
+          restore-keys: cargo-host-apk-features-
+
+      - name: Build the wheel
+        working-directory: Rust
+        run: |
+          pip install 'maturin>=1.0,<2.0'
+          maturin build --release \
+            --features pyo3/extension-module,android-opus,mls \
+            --interpreter python${{ env.PYTHON_VERSION }} \
+            --out dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-core-smoke
+          path: Rust/dist/*.whl
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
   # Proves: the I2P router the APK carries builds from pinned source.
   #
   # i2pd with its SAM bridge, so a phone with no I2P app still connects: the
@@ -443,7 +491,7 @@ jobs:
   apk:
     name: Assemble a debug APK
     runs-on: ubuntu-latest
-    needs: [configure, rust, i2pd]
+    needs: [configure, rust, host-core, i2pd]
     steps:
       - uses: actions/checkout@v4
 
@@ -502,6 +550,33 @@ jobs:
         # carries the diagnosis, which for a Chaquopy or kotlinc failure is
         # not the "What went wrong" summary at the end.
         run: ../.github/scripts/gradle.sh ./gradlew :app:assembleDebug --no-daemon --console=plain
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-core-smoke
+          path: host-core-wheel
+
+      - name: The APK's Python must start, as the app starts it
+        timeout-minutes: 10
+        # FIRST, before any other check on the APK. rc.217 (e9a5f345) went
+        # green here, was published, and could not start on a phone: otrv4_.py
+        # imports otrv4plus_irc_fragment, and the build had left it out.
+        # Nothing here ran the APK's Python. This does: the .pyc files in the
+        # APK's app.imy, its own requirements, the standard library less what
+        # the APK's Python lacks (read from the APK, per ABI), and the core
+        # built for the runner (host-core). It starts the app as
+        # ChaquopyOtrCore.initialize does, imports every module, and runs OTR,
+        # SMP, a file transfer, the call codec and an MLS group. A failure
+        # stops this job, and `release` needs this job.
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
+          test -n "$APK" || { echo "::error::assembleDebug produced no APK"; exit 1; }
+          pip install --no-deps --target "$RUNNER_TEMP/host-core" host-core-wheel/*.whl
+          for abi in arm64-v8a x86_64; do
+            python .github/scripts/apk_import_smoke.py --apk "$APK" --abi "$abi" \
+              --core "$RUNNER_TEMP/host-core"
+          done
 
       - name: The APK must actually contain the Rust core
         # An assembleDebug that goes green proves an APK exists, not that the
@@ -609,7 +684,7 @@ jobs:
   apk-release:
     name: Assemble and inspect the release APK
     runs-on: ubuntu-latest
-    needs: [configure, rust, i2pd]
+    needs: [configure, rust, host-core, i2pd]
     steps:
       - uses: actions/checkout@v4
 
@@ -670,6 +745,24 @@ jobs:
           OTRV4PLUS_RELEASE_KEY_ALIAS: ${{ secrets.OTRV4PLUS_RELEASE_KEY_ALIAS }}
           OTRV4PLUS_RELEASE_KEY_PASSWORD: ${{ secrets.OTRV4PLUS_RELEASE_KEY_PASSWORD }}
         run: ../.github/scripts/gradle.sh ./gradlew :app:assembleRelease --no-daemon --console=plain
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: host-core-smoke
+          path: host-core-wheel
+
+      - name: The release APK's Python must start, as the app starts it
+        timeout-minutes: 10
+        # The same check as in `apk`, on this APK: both are published.
+        run: |
+          set -euo pipefail
+          APK=$(find android/app/build/outputs/apk/release -name '*.apk' | head -1)
+          test -n "$APK" || { echo "::error::assembleRelease produced no APK"; exit 1; }
+          pip install --no-deps --target "$RUNNER_TEMP/host-core" host-core-wheel/*.whl
+          for abi in arm64-v8a x86_64; do
+            python .github/scripts/apk_import_smoke.py --apk "$APK" --abi "$abi" \
+              --core "$RUNNER_TEMP/host-core"
+          done
 
       - name: Inspect the release APK's contents, signature and manifest
         run: |
@@ -853,7 +946,7 @@ jobs:
     # published, and `apk` alone would not notice: it does not depend on
     # kotlin-tests or python-deps.
     # `screens` too, but it is continue-on-error: its failure never blocks this.
-    needs: [configure, python-deps, rust, i2pd, apk, apk-release, kotlin-tests, screens]
+    needs: [configure, python-deps, rust, host-core, i2pd, apk, apk-release, kotlin-tests, screens]
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/claude/otrv4plus-android-spec-a3oq4d'
     # ONE publish at a time, across every branch. Each publish deletes every
     # other Android release once its own exists; two running together each
