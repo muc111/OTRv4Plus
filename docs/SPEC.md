@@ -1382,10 +1382,6 @@ anyone else that the two of you ran it. Reference: `Rust/src/smp.rs`,
 `PqBundle::generate` / `generate_responder` (keys per run),
 `mldsa_sign_with_context` (the binding key in the signed input).
 
-> **Owner sign-off required** (audit 2026-12-01, finding 1): the security
-> argument below was corrected on `dev`. It is a security claim; it does not
-> go to `main` until the owner confirms it.
-
 **Security argument:** against an attacker who is **not an endpoint** of the
 OTR session, breaking the equality proof requires breaking **all three** of:
 the 3072-bit discrete logarithm (to forge the classical ZKPs), ML-KEM-1024 (to

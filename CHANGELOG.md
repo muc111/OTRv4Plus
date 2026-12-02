@@ -15,8 +15,8 @@ OTRv4+ is now described as a production release that has not been
 independently audited (README; the audit status is unchanged and linked from
 the top). The APK's version keeps `-experimental` and `-untested`, and its
 release notes their warning, until it is tested on devices
-(docs/VERSIONING.md). **Not for `main` until the owner signs off** the SMP
-security wording below and the device test passes.
+(docs/VERSIONING.md). **Not for `main` until the device test passes.** The
+owner signed off the SMP security wording below on 2026-12-02.
 
 - **Android ignores call, file and group signals sent in the clear.** A
   call invitation sent as plain text, with no encrypted session, reached the
@@ -52,13 +52,14 @@ security wording below and the device test passes.
 - **Group messages are non-repudiable**, now said in the README: each
   carries its sender's Ed448 + ML-DSA-87 signature. Epoch-rotated signing
   keys are proposed, not built (docs/MLS_SECURITY_HARDENING.md §9).
-- **SMP's security argument, corrected (owner sign-off required).** Breaking
-  SMP needs the 3072-bit discrete log, ML-KEM-1024 and ML-DSA-87 together
-  only for an attacker who is not an endpoint of the session. A man in the
-  middle who can take 3072-bit discrete logs (an active quantum adversary,
-  who since v3 can also impersonate in the handshake) guesses the passphrase
-  offline against Argon2id, so SMP is then only as strong as the passphrase
-  (SPEC §6.7; SECURITY.md caveat 10, docs/TECHNICAL.md, docs/FEATURES.md).
+- **SMP's security argument, corrected** (signed off by the owner,
+  2026-12-02). Breaking SMP needs the 3072-bit discrete log, ML-KEM-1024 and
+  ML-DSA-87 together only for an attacker who is not an endpoint of the
+  session. A man in the middle who can take 3072-bit discrete logs (an
+  active quantum adversary, who since v3 can also impersonate in the
+  handshake) guesses the passphrase offline against Argon2id, so SMP is then
+  only as strong as the passphrase (SPEC §6.7; SECURITY.md caveat 10,
+  docs/TECHNICAL.md, docs/FEATURES.md).
 - **File chunks MUST travel inside the OTR channel** (SPEC §9A.6), as the
   code does; the specification had said they MAY travel by any means.
 - **A file of more than about 62.5 MiB received without a reply** pushes
