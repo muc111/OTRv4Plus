@@ -1477,11 +1477,8 @@ impl SmpState {
                 pq_off + MLKEM_EK_SIZE..pq_off + MLKEM_EK_SIZE + MLDSA_PUB_SIZE,
             )?;
 
-            // Store peer's KEM key and ML-DSA public key
-            self.pq.mlkem_ek      = Some(ek_bytes.to_vec());
-            self.pq.peer_mldsa_pk = Some(pk_bytes.to_vec());
-
-            // Generate responder's ML-DSA-87 keypair
+            // The responder's own ML-DSA-87 keypair, carrying the peer's KEM
+            // key and ML-DSA public key.
             self.pq = {
                 let mut bundle = PqBundle::generate_responder()
                     .map_err(|_| self.fail_and_zeroize(

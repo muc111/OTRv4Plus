@@ -123,10 +123,12 @@ class IrcProtocolMixin:
         """Dispatch one IRC line to the appropriate handler."""
         try:
             prefix, command, params, trailing, _tags = self.parse_irc_message(line)
-            self.logger.network_message("IN", prefix or "SERVER", command or "?", len(line))
-            self.debug(
-                "recv", {"cmd": command, "params": params[:3], "trail": (trailing or "")[:120]}
-            )
+            if getattr(self, "_recv_logged", None) is not line:
+                self.logger.network_message("IN", prefix or "SERVER", command or "?", len(line))
+                self.debug(
+                    "recv", {"cmd": command, "params": params[:3], "trail": (trailing or "")[:120]}
+                )
+            self._recv_logged = None
 
             if command and command.isdigit():
                 self.handle_numeric_reply(int(command), params, trailing)

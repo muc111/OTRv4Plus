@@ -2012,6 +2012,9 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                 self.add_message(panel, f"{colorize_username (sender )}: {message }")
                 return
 
+            # Already parsed and logged above: the base handler must not log
+            # this line a second time (every non-PRIVMSG line was logged twice).
+            self._recv_logged = line
             OTRv4IRCClient.handle_message(self, line)
 
         except Exception:
@@ -2908,7 +2911,7 @@ def _print_banner(config):
     """The start-up summary. Returns an exit code when the client must not
     start (no Rust core; the old self-test flag), otherwise None."""
     _net = NetworkConstants.detect(config.server)
-    _net_icon = {"i2p": "🧅 I2P", "tor": "🧅 Tor", "clearnet": "🌐 Clearnet"}.get(_net, _net)
+    _net_icon = {"i2p": "🧄 I2P", "tor": "🧅 Tor", "clearnet": "🌐 Clearnet"}.get(_net, _net)
     _net_col = {"i2p": "dark_cyan", "tor": "dark_magenta", "clearnet": "grey"}.get(_net, "white")
 
     _disp_port = (
@@ -2919,6 +2922,9 @@ def _print_banner(config):
     _tls_disp = (
         "🔒 TLS"
         if (_net == "clearnet" and _disp_port == IRCConstants.TLS_PORT) or config.use_tls
+        # Encrypted in transit by I2P itself; no TLS, so the IRC server reads
+        # the IRC lines (channel text; OTR messages stay end-to-end encrypted).
+        else "encrypted by I2P to the server; no TLS" if _net == "i2p"
         else "plaintext"
     )
     _auth_disp = "SASL" if config.sasl_user else ("NickServ" if config.nickserv_login else "none")
@@ -2941,7 +2947,7 @@ def _print_banner(config):
     safe_print(f"DAKE    : {colorize (_dake_label ,'green'if RUST_DAKE_AVAILABLE else 'yellow')}")
 
     _smp_label = (
-        "🦀 Rust (ML-KEM-1024 + ML-DSA-87 hybrid PQC, ZeroizeOnDrop)"
+        "🦀 Rust (SMP over 3072-bit group + ML-KEM-1024 binding, ML-DSA-87 per step, Argon2id; ZeroizeOnDrop)"
         if RUST_RATCHET_AVAILABLE
         else "🐍 Python (C extensions)"
     )
