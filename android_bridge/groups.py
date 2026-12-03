@@ -549,6 +549,12 @@ class SecureGroups:
         #: that key: one attempt per key (owner, 2026-10-25), kept until the
         #: creator removes them; a new key (invited again) starts clean.
         self._failed: Dict[str, Dict[str, str]] = {}
+        #: room -> {(jid, old fingerprint): new fingerprint}: each member's
+        #: own updates of their signing key (signed by the old one) seen in
+        #: this session -- what a verification begun on the old key may
+        #: follow (`_resolves`). A new leaf under the same name is not in it.
+        #: Memory only, bounded (MAX_SUCCESSORS per room).
+        self._successors: Dict[str, Dict[Tuple[str, str], str]] = {}
         #: room -> {jid: [denials, last denied at]}: the creator's "Deny" to a
         #: request to join (owner, 2026-10-25), kept so a pest's next request
         #: waits 15 minutes, doubling with each denial (OtrApp.entry_wait).
@@ -967,6 +973,7 @@ class SecureGroups:
             self._welcome_out.clear()
             self._pending_binding.clear()
             self._bound.clear()
+            self._successors.clear()
             self._failed.clear()
             self._entry_denied.clear()
             self._reassembler.clear()
@@ -1045,7 +1052,7 @@ class SecureGroups:
                 room.encode(), member.encode())).hex()
 
     def mark_member_verified(self, room: str, member: str,
-                             expected_fp: Optional[str] = None) -> bool:
+                             expected_fp: Optional[str] = None, via: str = "") -> bool:
         """A group verification (shared-passphrase SMP over the member's
         current group key) succeeded with `member` -- ours, or vouched for
         by the group's creator. With `expected_fp` (a vouch), only if that is
@@ -1057,7 +1064,7 @@ class SecureGroups:
                 fp = bytes(client.member_fingerprint(room.encode(), member.encode())).hex()
             except ValueError:
                 return False                 # not a member (any more)
-            if expected_fp is not None and expected_fp.lower() != fp:
+            if expected_fp is not None and not self._resolves(room, member, expected_fp, fp):
                 return False
             before = self._bound.get(room, {}).get(member)
             self._bound.setdefault(room, {})[member] = (fp, True)
@@ -1065,6 +1072,10 @@ class SecureGroups:
             if before != (fp, True):
                 self.save()
         if before != (fp, True):
+            # Recorded (an identity label, never the key): a report must show
+            # when and how a member became verified (2026-12-03).
+            _TRACE.record("groups", "member_verified", "info", jid=member,
+                          via=via or "group")
             self._emit(GroupChanged(peer=room, change="member_verified", detail=member))
         return True
 
@@ -1080,7 +1091,7 @@ class SecureGroups:
                 fp = bytes(client.member_fingerprint(room.encode(), member.encode())).hex()
             except ValueError:
                 return False
-            if expected_fp is not None and expected_fp.lower() != fp:
+            if expected_fp is not None and not self._resolves(room, member, expected_fp, fp):
                 return False
             known = self._bound.get(room, {}).get(member)
             if known and known[0] == fp and known[1]:
@@ -1091,6 +1102,26 @@ class SecureGroups:
             book[member] = fp
             self.save()
         return True
+
+    #: Key updates remembered per room for `_resolves`.
+    MAX_SUCCESSORS = 256
+
+    def _resolves(self, room: str, member: str, expected_fp: str, current: str) -> bool:
+        """Lock held. Whether `expected_fp` -- the key a verification (an
+        SMP, a vouch) was about -- is `member`'s current key, or became it by
+        their own updates, each signed by the key before (`_on_commit`). A new
+        leaf under their name (a re-invite, a new device) is a different
+        member generation: a verification of the old key does not reach it,
+        however late it finishes (2026-12-03)."""
+        fp = str(expected_fp or "").lower()
+        chain = self._successors.get(room, {})
+        for _ in range(self.MAX_SUCCESSORS + 1):
+            if fp == current:
+                return True
+            fp = chain.get((member, fp), "")
+            if not fp:
+                return False
+        return False
 
     def entry_denial(self, room: str, jid: str) -> Tuple[int, float]:
         """How often the creator denied `jid`'s request to join, and when
@@ -1485,6 +1516,7 @@ class SecureGroups:
             if changed:
                 self.save()
         for room in changed:
+            _TRACE.record("groups", "member_verified", "info", jid=peer, via="otr_smp")
             self._emit(GroupChanged(peer=room, change="member_verified", detail=peer))
         self.share_fingerprint(peer)
 
@@ -1522,13 +1554,23 @@ class SecureGroups:
                 # they send again on their next verification.)
                 raise GroupError("member_fingerprint_mismatch")
             before = self._bound.get(room, {}).get(peer)
-            self._bound.setdefault(room, {})[peer] = (fp, bool(verified))
-            if before != (fp, bool(verified)):
+            # A key sent over a session that is encrypted but not
+            # SMP-verified adds nothing to a verification this device already
+            # holds for that SAME key (the group passphrase, the creator's
+            # vouch, an earlier SMP): it is kept. It used to be overwritten
+            # with "not verified" -- "Verify members (for calls)" on one
+            # device undid the group verification on the others, which then
+            # refused its joins (device report, 2026-12-03).
+            ok = bool(verified) or before == (fp, True)
+            self._bound.setdefault(room, {})[peer] = (fp, ok)
+            if before != (fp, ok):
                 self.save()
-            new = before != (fp, bool(verified))
+            new = before != (fp, ok)
         if new:
+            _TRACE.record("groups", "member_verified" if ok else "member_bound", "info",
+                          jid=peer, via="otr_key", kept=ok and not verified)
             self._emit(GroupChanged(peer=room,
-                                    change="member_verified" if verified else "member_bound",
+                                    change="member_verified" if ok else "member_bound",
                                     detail=peer))
 
     def _on_invite(self, peer: str, arg: str, verified: bool) -> None:
@@ -2292,6 +2334,7 @@ class SecureGroups:
         with self._lock:
             self._need().forget_group(room.encode())
             self._bound.pop(room, None)
+            self._successors.pop(room, None)
             self._failed.pop(room, None)
             self._entry_denied.pop(room, None)
             self.save()
@@ -2315,7 +2358,8 @@ class SecureGroups:
                 return False
             client.forget_group(room.encode())
             for book in (self._bound, self._failed, self._entry_denied, self._syncing, self._held, self._unconfirmed,
-                         self._queued_kps, self._since_rekey, self._activity, self._retired_at):
+                         self._queued_kps, self._since_rekey, self._activity, self._retired_at,
+                         self._successors):
                 book.pop(room, None)
             self.save()
         self._emit(GroupChanged(peer=room, change="deleted"))
@@ -2531,6 +2575,10 @@ class SecureGroups:
             held = self._bound.get(room, {}).get(ident)
             if held is not None and held[0] == bytes(old).hex():
                 self._bound[room][ident] = (bytes(new).hex(), held[1])
+            chain = self._successors.setdefault(room, {})
+            chain[(ident, bytes(old).hex())] = bytes(new).hex()
+            while len(chain) > self.MAX_SUCCESSORS:
+                chain.pop(next(iter(chain)))
 
         if ev.get("ours") or ev.get("dropped_ours"):
             # Landed, or superseded by somebody else's: nothing to re-send.
@@ -2554,6 +2602,7 @@ class SecureGroups:
                 return GroupChanged(peer=room, change="replaced", epoch=epoch,
                                     detail=inv.peer)
             self._bound.pop(room, None)
+            self._successors.pop(room, None)
             self._failed.pop(room, None)
             self._entry_denied.pop(room, None)
             self._activity.pop(room, None)

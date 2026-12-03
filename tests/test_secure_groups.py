@@ -1568,6 +1568,11 @@ class TestGroupVerification:
         va.start(ROOM, bytearray(b"correct horse battery"))
         run = vb._runs[ROOM]
         carol_fp = b.groups.member_fingerprint(ROOM, c.jid)
+        # From the creator, before bob verified the creator himself: ignored
+        # (2026-12-03: no word is taken from a coordinator not verified here).
+        vb._on_vouch(ROOM, a.jid, run, {"ok": [[c.jid, carol_fp]]})
+        assert not self._verified(b, c.jid)
+        b.groups.mark_member_verified(ROOM, a.jid)      # bob's own SMP with the creator
         # From carol about herself: not the creator, ignored.
         vb._on_vouch(ROOM, c.jid, run, {"ok": [[c.jid, carol_fp]]})
         assert not self._verified(b, c.jid)

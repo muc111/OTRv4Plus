@@ -205,7 +205,13 @@ def test_a_member_who_never_verifies_stays_out_of_the_call():
     ver[1].start(ROOM, bytearray(RIGHT))
     ver[2].start(ROOM, bytearray(b"wrong horse battery!"))   # c fails
     _with_calls(members)
-    _call(members)
+    members[0].calls.start(ROOM)
+    b.calls.join(ROOM)
+    # 2026-12-03: her own app does not join a call from a caller it could
+    # not verify -- no keys, no microphone, nothing announced.
+    with pytest.raises(ValueError, match="caller_not_verified"):
+        c.calls.join(ROOM)
+    assert c.calls.active() is None
     for _ in range(5):
         for m in members:
             m.calls.tick()

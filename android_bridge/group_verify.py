@@ -66,6 +66,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
 
 from .events import GroupChanged
+from .trace import TRACE as _TRACE
 
 __all__ = ["VERIFY_PREFIX", "GroupVerify"]
 
@@ -101,6 +102,9 @@ class _Run:
     #: was started or re-announced). Someone added later has not heard of it.
     announced: set = field(default_factory=set)
     reannounced_at: float = -1e18
+    #: peer -> their group key (fingerprint hex) each SMP was run over. Its
+    #: result is about that key only (`_done`, `_fail`).
+    over: Dict[str, str] = field(default_factory=dict)
 
 
 def _b64e(b: bytes) -> str:
@@ -300,8 +304,13 @@ class GroupVerify:
         return bool(st) and all(v == "verified" for v in st.values())
 
     def settled(self, room: str) -> bool:
-        """Every other member is verified or has failed their one attempt."""
+        """Every other member is verified or has failed their one attempt --
+        or our own attempt with the coordinator failed: we take nobody's word
+        from a coordinator we could not verify (`_on_vouch`), so nothing is
+        left for us to do in this group's verification."""
         st = self.status(room)
+        if st and st.get(self.coordinator(room)) == "failed":
+            return True
         return bool(st) and all(v in ("verified", "failed") for v in st.values())
 
     def failed(self, room: str) -> list:
@@ -538,6 +547,7 @@ class GroupVerify:
                                + bytes.fromhex(run.run_id)).digest()
         with self._lock:
             secret = bytearray(run.secret or b"")
+            run.over[peer] = theirs.hex()
         smp.set_secret_from_bytearray(secret, sid, ours, theirs)   # zeroes `secret`
         return smp
 
@@ -547,9 +557,20 @@ class GroupVerify:
             return
         with self._lock:
             run.smp.pop(peer, None)
-            run.result[peer] = "verified"
+            over = run.over.pop(peer, None)
             self._took(run, peer)
-        self._groups.mark_member_verified(room, peer)
+        # The result is about the key this SMP was run over. If their leaf
+        # was replaced meanwhile (invited again, a new device), it verifies
+        # nothing: the new key has not been checked (2026-12-03). A member's
+        # own update, signed by the old key, is followed (SecureGroups).
+        if not self._groups.mark_member_verified(room, peer, expected_fp=over,
+                                                 via="group_smp"):
+            _TRACE.record("group_verify", "verify_stale", "warning", jid=peer)
+            self._emit(GroupChanged(peer=room, change="verify_stale", detail=peer))
+            self._emit(GroupChanged(peer=room, change="verify_progress"))
+            return
+        with self._lock:
+            run.result[peer] = "verified"
         if self._me() == self.coordinator(room):
             self._vouch(room, run)
         self._emit(GroupChanged(peer=room, change="verify_progress"))
@@ -558,6 +579,7 @@ class GroupVerify:
     def _fail(self, room: str, run: _Run, peer: str) -> None:
         with self._lock:
             smp = run.smp.pop(peer, None)
+            over = run.over.pop(peer, None)
             run.result[peer] = "failed"
             run.failures[peer] = run.failures.get(peer, 0) + 1
             self._took(run, peer)
@@ -568,9 +590,10 @@ class GroupVerify:
                 pass
         # Recorded against their key, on both sides: never tried again with
         # it (a member whose passphrase did not match the creator's cannot
-        # trust the creator's key either).
+        # trust the creator's key either). Against the key the SMP was run
+        # over: a new leaf under their name has had no attempt yet.
         try:
-            self._groups.mark_member_failed(room, peer)
+            self._groups.mark_member_failed(room, peer, expected_fp=over)
         except Exception:
             pass
         self._emit(GroupChanged(peer=room, change="member_verify_failed", detail=peer))
@@ -598,8 +621,24 @@ class GroupVerify:
                           "failed": failed, "by": self._me()})
 
     def _on_vouch(self, room: str, sender: str, run: _Run, msg: Dict[str, Any]) -> None:
-        """A member's side: accept the coordinator's word, key by key."""
+        """A member's side: accept the coordinator's word, key by key -- once
+        this device holds the coordinator verified itself (2026-12-03). A
+        member whose passphrase did not match the creator's, or who has not
+        typed it yet, used to take the creator's word about everyone else all
+        the same, and so answered calls from members it had no reason to
+        trust. Its own SMP with the coordinator comes first (the responder
+        learns its result before the coordinator vouches), so a member who
+        does verify misses nothing: every vouch carries the whole list."""
         if sender != self.coordinator(room):
+            return
+        try:
+            trusted = any(m["jid"] == sender and m["verified"] and not m["me"]
+                          for m in self._groups.members(room))
+        except Exception:
+            trusted = False
+        if not trusted:
+            _TRACE.record("group_verify", "vouch_ignored", "info",
+                          reason="creator_not_verified_here")
             return
         me = self._me()
         ok = msg.get("ok")
@@ -609,7 +648,8 @@ class GroupVerify:
                         and all(isinstance(x, str) for x in item)
                         and item[0] not in (me, sender)
                         and len(item[1]) <= 256):
-                    if self._groups.mark_member_verified(room, item[0], expected_fp=item[1]):
+                    if self._groups.mark_member_verified(room, item[0], expected_fp=item[1],
+                                                         via="vouch"):
                         with self._lock:
                             run.result[item[0]] = "verified"
         failed = msg.get("failed")

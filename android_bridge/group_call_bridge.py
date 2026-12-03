@@ -69,7 +69,7 @@ class GroupCallBridge:
     """Group calls for one `OtrApp`."""
 
     def __init__(self, app: Any, *, sam: Callable[[], Tuple[str, int]],
-                 emit: Callable[[Any], None]):
+                 emit: Callable[[Any], None], clock: Callable[[], float] = time.time):
         self._app = app
         self._sam = sam
         self._emit_out = emit
@@ -79,6 +79,18 @@ class GroupCallBridge:
         self._loop = None
         self._traced_at = 0.0
         self._open_lock = threading.Lock()
+        #: One start/join at a time, and media is released only between them
+        #: (`_release_media`): a release must never close the session a new
+        #: call is opening.
+        self._go_lock = threading.Lock()
+        #: Bumped by every hang-up: a start/join still building its tunnel
+        #: when the user hung up does not go on to join (`_go`).
+        self._gen = 0
+        #: The last thread that released media (`_release_media_soon`).
+        self._closer = None
+        #: Tests: a callable returning an opened media object, in place of the
+        #: I2P datagram session and the device's audio.
+        self._media_factory = None
         #: Watchdog state for the current call (see RX_* above).
         self._seen: Dict[str, float] = {}
         self._reopens = 0
@@ -94,7 +106,7 @@ class GroupCallBridge:
             local_destination=lambda: self._media.destination if self._media else "",
             on_audio=lambda room, who, frame: (
                 self._media.on_audio(room, who, frame) if self._media else None),
-            emit=self._emit, clock=time.time)
+            emit=self._emit, clock=clock)
 
     # -- what the user does ---------------------------------------------------
 
@@ -109,6 +121,8 @@ class GroupCallBridge:
         return self.calls.pause()
 
     def hangup(self) -> None:
+        with self._lock:
+            self._gen += 1
         room = self.calls.active()
         if room is not None:
             self.calls.hangup(room)
@@ -128,9 +142,12 @@ class GroupCallBridge:
             except Exception:
                 pass
 
-    def _trace_media(self, media, event: str = "media", force: bool = False) -> None:
+    def _trace_media(self, media, event: str = "media", force: bool = False,
+                     reason: str = "") -> None:
         """Every 10 s while in a call, and at its end: which leg is silent.
-        Counters and device names only -- no destination, no identity."""
+        Counters and device names only -- no destination, no identity.
+        `peers` is the participants admitted to the call we are in now (0 when
+        we are in none); `reason` says why media is being closed."""
         now = time.monotonic()
         if not force and now - self._traced_at < 10.0:
             return
@@ -139,7 +156,10 @@ class GroupCallBridge:
             info = media.describe()
             room = self.calls.active()
             info["peers"] = len(self.calls.participants(room)) if room else 0
+            info["in_call"] = room is not None
             info["paused"] = bool(self.calls.paused)
+            if reason:
+                info["reason"] = reason
             _TRACE.record("group_call", event, "info", **info)
         except Exception:
             pass
@@ -147,11 +167,16 @@ class GroupCallBridge:
     def status(self, room: str) -> Dict[str, Any]:
         active = self.calls.active()
         ringing = [r for r in self.calls.ringing() if r["room"] == room]
+        rings = getattr(self.calls, "unverified_rings", None)
+        unverified = [r for r in rings() if r["room"] == room] if rings else []
         return {
             "in_call": active == room,
             "paused": bool(self.calls.paused) if active == room else False,
             "participants": self.calls.participants(room),
             "ringing_from": ringing[0]["from"] if ringing else "",
+            # A ring this device may not answer: its caller is not verified
+            # here (GroupCalls.join). Said so a screen can tell the user why.
+            "ringing_unverified": unverified[0]["from"] if unverified and not ringing else "",
             "mic_silent": active == room and self._mic_silent(),
         }
 
@@ -174,6 +199,14 @@ class GroupCallBridge:
 
     def _emit(self, ev: Any) -> None:
         self._emit_out(ev)
+        if isinstance(ev, GroupChanged) and ev.change == "call_ended":
+            # However the call ended -- hung up, nobody left, superseded by a
+            # newer call, its group gone, its keys unable to follow the group
+            # -- the microphone, the speaker and the I2P session go with it.
+            # They used to close only on a hang-up pressed here, or when the
+            # tick happened to see the call go: a phone kept capturing with
+            # no call at all (device report, 2026-12-03).
+            self._release_media_soon("call_ended")
         if (isinstance(ev, GroupChanged) and ev.change == "call_ringing"
                 and self.calls.active() is None
                 and self._verified(ev.peer, ev.detail or "")):
@@ -201,6 +234,12 @@ class GroupCallBridge:
         timer.start()
 
     def _drop_prewarm(self) -> None:
+        # After any start/join in progress: one that is about to use this
+        # session must not have it closed under it.
+        with self._go_lock:
+            self._drop_prewarm_locked()
+
+    def _drop_prewarm_locked(self) -> None:
         if self.calls.active() is not None:
             return
         with self._lock:
@@ -300,32 +339,81 @@ class GroupCallBridge:
         if self.calls.too_large(room):
             self._emit_out(ErrorOccurred(peer=room, code="group_too_large"))
             return "group_too_large"
-        try:
-            self._ensure_media()
-        except Exception as exc:
-            _log.warning("group call media unavailable")
-            self._emit_out(ErrorOccurred(peer=room, code="call_audio_unavailable",
-                                         detail=type(exc).__name__))
-            return "call_audio_unavailable"
-        try:
-            if start:
-                self.calls.start(room)
-            else:
-                self.calls.join(room)
-        except ValueError as exc:
-            return str(exc)
-        try:
-            self._media.start_audio(self.calls)
-        except Exception as exc:
-            _TRACE.record("group_call", "audio_failed", "warning",
-                          error=type(exc).__name__)
-            self._emit_out(ErrorOccurred(peer=room, code="call_audio_unavailable",
-                                         detail=type(exc).__name__))
-        else:
-            self._trace_media(self._media, "joined" if not start else "started",
-                              force=True)
+        with self._go_lock:
+            with self._lock:
+                gen = self._gen
+            try:
+                self._ensure_media()
+            except Exception as exc:
+                _log.warning("group call media unavailable")
+                self._emit_out(ErrorOccurred(peer=room, code="call_audio_unavailable",
+                                             detail=type(exc).__name__))
+                return "call_audio_unavailable"
+            with self._lock:
+                cancelled = gen != self._gen
+            if cancelled:
+                # Hung up while the tunnel was being built: no join after it.
+                self._release_media("cancelled")
+                return "cancelled"
+            try:
+                if start:
+                    self.calls.start(room)
+                else:
+                    self.calls.join(room)
+            except ValueError as exc:
+                # Refused (the caller is not verified here, a call is already
+                # up, nobody is calling): nothing of the attempt stays open.
+                self._release_media("not_joined")
+                return str(exc)
+            media = self._media
+            try:
+                media.start_audio(self.calls)
+            except Exception as exc:
+                # In the call but deaf and mute helps nobody, and keeps a
+                # place others send to: the call is left, cleanly.
+                _TRACE.record("group_call", "audio_failed", "warning",
+                              error=type(exc).__name__)
+                self.calls.hangup(room, reason="audio_failed")
+                self._release_media("audio_failed")
+                self._emit_out(ErrorOccurred(peer=room, code="call_audio_unavailable",
+                                             detail=type(exc).__name__))
+                return "call_audio_unavailable"
+            self._trace_media(media, "joined" if not start else "started", force=True)
         self._schedule_tick()
         return "ok"
+
+    def _release_media(self, reason: str) -> None:
+        """Close the microphone, the speaker and the I2P session -- unless a
+        call is up (its media is not ours to close). Idempotent."""
+        with self._lock:
+            if self.calls.active() is not None:
+                return
+            media, self._media = self._media, None
+            tick, self._tick = self._tick, None
+            self._reset_watch()
+        if tick is not None:
+            try:
+                tick.cancel()
+            except Exception:
+                pass
+        if media is not None:
+            self._trace_media(media, "media_closed", force=True, reason=reason)
+            try:
+                media.close()
+            except Exception as exc:
+                _TRACE.record("group_call", "media_close_failed", "warning",
+                              error=type(exc).__name__)
+
+    def _release_media_soon(self, reason: str) -> None:
+        """`_release_media`, off the caller's thread (closing joins the audio
+        threads; the end of a call is often announced on the network or audio
+        loop) and after any start/join in progress."""
+        def release():
+            with self._go_lock:
+                self._release_media(reason)
+        t = threading.Thread(target=release, name="group-call-release", daemon=True)
+        self._closer = t
+        t.start()
 
     def _ensure_media(self) -> None:
         # One builder at a time: a ring's prewarm and a Join pressed during
@@ -335,8 +423,27 @@ class GroupCallBridge:
 
     def _ensure_media_locked(self) -> None:
         with self._lock:
-            if self._media is not None:
+            media = self._media
+            stale = (media is not None and getattr(media, "audio_running", False)
+                     and self.calls.active() is None)
+            if stale:
+                # Audio still running for a call that has ended: never
+                # carried into the next one (its counters, its threads).
+                self._media = None
+            elif media is not None:
                 return
+        if stale:
+            self._trace_media(media, "media_closed", force=True, reason="stale")
+            try:
+                media.close()
+            except Exception as exc:
+                _TRACE.record("group_call", "media_close_failed", "warning",
+                              error=type(exc).__name__)
+        if self._media_factory is not None:
+            made = self._media_factory()
+            with self._lock:
+                self._media = made
+            return
         # The app's 1:1 call machinery binds the SAM helpers, the Android
         # codec and AAudio into otrv4plus_voice, and owns a loop thread.
         bridge = self._app.calls

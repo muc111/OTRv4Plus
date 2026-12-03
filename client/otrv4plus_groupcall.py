@@ -288,6 +288,12 @@ class GroupCallMedia:
     def destination(self) -> str:
         return self._dest
 
+    @property
+    def audio_running(self) -> bool:
+        """Whether the microphone and speaker are open (start_audio, until
+        close)."""
+        return self._running
+
     def last_heard(self, who: str) -> float:
         """When a frame from `who` last arrived (monotonic), 0 if never."""
         return self._heard_at.get(who, 0.0)

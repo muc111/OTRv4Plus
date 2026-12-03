@@ -18,6 +18,32 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: unverified members can no longer answer, and a call no
+  longer outlives its participants (2026-12-03; device reports, desktop +
+  Pixel 7 + 25028RN03Y).** docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - **Security:** any group member could answer any ring. That derived the
+    call's keys, opened the microphone and announced its destination, so
+    newly invited, unverified accounts sat in the administrator's call. A
+    device now joins only a call from a caller it holds verified, and is not
+    offered any other. Participants are checked again on every commit and
+    every second: a member who is removed, re-invited with a new key, or no
+    longer verified leaves the call at once. Before, a re-invited member
+    kept receiving audio. Verification is no longer undone by "Verify members
+    (for calls)" arriving over an unverified 1:1 session. An SMP that
+    finishes after a member's key was replaced no longer verifies the new
+    key. A member takes the creator's vouch only once it has verified the
+    creator itself.
+  - **Reliability:** a call with nobody else in it ends after 90 s. Before, a
+    phone kept one with `peers=0` and its microphone on, and ignored every
+    later ring. A newer call in the group takes the place of an empty one,
+    even when the others' "leave" was lost to a commit. Two calls rung at
+    once become one. Late messages of an ended call change nothing. The
+    microphone, speaker and I2P session are released on every way a call
+    ends, on a refused join, on an audio failure and on a hang-up during
+    set-up. Each end, each removal and each verification change is
+    recorded with its reason; no identity, destination or key.
+  - No Rust, wire or crypto change. Existing tests: assertions added, none
+    removed.
 - **Maths review (2026-12-03): one open protocol weakness, the spec corrected
   where it never matched the code, no wire change.** SMP, the ring
   signature, the key schedule, calls, MLS and the at-rest constructions

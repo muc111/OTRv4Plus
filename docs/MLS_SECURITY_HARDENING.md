@@ -317,6 +317,23 @@ specification, on Android and Termux:
   (ring / join / here / leave, with each member's I2P datagram destination)
   are MLS application messages, never shown as chat; an unverified joiner
   is refused and reported, gets nothing and is not heard.
+  Since 2026-12-03 (docs/GROUP_CALL_ADMISSION_2026-12-03.md) this holds in
+  both directions and over time: a device answers a ring only from a caller
+  it holds verified (`GroupCalls.join` refuses otherwise, and `ringing`
+  does not offer it), so an unverified member never derives the call's
+  keys or opens its microphone through an honest client; every admitted
+  participant is checked again on each commit and each tick, so one who is
+  removed, re-keyed by a new leaf (re-invite, new device) or no longer
+  verified leaves the call at once; a member takes the creator's vouch only
+  once it has verified the creator itself. "Verified" is one member's one
+  key in one group (`SecureGroups.members`), the same test the screens
+  count.
+- ending: a call ends when hung up, when its group is gone, when its keys
+  cannot follow the group's epoch, when nobody has been admitted for 90 s
+  (`ALONE_SECONDS`), or when everyone it had moved to a newer call in the
+  same group (that ring is then offered); two calls rung at once settle on
+  the lower call id everywhere. The app releases microphone, speaker and
+  I2P session on every one of these (`GroupCallBridge`).
 - transport: one SAM DATAGRAM session per call (TRANSIENT destination,
   the 1:1 tunnel options), full mesh, at most 5 participants
   (`android_bridge/group_call.py`, `otrv4plus_groupcall.py`); Opus frames

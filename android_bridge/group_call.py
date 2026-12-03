@@ -20,6 +20,40 @@ What this module decides, and where each guarantee comes from:
     group member, and never shown as chat. A join from an unverified member
     is refused and reported; their frames are dropped, and nothing is sent
     to them.
+
+    "Verified" is SecureGroups.members(): a binding this device holds for
+    the member's CURRENT group key (MLS leaf signature key), from the group
+    passphrase SMP, the creator's vouch, or the key arriving over an
+    SMP-verified 1:1 session. It belongs to one member's one key in one
+    group: a newcomer has none, a new leaf under an old name (a re-invite, a
+    new device) has none, and only a member's own update, signed by the key
+    that was verified, carries it over. It is the same test the screens
+    count ("n/m users verified").
+
+    BOTH DIRECTIONS (device reports, 2026-12-03). Admission used to be
+    checked one way only: a member refused unverified joiners, but any
+    member could ANSWER any ring -- derive the call's keys, open its
+    microphone, announce its destination -- so a newly invited, unverified
+    account answered the administrator's call, and a phone that verified
+    nobody sat in a call with peers=0 and its microphone live. Now a device
+    joins only a call whose caller it holds verified (`join`), a ring from
+    anyone else is not offered (`ringing`), and admitted participants are
+    checked again on every commit and every tick (`_revalidate`): removed,
+    re-keyed by a new leaf, or no longer verified, they leave the call.
+
+    THE LIMIT OF THIS. Any MLS member can compute a call's keys from the
+    epoch's exporter; that is MLS. What keeps an unverified member out is
+    that no verified member sends it a frame (I2P delivers a datagram only to
+    the destination it is addressed to) and every verified member drops its
+    frames. Its own honest client also refuses to join.
+
+  * HOW A CALL ENDS: hung up here; its group gone; its keys unable to follow
+    the group's epoch; superseded (everyone it had moved to a newer call in
+    the same group, whose ring is taken up instead); or nobody admitted for
+    ALONE_SECONDS. Each says why in the diagnostics (`call_closed`). Messages
+    of a call that ended change nothing in the next: every one carries its
+    call id. One call per group and one active call per device: a newer call
+    is never merged into an older one.
   * TRANSPORT: I2P datagrams, a full mesh (each sends to each), so at most
     MAX_PARTICIPANTS. The transport is supplied by the caller
     (`send_datagram(destination, packet)`); this module never opens a
@@ -53,12 +87,14 @@ screen -- those belong to each client.
 """
 from __future__ import annotations
 
+import collections
+import hashlib
 import json
 import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 from .events import ErrorOccurred, GroupChanged
 from .trace import TRACE as _TRACE
@@ -79,8 +115,23 @@ REKEY_SECONDS = 120.0
 GRACE_SECONDS = 2.0
 #: An unanswered ring is forgotten after this long.
 RING_SECONDS = 60.0
+#: A call this device is in, with nobody admitted for this long, ends by
+#: itself. Device report (2026-12-03): a phone kept a call -- and its
+#: microphone -- after everyone else had hung up, and so ignored the next
+#: ring for good. Longer than a ring, so a caller waits for answers.
+ALONE_SECONDS = 90.0
 MAX_DEST_LEN = 1024
 MAX_CONTROL_LEN = 2048
+
+
+def _tag(call_id: str) -> str:
+    """A call's label in the diagnostics: the same on every device in the
+    call, so reports can be laid side by side, and not the call id itself."""
+    try:
+        raw = bytes.fromhex(call_id)
+    except ValueError:
+        return "?"
+    return hashlib.sha256(b"OTRv4+/trace/group-call\x00" + raw).hexdigest()[:8]
 
 
 @dataclass
@@ -101,6 +152,12 @@ class _Call:
     #: this device held a verified binding for them. Not in the call, and
     #: sent nothing; admitted by `_admit_pending` once verified here.
     pending: Dict[str, str] = field(default_factory=dict)
+    #: When we joined, and since when nobody has been admitted (0: someone
+    #: is). See ALONE_SECONDS.
+    joined_at: float = 0.0
+    alone_since: float = 0.0
+    #: The call's label in the diagnostics (`_tag`).
+    tag: str = ""
 
 
 def mix(frames: List[bytes]) -> bytes:
@@ -132,6 +189,7 @@ class GroupCalls:
     MAX_PARTICIPANTS = MAX_PARTICIPANTS
     REKEY_SECONDS = REKEY_SECONDS
     GRACE_SECONDS = GRACE_SECONDS
+    ALONE_SECONDS = ALONE_SECONDS
 
     def __init__(self, groups: Any, *,
                  send_datagram: Callable[[str, bytes], None],
@@ -150,6 +208,14 @@ class GroupCalls:
         self._active: Optional[str] = None      # room of the joined call
         #: Paused: we stay in the call and hear it, but send no audio.
         self._paused = False
+        #: room -> a newer call rung in a group whose call we are in:
+        #: {"call", "starter", "rang_at", "peers"}. Taken up once ours has
+        #: nobody left (`_settle_alone`); never merged into ours.
+        self._newer: Dict[str, Dict[str, Any]] = {}
+        #: room -> ids of calls that ended on this device (bounded). Their
+        #: late messages change nothing: not the next call's participants,
+        #: and no ring is offered for them again.
+        self._ended: Dict[str, "collections.OrderedDict[str, bool]"] = {}
         groups.set_call_handler(self._on_control)
         groups.set_epoch_listener(self._on_epoch)
 
@@ -163,26 +229,42 @@ class GroupCalls:
             return False
 
     def start(self, room: str) -> str:
-        """Ring the group. Returns the call id. We join at once."""
+        """Ring the group. Returns the call id. We join at once. Refused while
+        a call this device may answer is ringing in the group: one call per
+        group, joined rather than doubled."""
         if self.too_large(room):
             raise ValueError("group_too_large")
+        verified = self._verified_ids(room)
         with self._lock:
             if self._active is not None:
                 raise ValueError("call_in_progress")
-            verified = self._verified_members(room)
             if not verified:
                 raise ValueError("no_verified_member")
+            held = self._calls.get(room)
+            if (held is not None and not held.joined and held.starter in verified
+                    and self._clock() - held.rang_at < RING_SECONDS):
+                raise ValueError("call_ringing")
             call_id = os.urandom(16).hex()
             call = _Call(room=room, call_id=call_id, starter=self._me(),
-                         rang_at=self._clock())
+                         rang_at=self._clock(), tag=_tag(call_id))
             self._calls[room] = call
+            self._newer.pop(room, None)
+        _TRACE.record("group_call", "call_rung", "info", call=call.tag,
+                      verified=len(verified))
         self._control(room, {"t": "ring", "call": call_id})
         self.join(room)
         return call_id
 
     def join(self, room: str) -> None:
+        """Join the call rung in [room]. Refused -- no keys derived, nothing
+        announced, no state kept -- unless this device holds a verified
+        binding for the caller (or for a participant already admitted)."""
         if self.too_large(room):
             raise ValueError("group_too_large")
+        standing = self._standing(room)
+        verified = standing[1] if standing is not None else set()
+        me = self._me()
+        refused = keys_error = ""
         with self._lock:
             call = self._calls.get(room)
             if call is None:
@@ -190,30 +272,70 @@ class GroupCalls:
             if self._active not in (None, room):
                 raise ValueError("call_in_progress")
             if not call.joined:
-                call.voice = self._groups.group_voice(room, bytes.fromhex(call.call_id))
-                call.joined = True
-                call.last_rekey = self._clock()
-                self._active = room
-        self._control(room, {"t": "join", "call": call.call_id,
+                if call.starter != me and self._clock() - call.rang_at >= RING_SECONDS:
+                    # Nobody is waiting on a ring this old any more.
+                    self._calls.pop(room, None)
+                    self._ended_now(room, call.call_id)
+                    raise ValueError("no_call")
+                if (call.starter != me and call.starter not in verified
+                        and not set(call.peers) & verified):
+                    refused = "caller_not_verified"
+                else:
+                    try:
+                        call.voice = self._groups.group_voice(
+                            room, bytes.fromhex(call.call_id))
+                    except Exception as exc:
+                        refused, keys_error = "call_keys_unavailable", type(exc).__name__
+                    else:
+                        now = self._clock()
+                        call.joined = True
+                        call.joined_at = call.last_rekey = now
+                        self._active = room
+                        # Who announced themselves before we joined was
+                        # verified then; checked again now.
+                        for who in [p for p in call.peers if p not in verified]:
+                            call.pending[who] = call.peers.pop(who)
+                        call.alone_since = 0.0 if call.peers else now
+            call_id, tag, starter, peers = call.call_id, call.tag, call.starter, len(call.peers)
+        if refused:
+            _TRACE.record("group_call", "join_refused", "warning", reason=refused,
+                          call=tag, jid=starter, error=keys_error or None)
+            raise ValueError(refused)
+        _TRACE.record("group_call", "call_entered", "info", call=tag, peers=peers,
+                      starter=starter == me)
+        self._control(room, {"t": "join", "call": call_id,
                              "dest": self._local_destination()})
-        self._emit(GroupChanged(peer=room, change="call_joined", detail=call.call_id[:8]))
+        self._emit(GroupChanged(peer=room, change="call_joined", detail=call_id[:8]))
 
-    def hangup(self, room: str) -> None:
+    def hangup(self, room: str, reason: str = "hung_up") -> None:
+        """End our part in [room]'s call: the others are told, its keys are
+        destroyed. Idempotent. `reason` is for the diagnostics."""
         with self._lock:
             call = self._calls.pop(room, None)
             if self._active == room:
                 self._active = None
                 self._paused = False
+            if call is not None:
+                self._ended_now(room, call.call_id)
         if call is None:
             return
         if call.joined:
             try:
                 self._control(room, {"t": "leave", "call": call.call_id})
-            except Exception:
-                pass
+            except Exception as exc:
+                # The call ends here whatever the room does. A leave that
+                # never arrives is covered on the other side: a call with
+                # nobody admitted ends, and a newer ring supersedes it.
+                _TRACE.record("group_call", "leave_not_sent", "warning",
+                              call=call.tag, error=type(exc).__name__)
         if call.voice is not None:
             call.voice.zeroize()
+        _TRACE.record("group_call", "call_closed", "info", reason=reason, call=call.tag,
+                      joined=call.joined, peers=len(call.peers))
         self._emit(GroupChanged(peer=room, change="call_ended", detail=call.call_id[:8]))
+        # A newer call rung in this group while we were in this one: offered
+        # now (the group moved on; see `_for_another_call`).
+        self._offer_newer(room)
 
     def active(self) -> Optional[str]:
         """The room of the call we are in, if any."""
@@ -266,22 +388,39 @@ class GroupCalls:
             return sorted(call.peers) if call else []
 
     def ringing(self) -> List[Dict[str, str]]:
+        """Rings this device may answer: fresh, from a group still here, and
+        from a caller it holds verified (see `join`)."""
+        return [r for r, ok in self._rings() if ok]
+
+    def unverified_rings(self) -> List[Dict[str, str]]:
+        """Fresh rings from a caller this device has not verified: not
+        answerable, but said, so a screen can tell the user why."""
+        return [r for r, ok in self._rings() if not ok]
+
+    def _rings(self) -> List[Tuple[Dict[str, str], bool]]:
         with self._lock:
             now = self._clock()
-            fresh = [c for c in self._calls.values()
+            fresh = [(c, set(c.peers)) for c in self._calls.values()
                      if not c.joined and now - c.rang_at < RING_SECONDS]
         # A ring from a group that is no longer on this device (deleted while
         # it rang) is not offered -- answering it could only fail. Checked
         # outside our lock: the group's own lock is taken by is_secure, and the
         # groups call into us (set_call_handler) while holding theirs.
-        gone = [c for c in fresh if not self._group_alive(c.room)]
+        gone = [c for c, _p in fresh if not self._group_alive(c.room)]
         if gone:
             with self._lock:
                 for c in gone:
                     if self._calls.get(c.room) is c and not c.joined:
                         self._calls.pop(c.room, None)
-        return [{"room": c.room, "from": c.starter, "call": c.call_id}
-                for c in fresh if c not in gone]
+                        self._ended_now(c.room, c.call_id)
+        out = []
+        for c, peers in fresh:
+            if c in gone:
+                continue
+            verified = self._verified_ids(c.room)
+            ok = c.starter in verified or bool(peers & verified)
+            out.append(({"room": c.room, "from": c.starter, "call": c.call_id}, ok))
+        return out
 
     def _group_alive(self, room: str) -> bool:
         """Whether [room] is still a secure group on this device. A check that
@@ -332,9 +471,10 @@ class GroupCalls:
     # -- time -------------------------------------------------------------------
 
     def tick(self) -> None:
-        """Call about once a second: ends a call whose group is gone, drops a
-        previous epoch after the grace period, and has the starter force a
-        rekey every REKEY_SECONDS."""
+        """Call about once a second: ends a call whose group is gone, checks
+        every participant again, admits who was verified since, ends a call
+        nobody is left in, drops a previous epoch after the grace period, and
+        has the starter force a rekey every REKEY_SECONDS."""
         with self._lock:
             room = self._active
         # The group is no longer on this device -- deleted (by its owner or a
@@ -345,10 +485,13 @@ class GroupCalls:
         # The front-ends close the microphone and speaker when active() goes
         # to None under them.
         if room is not None and not self._group_alive(room):
-            self.hangup(room)
+            self.hangup(room, reason="group_gone")
             return
         if room is not None:
+            self._revalidate(room)
             self._admit_pending(room)
+            if self._settle_alone(room):
+                return
         with self._lock:
             room = self._active
             call = self._calls.get(room) if room else None
@@ -371,6 +514,10 @@ class GroupCalls:
     # -- from the group ---------------------------------------------------------
 
     def _on_epoch(self, room: str) -> None:
+        """A commit landed: the call moves to the new epoch's keys, and every
+        participant is checked against the new epoch's members -- in one
+        step, so no frame is taken from someone the commit took out."""
+        standing = self._standing(room)
         with self._lock:
             call = self._calls.get(room)
             if call is None or call.voice is None:
@@ -378,17 +525,20 @@ class GroupCalls:
             try:
                 moved = self._groups.group_voice_rekey(room, call.voice)
             except Exception:
-                self._emit(ErrorOccurred(peer=room, code="call_rekey_failed"))
-                return
-            if moved:
-                call.last_rekey = self._clock()
-                call.drop_previous_at = self._clock() + self.GRACE_SECONDS
-            # Somebody may have been removed: they leave the call too.
-            members = set(self._groups.member_identities(room))
-            for who in [p for p in call.peers if p not in members]:
-                call.peers.pop(who, None)
-            for who in [p for p in call.pending if p not in members]:
-                call.pending.pop(who, None)
+                failed = True
+            else:
+                failed = False
+                if moved:
+                    call.last_rekey = self._clock()
+                    call.drop_previous_at = self._clock() + self.GRACE_SECONDS
+                removed = self._apply_standing(call, standing)
+        if failed:
+            # The call cannot follow the group: it does not go on with keys a
+            # member this commit removed still holds.
+            self._emit(ErrorOccurred(peer=room, code="call_rekey_failed"))
+            self.hangup(room, reason="rekey_failed")
+            return
+        self._said_removed(room, call, removed)
 
     def _on_control(self, room: str, sender: str, verified: bool, payload: str) -> None:
         if len(payload) > MAX_CONTROL_LEN:
@@ -407,24 +557,73 @@ class GroupCalls:
             return
         if kind == "ring" and self.too_large(room):
             return                              # text only: see MAX_PARTICIPANTS
+        other = None                            # our call, when this is for another
+        with self._lock:
+            ended = call_id in self._ended.get(room, ())
+        if ended:
+            # A call that ended here: its late messages change nothing.
+            _TRACE.record("group_call", "control_for_ended_call", "info",
+                          kind=str(kind)[:16], call=_tag(call_id))
+            return
+        trusted = self._verified_ids(room) if kind == "ring" else set()
         with self._lock:
             call = self._calls.get(room)
             if kind == "ring":
-                # A new call replaces an old one we never joined: the record
-                # of an unanswered (or ended) ring used to stay forever, and
-                # every later ring in that room was ignored.
-                if call is None or (not call.joined and call.call_id != call_id):
-                    self._calls[room] = _Call(room=room, call_id=call_id, starter=sender,
-                                              rang_at=self._clock())
-                    ring = True
+                if call is None:
+                    replace = True
+                elif call.call_id == call_id:
+                    replace = False             # the same ring again
+                elif call.joined:
+                    replace = False             # we are in another call here
                 else:
-                    ring = False
-            elif call is None or call.call_id != call_id:
+                    # A new call replaces one we never joined: the record of
+                    # an unanswered (or ended) ring used to stay forever, and
+                    # every later ring in that room was ignored. Except two
+                    # rings at once from two callers we may answer: the lower
+                    # id wins on every device (`_take_up`).
+                    replace = (call.starter == sender
+                               or self._clock() - call.rang_at >= RING_SECONDS
+                               or call.starter not in trusted
+                               or call_id < call.call_id)
+                if replace:
+                    if call is not None:
+                        self._ended_now(room, call.call_id)
+                    self._calls[room] = _Call(room=room, call_id=call_id, starter=sender,
+                                              rang_at=self._clock(), tag=_tag(call_id))
+                    ring = "new"
+                elif call.joined and call.call_id != call_id:
+                    ring = "newer"
+                    other = call
+                else:
+                    ring = ""
+                    if call.call_id != call_id:
+                        _TRACE.record("group_call", "ring_not_taken", "info",
+                                      reason="lower_call_rings", call=_tag(call_id),
+                                      ours=call.tag)
+            elif call is None:
                 return
+            elif call.call_id != call_id:
+                if not call.joined:
+                    return                      # another call's; we answer ours
+                other = call
+                ring = ""
+            else:
+                ring = ""
+        if other is not None:
+            self._for_another_call(room, other, kind, call_id, sender, verified, msg)
+            return
         if kind == "ring":
-            if ring:
-                self._emit(GroupChanged(peer=room, change="call_ringing",
-                                        detail=sender[:200]))
+            if ring == "new":
+                if verified:
+                    self._emit(GroupChanged(peer=room, change="call_ringing",
+                                            detail=sender[:200]))
+                else:
+                    # Not answerable here (see `join`); said, not offered.
+                    _TRACE.record("group_call", "ring_not_offered", "warning",
+                                  reason="caller_unverified", jid=sender,
+                                  call=_tag(call_id))
+                    self._emit(GroupChanged(peer=room, change="call_ringing_unverified",
+                                            detail=sender[:200]))
             return
         if kind == "join":
             dest = msg.get("dest")
@@ -445,6 +644,7 @@ class GroupCalls:
                 else:
                     call.peers[sender] = dest
                     call.pending.pop(sender, None)
+                    call.alone_since = 0.0
                     full = False
                 joined = call.joined
             if full:
@@ -453,7 +653,7 @@ class GroupCalls:
                 self._emit(ErrorOccurred(peer=room, code="call_full"))
                 return
             _TRACE.record("group_call", "participant_added", "info",
-                          jid=sender, via="join", peers=len(call.peers))
+                          jid=sender, via="join", peers=len(call.peers), call=call.tag)
             self._emit(GroupChanged(peer=room, change="call_participant", detail=sender[:200]))
             if joined:
                 # They may have missed our join: say it again, once per joiner.
@@ -471,9 +671,10 @@ class GroupCalls:
                 if sender in call.peers or added:
                     call.peers[sender] = dest
                     call.pending.pop(sender, None)
+                    call.alone_since = 0.0
             if added:
                 _TRACE.record("group_call", "participant_added", "info",
-                              jid=sender, via="here", peers=len(call.peers))
+                              jid=sender, via="here", peers=len(call.peers), call=call.tag)
         elif kind == "pause":
             if verified:
                 with self._lock:
@@ -483,14 +684,202 @@ class GroupCalls:
                         call.paused_peers.discard(sender)
         elif kind == "leave":
             with self._lock:
+                was = sender in call.peers
                 call.peers.pop(sender, None)
                 call.pending.pop(sender, None)
                 call.paused_peers.discard(sender)
                 # The caller hung up before we answered: stop ringing.
                 if not call.joined and sender == call.starter:
-                    self._calls.pop(room, None)
+                    if self._calls.get(room) is call:
+                        self._calls.pop(room, None)
+                    self._ended_now(room, call.call_id)
+                elif call.joined and not call.peers and not call.alone_since:
+                    call.alone_since = self._clock()
+                joined, peers = call.joined, len(call.peers)
+            if was:
+                _TRACE.record("group_call", "participant_removed", "info", jid=sender,
+                              reason="left", peers=peers, call=call.tag)
             self._emit(GroupChanged(peer=room, change="call_participant_left",
                                     detail=sender[:200]))
+            if joined:
+                self._settle_alone(room)
+
+    def _for_another_call(self, room: str, ours: "_Call", kind: str, call_id: str,
+                          sender: str, verified: bool, msg: Dict[str, Any]) -> None:
+        """A control message for a call other than the one this device holds
+        for [room]. Never applied to ours. A member is in at most one call:
+        ringing or joining another one shows they left ours (their "leave"
+        may have been lost to a commit in the room), and a newer call is
+        remembered, to be taken up once ours has nobody left."""
+        if kind not in ("ring", "join", "here"):
+            _TRACE.record("group_call", "control_for_other_call", "info", kind=kind,
+                          call=_tag(call_id), ours=ours.tag)
+            return
+        with self._lock:
+            if self._calls.get(room) is not ours:
+                return
+            was = sender in ours.peers
+            ours.peers.pop(sender, None)
+            ours.pending.pop(sender, None)
+            ours.paused_peers.discard(sender)
+            if ours.joined and not ours.peers and not ours.alone_since:
+                ours.alone_since = self._clock()
+            newer = self._newer.get(room)
+            if kind == "ring" and verified:
+                if newer is None or newer["call"] != call_id:
+                    newer = {"call": call_id, "starter": sender,
+                             "rang_at": self._clock(), "peers": {}}
+                    self._newer[room] = newer
+            if (newer is not None and newer["call"] == call_id and verified
+                    and kind in ("join", "here")):
+                dest = msg.get("dest")
+                if isinstance(dest, str) and 0 < len(dest) <= MAX_DEST_LEN:
+                    newer["peers"][sender] = dest
+            peers = len(ours.peers)
+        if was:
+            _TRACE.record("group_call", "participant_removed", "info", jid=sender,
+                          reason="moved_to_newer_call", peers=peers, call=ours.tag)
+            self._emit(GroupChanged(peer=room, change="call_participant_left",
+                                    detail=sender[:200]))
+        if kind == "ring":
+            _TRACE.record("group_call", "ring_while_in_call", "info",
+                          call=_tag(call_id), ours=ours.tag, verified=verified)
+        if ours.joined:
+            self._settle_alone(room)
+
+    # -- who is in the call ----------------------------------------------------
+
+    def _standing(self, room: str) -> Optional[Tuple[Set[str], Set[str]]]:
+        """(members, verified): who else is in the group now, and whom this
+        device holds a verified binding for (their current key). None if the
+        group cannot be read."""
+        try:
+            listed = self._groups.members(room)
+        except Exception:
+            return None
+        return ({m["jid"] for m in listed if not m["me"]},
+                {m["jid"] for m in listed if m["verified"] and not m["me"]})
+
+    def _verified_ids(self, room: str) -> Set[str]:
+        """Fails closed: nobody is verified when the group cannot be read."""
+        standing = self._standing(room)
+        return standing[1] if standing is not None else set()
+
+    def _apply_standing(self, call: "_Call",
+                        standing: Optional[Tuple[Set[str], Set[str]]]) -> List[Tuple[str, str]]:
+        """Lock held. Drop every admitted participant who is not a verified
+        member now: back to pending if still a member (re-admitted once
+        verified again), gone if not. Unreadable standing admits nobody.
+        Returns [(identity, reason)]."""
+        members, verified = standing if standing is not None else (set(), set())
+        removed = []
+        for who in list(call.peers):
+            if who in verified:
+                continue
+            dest = call.peers.pop(who)
+            call.paused_peers.discard(who)
+            if standing is None:
+                call.pending[who] = dest        # re-admitted once readable again
+                removed.append((who, "unreadable"))
+            elif who in members:
+                call.pending[who] = dest
+                removed.append((who, "unverified"))
+            else:
+                call.pending.pop(who, None)
+                removed.append((who, "not_member"))
+        if standing is not None:
+            for who in [p for p in call.pending if p not in members]:
+                call.pending.pop(who, None)
+        if removed and call.joined and not call.peers and not call.alone_since:
+            call.alone_since = self._clock()
+        return removed
+
+    def _revalidate(self, room: str) -> None:
+        """Every admitted participant must be a verified member NOW, not only
+        when they joined: a removal, a new leaf under their name or a lost
+        verification takes them out of the call (`_apply_standing`)."""
+        standing = self._standing(room)
+        with self._lock:
+            call = self._calls.get(room)
+            if call is None:
+                return
+            removed = self._apply_standing(call, standing)
+        self._said_removed(room, call, removed)
+
+    def _said_removed(self, room: str, call: "_Call", removed: List[Tuple[str, str]]) -> None:
+        for who, why in removed:
+            _TRACE.record("group_call", "participant_removed", "warning", jid=who,
+                          reason=why, peers=len(call.peers), call=call.tag)
+            self._emit(GroupChanged(peer=room, change="call_participant_left",
+                                    detail=who[:200]))
+
+    def _settle_alone(self, room: str) -> bool:
+        """Our call has nobody admitted: take up a newer call rung in the
+        group by a member we hold verified, or end once ALONE_SECONDS have
+        passed. True if our call ended."""
+        with self._lock:
+            call = self._calls.get(room)
+            if call is None or not call.joined:
+                return False
+            if call.peers:
+                call.alone_since = 0.0
+                return False
+            now = self._clock()
+            if not call.alone_since:
+                call.alone_since = now
+            newer = self._newer.get(room)
+            expired = now - call.alone_since >= self.ALONE_SECONDS
+        if newer is not None and self._take_up(room, call, newer):
+            return True
+        if expired:
+            self.hangup(room, reason="alone")
+            return True
+        return False
+
+    def _take_up(self, room: str, ours: "_Call", newer: Dict[str, Any]) -> bool:
+        """End our empty call for the newer one rung in the group (`hangup`
+        offers it, as if its ring had just arrived). Only from a member we
+        hold verified, while fresh.
+
+        Two calls rung at once (each caller pressed Call before the other's
+        ring arrived): each would take up the other's and both end up alone.
+        While our own ring is still fresh, the call with the LOWER id wins,
+        on every device, as group verification settles two runs."""
+        now = self._clock()
+        if (now - newer["rang_at"] >= RING_SECONDS
+                or newer["starter"] not in self._verified_ids(room)):
+            with self._lock:
+                if self._newer.get(room) is newer:
+                    self._newer.pop(room, None)
+            return False
+        if (ours.starter == self._me() and now - ours.rang_at < RING_SECONDS
+                and newer["call"] > ours.call_id):
+            return False                    # ours wins; theirs comes to us
+        self.hangup(room, reason="superseded")
+        return True
+
+    def _offer_newer(self, room: str) -> bool:
+        """Ring the newer call noted for [room], if there is no call here
+        now, it is fresh, and its caller is verified here."""
+        with self._lock:
+            newer = self._newer.pop(room, None)
+            if newer is None or room in self._calls:
+                return False
+            fresh = self._clock() - newer["rang_at"] < RING_SECONDS
+        if not fresh or newer["starter"] not in self._verified_ids(room):
+            return False
+        with self._lock:
+            if room in self._calls or newer["call"] in self._ended.get(room, ()):
+                return False
+            call = _Call(room=room, call_id=newer["call"], starter=newer["starter"],
+                         rang_at=newer["rang_at"], tag=_tag(newer["call"]))
+            call.peers.update(newer["peers"])
+            self._calls[room] = call
+        _TRACE.record("group_call", "ring_taken_up", "info", call=call.tag,
+                      peers=len(call.peers))
+        self._emit(GroupChanged(peer=room, change="call_ringing",
+                                detail=call.starter[:200]))
+        return True
 
     # -- members who joined before we verified them ------------------------------
 
@@ -504,7 +893,7 @@ class GroupCalls:
             call.pending[sender] = dest
         if first:
             _TRACE.record("group_call", "join_refused_unverified", "warning",
-                          jid=sender, peers=len(call.peers))
+                          jid=sender, peers=len(call.peers), call=call.tag)
             self._emit(GroupChanged(peer=room, change="call_refused_unverified",
                                     detail=sender[:200]))
 
@@ -519,10 +908,8 @@ class GroupCalls:
             if call is None or not call.joined or not call.pending:
                 return
             waiting = list(call.pending)
-        try:
-            verified = {m["jid"] for m in self._groups.members(room)
-                        if m["verified"] and not m["me"]}
-        except Exception:
+        verified = self._verified_ids(room)
+        if not verified:
             return
         admitted = []
         with self._lock:
@@ -535,10 +922,12 @@ class GroupCalls:
                     break
                 call.peers[who] = call.pending.pop(who)
                 admitted.append(who)
+            if admitted:
+                call.alone_since = 0.0
             call_id, peers = call.call_id, len(call.peers)
         for who in admitted:
             _TRACE.record("group_call", "participant_added", "info",
-                          jid=who, via="verified_later", peers=peers)
+                          jid=who, via="verified_later", peers=peers, call=call.tag)
             self._emit(GroupChanged(peer=room, change="call_participant", detail=who[:200]))
         if admitted:
             self._control(room, {"t": "here", "call": call_id,
@@ -546,12 +935,21 @@ class GroupCalls:
 
     # -- inside -------------------------------------------------------------------
 
+    #: Ended call ids remembered per group.
+    MAX_ENDED = 64
+
+    def _ended_now(self, room: str, call_id: str) -> None:
+        """Lock held. Remember that [call_id] ended on this device."""
+        ended = self._ended.setdefault(room, collections.OrderedDict())
+        ended[call_id] = True
+        while len(ended) > self.MAX_ENDED:
+            ended.popitem(last=False)
+
     def _me(self) -> str:
         return self._groups.account
 
     def _verified_members(self, room: str) -> List[str]:
-        return [m["jid"] for m in self._groups.members(room)
-                if m["verified"] and not m["me"]]
+        return sorted(self._verified_ids(room))
 
     def _control(self, room: str, msg: Dict[str, Any]) -> None:
         self._groups.send_control(room, CALL_PREFIX + json.dumps(msg, separators=(",", ":")))
