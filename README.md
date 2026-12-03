@@ -10,7 +10,7 @@
 <code>v10.33.1 · Rust core 0.16.0 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.17.1 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
 </p>
 
-OTRv4+ is an open-source, end-to-end encrypted messenger built on XMPP and the I2P network. Anyone can run the server: an ordinary Prosody XMPP server behind i2pd. The app ships pointing at a public test server (`otrv4plus.i2p`) so you can try it straight away. That is a default, not a lock-in: change one field and it talks to your own. Tor and TLS also work for chat.
+OTRv4+ is an open-source, end-to-end encrypted messenger built on XMPP and the I2P network. Anyone can run the server: an ordinary Prosody XMPP server behind i2pd. The app ships pointing at a public test server (`otrv4plus.i2p`) so you can try it straight away. That is a default, not a lock-in: change one field and it talks to your own. Tor and TLS also work for chat. The name behind it, muc111, is binary for 7: [MUC7, seven design goals](docs/MUC7.md).
 
 **Production release, not yet independently audited.** Extensively tested and hardened through developer-led and AI-assisted analysis, which is not the same as an independent audit: [Security assessment and audit status](#security-assessment-and-audit-status) says what it covers and what it does not.
 
