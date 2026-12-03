@@ -191,7 +191,7 @@ class Initiator:
         self.m1 = wire
         return wire
 
-    def smp3(self, m2):
+    def smp3(self, m2, bad_proof=False):
         assert m2[0] == VERSION
         f, end = dec(m2[1:], 11)
         g2b, g3b, Pb, Qb = (check_elem(f[i]) for i in (0, 3, 6, 7))
@@ -212,6 +212,8 @@ class Initiator:
         B = Qa * pow(Qb, P - 2, P) % P
         Ra = pow(B, self.a3, P)
         cr, d7 = eq_prove(7, self.a3, self.g3a, B, Ra)
+        if bad_proof:                    # a wrong proof, which is then signed
+            d7 = (d7 + 1) % Q
         self.Pa, self.Pb, self.B, self.g3b = Pa, Pb, B, g3b
         wire = bytes([VERSION]) + enc([fe(Pa), fe(Qa), minimal(cpa), minimal(d5a), minimal(d6a),
                                        fe(Ra), minimal(cr), minimal(d7)])
@@ -229,7 +231,7 @@ class Responder:
     def __init__(self, raw, sid, ours, theirs):
         self.sid, self.y = sid, secret_scalar(raw, sid, ours, theirs)
 
-    def smp2(self, m1):
+    def smp2(self, m1, bad_proof=False):
         assert m1[0] == VERSION
         f, end = dec(m1[1:], 6)
         g2a, g3a = check_elem(f[0]), check_elem(f[3])
@@ -240,6 +242,8 @@ class Responder:
         b2, self.b3 = rand_exp(), rand_exp()
         g2b, g3b = pow(G, b2, P), pow(G, self.b3, P)
         c2b, d2b = zkp_prove(3, b2, g2b)
+        if bad_proof:                    # a wrong proof, which is then signed
+            d2b = (d2b + 1) % Q
         c3b, d3b = zkp_prove(4, self.b3, g3b)
         self.g2, self.g3 = pow(g2a, b2, P), pow(g3a, self.b3, P)
         r4 = rand_exp()
@@ -294,3 +298,44 @@ def _run(python_is_initiator, same):
 def test_the_spec_and_the_engine_agree(python_is_initiator, same):
     spec_side, engine_side = _run(python_is_initiator, same)
     assert spec_side == same and engine_side == same
+
+
+@pytest.mark.parametrize("layer", ["classical", "pq"], ids=["bad-proof-good-signature",
+                                                           "good-proof-bad-signature"])
+@pytest.mark.parametrize("engine_is_initiator", [True, False],
+                         ids=["engine-initiator", "engine-responder"])
+def test_each_layer_is_required_on_its_own(engine_is_initiator, layer):
+    """Both layers must succeed, on the PQ wire (0x04), in both roles.
+    A message whose ML-DSA-87 signature is good but whose zero-knowledge
+    proof is not (it was signed after the proof was spoiled), and one whose
+    proof is good but whose signature is not, are each refused, and nothing
+    is verified. Added 2026-12-03: the hostile tests in smp.rs exercise each
+    classical check on the classical wire; nothing tested the two layers
+    against each other on the wire the apps speak."""
+    sid = secrets.token_bytes(8) + bytes(24)
+    fp_a, fp_b = secrets.token_bytes(57), secrets.token_bytes(57)
+    bad_proof = layer == "classical"
+
+    def spoil_signature(m):              # the last byte lies inside the signature
+        return m[:-1] + bytes([m[-1] ^ 0x01])
+
+    if engine_is_initiator:
+        rust, me = core.RustSMP(True), Responder(b"same", sid, fp_b, fp_a)
+        rust.set_secret(b"same", sid, fp_a, fp_b)
+        m2 = me.smp2(bytes(rust.generate_smp1(None)), bad_proof=bad_proof)
+        if not bad_proof:
+            m2 = spoil_signature(m2)
+        with pytest.raises(Exception) as refused:
+            rust.process_smp2_generate_smp3(m2)
+    else:
+        me, rust = Initiator(b"same", sid, fp_a, fp_b), core.RustSMP(False)
+        rust.set_secret(b"same", sid, fp_b, fp_a)
+        m2 = bytes(rust.process_smp1_generate_smp2(me.smp1()))
+        m3 = me.smp3(m2, bad_proof=bad_proof)
+        if not bad_proof:
+            m3 = spoil_signature(m3)
+        with pytest.raises(Exception) as refused:
+            rust.process_smp3_generate_smp4(m3)
+    why = str(refused.value).lower()
+    assert ("zkp" in why) if bad_proof else ("signature" in why), why
+    assert not rust.is_verified()

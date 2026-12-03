@@ -451,7 +451,10 @@ class IrcUiMixin:
             self.add_message("system", "DAKE   : 🦀 Rust (X448 + ML-KEM-1024, deniable ring signature)")
             self.add_message("system", "Ratchet: 🦀 Rust (zeroize-on-drop)")
             self.add_message(
-                "system", "SMP    : 🦀 Rust (ML-KEM-1024 + ML-DSA-87 hybrid PQC, ZeroizeOnDrop)"
+                "system", "SMP    : 🦀 Rust (Socialist Millionaire + hybrid PQ layer; ZeroizeOnDrop)"
+            )
+            self.add_message(
+                "system", "PQC-SMP: ML-KEM-1024 KEM + ML-DSA-87 per-step signatures, Argon2id stretch"
             )
         elif cmd == "pause":
 
