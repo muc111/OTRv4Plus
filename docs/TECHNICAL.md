@@ -108,7 +108,7 @@ client or one transport, the table says so.
 | **Encrypted file transfer** | Send a file inside the established session, with a fresh key per transfer | XMPP only (`/sendfile`) |
 | **Contact verification** | Confirm you are talking to who you think, using a secret agreed out of band | Both, via SMP |
 | **Fingerprint pinning (TOFU)** | Notice when the identity behind a name changes | XMPP (IRC identities are ephemeral by design) |
-| **Hybrid post-quantum cryptography** | Classical and post-quantum primitives together, so breaking one is not enough | Throughout: DAKE, ratchet, SMP, voice |
+| **Hybrid post-quantum cryptography** | Classical and post-quantum primitives together, so breaking one is not enough | DAKE, ratchet, voice; SMP runs inside the hybrid session, but its own PQ layer authenticates no one ([details](#hybrid-pqc-smp-v1091)) |
 | **XMPP** | Interoperable messaging over an existing protocol and server | `otrv4plus_xmpp.py` |
 | **IRC** | Chat over IRC, including I2P IRC networks | `otrv4+.py` |
 | **Tor transport** | Alternative anonymising network for messaging | XMPP and IRC; **no voice**; live-unverified |
@@ -1683,7 +1683,7 @@ and told so, never as a passphrase that did not match. A downgrade to the
 classical-only format is not silent, which is a checkable implementation fact
 rather than a security proof.
 
-**Design intent (not a verified result):** the hybrid layer is meant so that the equality proof is no weaker than the strongest of its three components (the 3072-bit discrete log, ML-KEM-1024, and ML-DSA-87), so that defeating it would require breaking all three rather than any one. This is the goal of the construction, not a proven property: it was AI-generated, unreviewed, and has not been analysed by anyone qualified to confirm it. It holds at most against an attacker who is not an endpoint of the OTR session: a man in the middle who can take discrete logarithms in the 3072-bit group (an active quantum adversary, since v3 able to impersonate in the handshake) recovers each run's secret scalar and guesses the passphrase offline against Argon2id, so SMP is then only as strong as the passphrase (SPEC §6.7). 
+**Design intent, and what it falls short of:** the hybrid layer was meant to make the equality proof need the 3072-bit discrete log, ML-KEM-1024 and ML-DSA-87 all broken. It does not. Its ML-KEM-1024 and ML-DSA-87 keys are made fresh for each run and travel unsigned (the initiator's in SMP1, the responder's in SMP2), so they authenticate no one: whoever can rewrite SMP messages puts in its own keys and needs to break neither algorithm. What keeps an attacker who is not an endpoint out of SMP is the session it travels in (ratchet-encrypted data messages: X448 and ML-KEM-1024 both have to fall); inside it, the proof rests on the 3072-bit discrete log. A man in the middle who can take discrete logarithms in the 3072-bit group (an active quantum adversary, since v3 able to impersonate in the handshake) recovers each run's secret scalar and guesses the passphrase offline against Argon2id, so SMP is then only as strong as the passphrase (SPEC §6.7). None of this has been analysed by anyone qualified to confirm it. (Until 2026-12-03 this paragraph said the three-way property held against an attacker who is not an endpoint.) 
 
 **Wire overhead:** SMP1 grows from ~1.4 KB to ~8.1 KB (18 fragments), SMP2 from ~3.1 KB to ~16.4 KB (49 fragments) due to ML-KEM-1024 and ML-DSA-87 key material.
 

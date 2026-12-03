@@ -1813,6 +1813,45 @@ mod deniable_handshake_tests {
         assert!(i.s.phase == DakePhase::SentDake1 && i.s.peer_profile_bytes.is_none());
     }
 
+    /// OPEN, asserted residual (docs/SECURITY_ISSUES.md K1; maths review of
+    /// 2026-12-03): an unknown key share against the responder. Mallory
+    /// signs a profile of her own that carries the initiator's PUBLIC prekey,
+    /// swaps it into the initiator's DAKE1, and answers the responder's
+    /// DAKE2 with a DAKE3 she signs herself. The key material is untouched
+    /// (dh2 uses the same prekey), so the initiator's MAC check passes: the
+    /// initiator holds a session with the responder, the responder one with
+    /// Mallory, and both hold the same keys. Mallory can read nothing; the
+    /// responder credits the initiator's messages to her, and what it sends
+    /// her the initiator reads. The audit of 2026-11-29 tried the profile
+    /// swap with Mallory's own prekey, which the MAC does catch, and wrote
+    /// "Held". The DAKE2 MAC covers DAKE2 alone; OTRv4's Auth-R signature
+    /// covers both profiles. This test fails once the MAC covers DAKE1 too
+    /// (a wire change, waiting for the owner): update K1 and SPEC §4.3 then.
+    #[test]
+    fn residual_k1_a_swapped_initiator_identity_is_not_seen_by_the_initiator() {
+        let (mut i, mut r, mallory) = (party(0x41, 1), party(0x52, 2), party(0x4d, 3));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        let at = 1 + X448_PUB_SIZE + MLKEM_EK_SIZE;
+        let prekey = &i.profile[PREKEY_AT..PREKEY_AT + X448_PUB_SIZE];
+        let swapped = [&d1[..at],
+                       &profile_naming(&mallory.s.our_identity_pub, prekey, 0x4d)[..]].concat();
+        assert_eq!(swapped.len(), d1.len());
+
+        r.s.process_dake1(&swapped).expect("a profile Mallory signed is a valid profile");
+        let (d2, kr) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
+        let ki = i.s.process_dake2(&d2, None).expect("the MAC verifies: the keys are the same");
+        let _dropped = i.s.generate_dake3().expect("the initiator's DAKE3, which Mallory drops");
+        let msg = kdf::kdf_1(usage::AUTH_I_MSG, &[swapped, d2].concat(), 64);
+        let sigma = crate::ring_sig::ring_sign_bytes(
+            &[0x4d; 57], &mallory.s.our_identity_pub, &r.s.our_identity_pub, &msg).expect("sign");
+        r.s.process_dake3(&[&[MSG_DAKE3][..], &sigma[..]].concat()).expect("Mallory's DAKE3");
+
+        assert!(i.s.phase == DakePhase::Established && r.s.phase == DakePhase::Established);
+        assert!(i.s.peer_identity_pub == r.s.our_identity_pub, "the initiator sees the responder");
+        assert!(r.s.peer_identity_pub == mallory.s.our_identity_pub, "the responder sees Mallory");
+        assert_eq!(ki.root_key.expose(), kr.root_key.expose(), "yet the keys are the initiator's");
+    }
+
     /// Each message carries its own type byte, and only that one.
     #[test]
     fn a_message_under_another_type_is_refused() {

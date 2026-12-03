@@ -1038,13 +1038,22 @@ class TestPostCompromiseSecurity:
 
 
 # ═════════════════════════════════════════════════════════════════════════════
-# 22. UNKNOWN KEY SHARE (UKS) ATTACK PROTECTION
+# 22. SESSION IDENTIFIERS (not an unknown-key-share test: see K1)
 # ═════════════════════════════════════════════════════════════════════════════
 
 class TestUnknownKeyShare:
     """
-    Verify that handshake transcript binding prevents UKS attacks.
-    All three tests use real DAKE handshakes via _do_dake_handshake().
+    Session identifiers: the same on both sides of a handshake, fresh for
+    every handshake. All three tests use real DAKE handshakes via
+    _do_dake_handshake().
+
+    Until 2026-12-03 this said these tests showed that transcript binding
+    prevents unknown-key-share attacks. They do not test one, and the
+    handshake does not prevent one against the responder: an attacker who
+    swaps in a profile naming itself and the initiator's public prekey
+    leaves both sides with the same keys and the same session id, the
+    responder believing it talks to the attacker (docs/SECURITY_ISSUES.md
+    K1; asserted by dake::deniable_handshake_tests::residual_k1_...).
     """
 
     def test_uks_different_identities_produce_different_session_ids(self):

@@ -182,6 +182,12 @@ This pass asks of the new handshake what an attacker would.
 - **Unknown key share / misbinding.** Swapping the initiator's profile in
   DAKE1 changes `dh2` on one side only, so the initiator's MAC check fails;
   the ring signature covers both profiles. Held.
+  *Correction, 2026-12-03 (maths review): not held.* The swap above used the
+  attacker's own prekey. An attacker who signs a profile naming its own
+  identity and the initiator's public prekey changes no key material, so
+  the MAC check passes, and it answers with a DAKE3 of its own: the
+  responder then holds the initiator's session under the attacker's
+  identity. Open as docs/SECURITY_ISSUES.md K1, with an asserted test.
 - **Replay.** Every message is bound to the other side's fresh ephemeral
   X448 and ML-KEM keys. A DAKE3 from another handshake is refused
   (`tests/test_dake3_rust_authority.py`). Held.

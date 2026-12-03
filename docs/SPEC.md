@@ -127,13 +127,13 @@ underlying OTRv4 KDF construction. The OTRv4+ extensions are distinguished by
 | SSID | 0x01 | Session ID derivation |
 | BRACE_KEY | 0x02 | Brace key derivation |
 | SHARED_SECRET | 0x03 | Mixed shared secret |
-| AUTH_R_MAC | 0x04 | DAKE2 Auth-R MAC |
+| AUTH_R_MAC | 0x04 | Reserved: OTRv4's Auth-R name. Unused: the DAKE2 MAC key is DAKE_MAC_KEY (0x15, §4.2.1) |
 | AUTH_I_MSG | 0x05 | DAKE3 Auth-I |
 | AUTH_R_PQ_MSG | 0x06 | Reserved: v2 DAKE2, the message the responder's ML-DSA-87 signature covered. Unused since v3 (§4.3) |
 | ROOT_KEY | 0x11 | Ratchet root key |
 | CHAIN_KEY | 0x12 | Ratchet chain key advance |
 | MESSAGE_KEY | 0x13 | Per-message key |
-| MAC_KEY | 0x14 | Per-message MAC key |
+| MAC_KEY | 0x14 | Per-message MAC key `MKmac` (§5.3) |
 | DAKE_MAC_KEY | 0x15 | DAKE handshake MAC key |
 | BRACE_KEY_ROTATE | 0x16 | Brace key rotation |
 | EXTRA_SYM_KEY | 0x1F | Extra symmetric key (TLV 7) |
@@ -142,14 +142,26 @@ underlying OTRv4 KDF construction. The OTRv4+ extensions are distinguished by
 | FILE_TRANSFER_WRAP | 0x22 | File-transfer wrapping key (§9A.2) |
 | AT_REST_SMP_STORE | 0x23 | Local only, never on the wire: key for the terminal clients' SMP auto-respond store, from its random `.smp_seed` (`Rust/src/at_rest.rs`) |
 
-Two usage IDs are defined for OTRv4 compatibility but are not load-bearing in the
-data-message path of this implementation. `MAC_KEY` (0x14) is reserved: data
-messages are authenticated by the AES-256-GCM tag (§5.4), not by a separate HMAC,
-so no per-message MAC key is derived or transmitted. `NONCE_DERIVE` (0x21) is
-reserved: the data-message AEAD draws a fresh random 96-bit nonce per message from
-the system CSPRNG rather than deriving it (§5.4). Implementations targeting wire
-compatibility with this specification MUST follow §5.4 and MUST NOT derive the
-nonce from `NONCE_DERIVE`.
+`MAC_KEY` (0x14) is in use: every data message's `MKmac` is derived with it
+(§5.3), keys the outer OTRv4 MAC (§5.4), and is published once retired (§5.8).
+(This paragraph said until 2026-12-03 that no per-message MAC key was derived
+or transmitted; that has not been true since the L1 fix of 2026-10-26.)
+`NONCE_DERIVE` (0x21) is reserved: the data-message AEAD draws a fresh random
+96-bit nonce per message from the system CSPRNG rather than deriving it (§5.4).
+Implementations targeting wire compatibility with this specification MUST
+follow §5.4 and MUST NOT derive the nonce from `NONCE_DERIVE`.
+
+Every usage ID in use takes exactly one shape of input, so no two derivations
+can be fed the same bytes (review of 2026-12-03): `0x01` the 64-byte
+`mixed_secret`; `0x02` 32 zero bytes and the 32-byte ML-KEM secret; `0x03` the
+200-byte DH and ML-KEM concatenation; `0x05` the DAKE transcript; `0x11` the
+64-byte `mixed_secret` (DAKE, 96 bytes out) or a 32-byte root key and the step's
+input (ratchet, 64 out); `0x12`, `0x13` a 32-byte chain key; `0x14` a 32-byte
+message key; `0x15`, `0x1F` the 64-byte `mixed_secret`; `0x16` a 32-byte brace
+key and a 32-byte ML-KEM secret; `0x20` the 21-byte SMP domain, an ML-KEM
+secret and a transcript tag (§6.7); `0x22` §9A.2; `0x23` a 32-byte local seed.
+The one shared ID, `0x11`, takes inputs of different lengths in its two uses
+(64 bytes against 32 + 56 or 32 + 56 + 32), so they never coincide.
 
 ### 2.3 Derived KDF Functions
 
@@ -157,6 +169,7 @@ nonce from `NONCE_DERIVE`.
 ```
 new_chain_key = KDF_1(0x12, chain_key, 32)
 message_key   = KDF_1(0x13, chain_key, 32)
+MKmac         = KDF_1(0x14, message_key, 64)     // from the message key, §5.3
 ```
 
 **Root key step** (32-byte variant):
@@ -388,6 +401,22 @@ ClientProfiles list `DENIABLE_VERSION` (`0x52`):
    apps, if the open session is the one whose key changed, its key is pinned in
    place of the old one instead.
 
+**Open: the responder can be wrong about who the initiator is (K1, found
+2026-12-03).** The DAKE2 MAC covers DAKE2 alone. An attacker who can rewrite
+the messages between two parties, and has an identity of its own, signs a
+profile naming its own identity and the initiator's *public* prekey, puts it
+in place of the initiator's in DAKE1, and answers DAKE2 with a DAKE3 it signs
+itself. No key material changes (`dh2` uses the same prekey), so the
+initiator's MAC check passes. The initiator then holds a session with the
+responder; the responder holds one with the attacker; both hold the same
+keys. The attacker reads nothing, but the responder credits the initiator's
+messages to the attacker, and what the responder says to the attacker the
+initiator reads. SMP and calls between the two fail, because each side binds
+the identities it sees. OTRv4's Auth-R signature covers both profiles, which
+is what this MAC lacks. A fix (the MAC over `DAKE1 || DAKE2` body) changes
+the wire and waits for the owner: docs/SECURITY_ISSUES.md K1, asserted by
+`dake::deniable_handshake_tests::residual_k1_a_swapped_initiator_identity_is_not_seen_by_the_initiator`.
+
 **Reflection.** A receiver MUST refuse a DAKE1 or DAKE2 whose profile carries
 its own identity key, and a DAKE3 MUST NOT verify under a ring of one key
 repeated (rc.215).
@@ -406,12 +435,22 @@ signed profile and cannot be removed by an attacker who cannot forge Ed448.
 After DAKE2 is generated (responder) or processed (initiator), both parties
 compute three X448 Diffie-Hellman shared secrets and one ML-KEM shared secret.
 
-**DH computations** (responder side; initiator is symmetric):
+**DH computations.** Each is fixed by whose keys meet, not by who computes
+it, so the two sides' formulas differ:
 ```
-dh1 = X448(our_ephemeral_priv,  peer_ephemeral_pub)
-dh2 = X448(our_ephemeral_priv,  peer_prekey_pub)
-dh3 = X448(our_prekey_priv,     peer_ephemeral_pub)
+                Responder                               Initiator
+dh1 = X448(our_ephemeral_priv, peer_ephemeral_pub)   X448(our_ephemeral_priv, peer_ephemeral_pub)
+dh2 = X448(our_ephemeral_priv, peer_prekey_pub)      X448(our_prekey_priv,    peer_ephemeral_pub)
+dh3 = X448(our_prekey_priv,    peer_ephemeral_pub)   X448(our_ephemeral_priv, peer_prekey_pub)
 ```
+That is: `dh1` = the two ephemerals, `dh2` = the responder's ephemeral with the
+initiator's prekey, `dh3` = the responder's prekey with the initiator's
+ephemeral. (Until 2026-12-03 this gave the responder's column only, as
+"initiator is symmetric"; read literally from the initiator's side, that
+swaps `dh2` and `dh3`.) Every agreement refuses a peer key of low order
+(u = 0, 1, p - 1) and any all-zero result (RFC 7748 §6.2); the second check
+alone catches every low-order input, in any encoding, because the clamped
+scalar is a multiple of the cofactor 4 (`Rust/src/rfc7748.rs`).
 
 **ML-KEM shared secret:**
 - Responder: `(ct, mlkem_ss) = ML-KEM-1024.Encapsulate(initiator_ek)`
@@ -429,11 +468,22 @@ MUST use it identically.
 
 **Derived keys:**
 ```
-ssid       = KDF_1(0x01, mixed_secret, 8)
-brace_key  = KDF_1(0x02, [0x00 * 32] || mlkem_ss, 32)
-root_key, chain_key_send, chain_key_recv, extra_sym_key
-           = (derived per OTRv4 §, using mixed_secret and brace_key)
+ssid           = KDF_1(0x01, mixed_secret, 8)
+mac_key        = KDF_1(0x15, mixed_secret, 64)          // DAKE2's MAC, §4.2.1
+brace_key      = KDF_1(0x02, [0x00 * 32] || mlkem_ss, 32)
+seed           = KDF_1(0x11, mixed_secret, 96)          // ROOT_KEY
+root_key       = seed[0..32]
+chain_key_A    = seed[32..64]   // the initiator's sending chain, the responder's receiving
+chain_key_B    = seed[64..96]   // the responder's sending chain, the initiator's receiving
+extra_sym_key  = KDF_1(0x1F, mixed_secret, 32)
 ```
+Both sides compute the same `seed`; each takes its sending and receiving chain
+by role, as marked. The brace key is not an input to these keys (ML-KEM
+enters them through `mixed_secret`); it seeds the ratchet's brace (§5.1).
+(Until 2026-12-03 this block said only "derived per OTRv4 §".) Reference:
+`DakeState::derive_session_keys` in `Rust/src/dake.rs` and the role swap in
+`DoubleRatchet::new` in `Rust/src/ratchet.rs`; `tests/test_dake_from_spec.py`
+is an initiator written from this section, run against the Rust responder.
 
 A quantum adversary who recovers all three X448 DH secrets still cannot compute
 `mixed_secret` without also recovering `mlkem_ss`, which requires breaking
@@ -664,14 +714,18 @@ Offset  Size  Field
 ```
 
 **Associated data (AAD).** The GCM associated data is the 64-byte ratchet header
-followed by the 8-byte session identifier `ssid` derived during the DAKE (§4.4).
-Both peers derive `ssid` symmetrically from `mixed_secret` and MUST use it
-identically as the fixed `ad` component. The derivation and total AAD are:
+followed by a fixed `ad` component, the same for every session:
 
 ```
-ad  = ssid                           // 8 bytes; KDF_1(0x01, mixed_secret, 8) from §4.4
-aad = header_bytes(64) || ad         // 72 bytes total
+ad  = "OTRv4-DATA"                   // the 10 ASCII bytes, no terminator
+aad = header_bytes(64) || ad         // 74 bytes total
 ```
+
+`ad` is the constant every build has used (`AD_DEFAULT` in `Rust/src/ratchet.rs`,
+passed by `client/otrv4+.py`). From v10.10.4 until 2026-12-03 this section said
+`ad = ssid`; no build has done that, and a message sealed that way does not
+open (`tests/test_dake_from_spec.py`). Binding to the session comes from the
+keys, which are the session's own.
 
 In **v2** the KEM item (§5.1) is appended, so it is authenticated with the
 message:
@@ -683,9 +737,9 @@ binding = 0x00                              // no item
 aad     = header_bytes(64) || ad || binding
 ```
 
-`ad` is fixed for the lifetime of the session (it does not change per message or per
-ratchet step). An implementation MUST derive `ad` from the session SSID exactly as
-above; any deviation causes decryption failure with no distinguishable error.
+`ad` is fixed (it does not change per session, message or ratchet step). An
+implementation MUST use exactly the bytes above; any deviation causes
+decryption failure with no distinguishable error.
 
 The header is authenticated but NOT encrypted: the receiver needs `dh_pub`,
 `prev_chain_len`, and `msg_num` in the clear to select or derive the correct key
@@ -1035,9 +1089,18 @@ Every received group element MUST be validated before use:
 
 ```
 v = big-endian integer of the field bytes
+REJECT if the field is empty
 REJECT if v < 2
-REJECT if v >= p
+REJECT if v > p - 2
+REJECT if v^q mod p != 1          // not in the order-q subgroup
 ```
+
+`p - 1` is the element of order 2, and anything that fails the last test is a
+non-residue, outside the subgroup `g` generates. Every value an honest peer
+sends is a power of `g`, so these tests refuse only hostile input; they close
+the small-subgroup route without leaning on the proofs alone. The shares `g2a`,
+`g3a`, `g2b`, `g3b` and `Pa`, `Qa`, `Pb`, `Qb`, `Ra`, `Rb` are all checked.
+Reference: `Rust/src/smp.rs`, `validate_group_elem`.
 
 A field failing validation MUST abort the SMP session and zeroize all state.
 
@@ -1046,6 +1109,20 @@ A field failing validation MUST abort the SMP session and zeroize all state.
 The SMP secret scalar is derived from the user's shared passphrase, the session
 ID, and both fingerprints. This is purely classical and symmetric (it does NOT
 incorporate ML-KEM material; see §6.7 for the rationale).
+
+The inputs of a 1:1 session's SMP, exactly as the clients pass them
+(`client/otrv4+.py`, `DAKEEngine.generate_dake2` and `process_dake2`;
+`client/otrv4plus_session_smp.py`):
+
+- **`session_id`** = the DAKE's 8-byte `ssid` (§4.4) followed by 24 zero bytes:
+  32 bytes. It is used in this form everywhere in §6: the salt, Step 2 and the
+  transcript (§6.10).
+- **`our_fp`, `peer_fp`** = the two 57-byte Ed448 long-term identity public
+  keys from the DAKE, raw. Not a hash of them, despite the name.
+
+Group verification (`android_bridge/group_verify.py`) runs the same SMP with
+its own inputs: `session_id` = SHA3-256(`"OTRv4+/GroupSMP/v1"` || 0x00 ||
+room || 0x00 || run id), and the two members' group-key fingerprints.
 
 **Step 1 depends on the negotiated wire version** (§6.1). Wire versions `0x03`
 and `0x04` stretch with Argon2id; `0x01` and `0x02` use the iterated SHAKE-256
@@ -1289,7 +1366,7 @@ Verify:  t1' = g^d · G^c,  t2' = B^d · R^c,
          ACCEPT iff c == SHA3-512( version_byte || t1' || t2' || G || B || R ) mod q
 ```
 Every challenge and response must be in `[0, q)` and at most 384 bytes (§6.6),
-and every received group element passes the range and subgroup checks (§6.2)
+and every received group element passes the range and subgroup checks (§6.3)
 before any proof is computed.
 
 ### 6.7 Post-Quantum Binding Layer
@@ -1331,50 +1408,69 @@ key (2592 bytes) are appended to the classical SMP1 payload.
 **SMP2 (hybrid):** the responder:
 ```
 (ct, kem_ss)   = ML-KEM-1024.Encapsulate(initiator_ek)
-transcript_tag = HMAC-SHA3-512(SHA3-512(ssid), smp1_wire_bytes)   // §6.10; see below
+transcript_tag = HMAC-SHA3-512(pad64(session_id), smp1_wire_bytes)   // §6.10; see below
 pq_binding_key = KDF_1(0x20, domain || kem_ss || transcript_tag, 32)  // PQ_BRACE_KEY
 ```
 generates its own ML-DSA-87 keypair, and signs the entire SMP2 wire body with
-ML-DSA-87 using `pq_binding_key` as signing context. It appends `ct` (1568),
-its ML-DSA-87 public key (2592), and the ML-DSA-87 signature (4627).
+ML-DSA-87 under `pq_binding_key`. It appends `ct` (1568), its ML-DSA-87 public
+key (2592), and the ML-DSA-87 signature (4627).
+
+Every SMP signature, here and in SMP3 and SMP4, is pure ML-DSA-87 (FIPS 204)
+with an **empty** FIPS 204 context, over this message:
+```
+signed_input = INT(32) || pq_binding_key || wire_bytes   // INT = 4-byte BE length of the key
+```
+`pq_binding_key` is carried in the signed message, not as the FIPS 204 `ctx`
+(which would be encoded `0 || len(ctx) || ctx || M` inside the algorithm and
+gives a different signature). Reference: `Rust/src/smp.rs`,
+`mldsa_sign_with_context`, `mldsa_verify_with_context`.
 
 The terms in the `pq_binding_key` derivation are defined as follows:
 
-- **`domain`** = the 12-byte ASCII literal `"OTRv4+SMP-PQ"` (no null terminator).
-  This is a domain separator that distinguishes this key from all other
-  `KDF_1(0x20, ...)` outputs. Its size and encoding are normative.
+- **`domain`** = the 20-byte ASCII literal `"OTRv4+SMP-PQ-BIND-v1"` followed by
+  a `0x00` byte: 21 bytes. This is a domain separator that distinguishes this
+  key from all other `KDF_1(0x20, ...)` outputs. Its size and encoding are
+  normative. (Before this revision the text said 12 bytes, `"OTRv4+SMP-PQ"`;
+  no build has ever used that.)
 
 - **`kem_ss`** = the 32-byte ML-KEM-1024 shared secret produced by
-  `ML-KEM-1024.Encapsulate(initiator_ek)` above. This is the quantum-hardening
-  contribution; an attacker who cannot break ML-KEM-1024 cannot derive this key.
+  `ML-KEM-1024.Encapsulate(initiator_ek)` above. Only the two ends of the run
+  know it, but see the security argument below for what that is worth: the
+  key it is encapsulated to is not authenticated.
 
-- **`transcript_tag`** = the 64-byte SMP transcript MAC per §6.10, computed as
-  `HMAC-SHA3-512(SHA3-512(ssid), prior_smp_wire_bytes)` over all SMP wire messages
-  received before the current step, in order. At SMP2 this covers only SMP1 wire
-  bytes; at SMP3 it covers SMP1 || SMP2 wire bytes; at SMP4 SMP1 || SMP2 || SMP3.
-  This binds `pq_binding_key` to the specific transcript, preventing cross-session
-  key reuse. Implementations MUST update the running transcript before computing
-  `transcript_tag` for each step.
+- **`transcript_tag`** = the 64-byte SMP transcript MAC (§6.10) after SMP1 and
+  nothing else: `HMAC-SHA3-512(pad64(session_id), smp1_wire_bytes)`, where
+  `pad64` appends zero bytes to make 64 (`session_id` is 32 bytes, §6.4). Both
+  ends use this one value, the responder at SMP2 and the initiator at SMP3, and
+  `pq_binding_key` is derived once per run from it. Nothing later in the
+  transcript enters any key or signature (§6.10). (Before this revision the
+  text keyed the MAC with `SHA3-512(ssid)` and described a tag that moved on at
+  each step; no build has done either.)
 
-The KDF input is therefore 12 + 32 + 64 = 108 bytes.
+The KDF input is therefore 21 + 32 + 64 = 117 bytes.
 
 **SMP3 / SMP4 (hybrid):** each side verifies the previous step's ML-DSA-87
-signature **before** processing the classical fields, then signs its own output
-under `pq_binding_key`. SMP3 decapsulates to derive the same `pq_binding_key`:
+signature **before** it computes with the classical fields, then signs its own
+output under `pq_binding_key`. Each signature covers its own message (the
+version byte and the classical fields, and in SMP2 also `ct` and the public
+key) and nothing else; the run's earlier messages enter only through
+`pq_binding_key`. SMP3 decapsulates to derive the same `pq_binding_key`:
 ```
 kem_ss         = ML-KEM-1024.Decapsulate(initiator_dk, ct)
-transcript_tag = HMAC-SHA3-512(SHA3-512(ssid), smp1_wire_bytes)   // same as SMP2
+transcript_tag = HMAC-SHA3-512(pad64(session_id), smp1_wire_bytes)   // same as SMP2
 pq_binding_key = KDF_1(0x20, domain || kem_ss || transcript_tag, 32)
 ```
 The initiator MUST use the same `transcript_tag` value (over SMP1 only) at SMP3
 as the responder used at SMP2, so both derive the same `pq_binding_key`.
 
 **What the ML-DSA-87 signatures prove, and to whom.** They sign SMP steps,
-never messages (§5.8), and they authenticate each step of a run to the other
-end of that run. They are not evidence to anyone else. Each side's ML-DSA-87
-key pair is made fresh for the run and wiped after it; no long-term ML-DSA key
-exists since v3. Every signed input also begins with `pq_binding_key`, a
-secret only the two ends derive. So a third party cannot even check one of
+never messages (§5.8). To the other end of a run they show that each step came
+from whoever put the key into that run's SMP1 or SMP2, and no more: the key is
+tied to no identity (see the security argument below). They are not evidence
+to anyone else. Each side's ML-DSA-87 key pair is made fresh for the run and
+wiped after it; no long-term ML-DSA key exists since v3. Every signed input
+also carries `pq_binding_key` in front of the message, a secret only the two
+ends derive. So a third party cannot even check one of
 these signatures without that secret, and either end could have produced a
 whole run on its own. An SMP transcript is therefore no more attributable than
 the messages around it: SMP verifies the peer to you, it does not prove to
@@ -1382,13 +1478,26 @@ anyone else that the two of you ran it. Reference: `Rust/src/smp.rs`,
 `PqBundle::generate` / `generate_responder` (keys per run),
 `mldsa_sign_with_context` (the binding key in the signed input).
 
-**Security argument:** against an attacker who is **not an endpoint** of the
-OTR session, breaking the equality proof requires breaking **all three** of:
-the 3072-bit discrete logarithm (to forge the classical ZKPs), ML-KEM-1024 (to
-recover `kem_ss` and derive `pq_binding_key`), and ML-DSA-87 (to forge any
-step's signature). None alone is sufficient.
+**Security argument.** The run's ML-KEM-1024 and ML-DSA-87 keys are made
+fresh for the run and travel unsigned: the initiator's in SMP1, which nothing
+signs, the responder's in SMP2, beside the signature they are used to check.
+So they authenticate no one. They tie the four messages of one run to each
+other and to that run's SMP1, and nothing more. Whoever can rewrite SMP
+messages in flight puts its own keys into SMP1 and SMP2 and then holds both
+ends' `pq_binding_key`, without breaking ML-KEM-1024 or ML-DSA-87. (Before
+this revision this paragraph said that an attacker who is not an endpoint
+must break the 3072-bit discrete logarithm, ML-KEM-1024 and ML-DSA-87 all
+three; the last two are not needed, for the reason just given.)
 
-That does not hold against an attacker who **is** an endpoint: a man in the
+What keeps an attacker who is **not an endpoint** out of SMP is the session
+it runs in. SMP messages are TLVs inside data messages (§5), so reading or
+changing one means breaking the session's encryption, which needs X448 and
+ML-KEM-1024 both broken (§4). Inside the session, forging the equality proof
+needs the 3072-bit discrete logarithm (§6.5, §6.6). Group verification runs
+inside MLS application messages, and the same holds with the group's
+encryption in place of the session's.
+
+None of this holds against an attacker who **is** an endpoint: a man in the
 middle who completed a handshake with each of you (anyone on the path at a
 first contact, before a key is pinned; since v3, also an active quantum
 adversary against a contact you know, §10.1). It runs each SMP leg with its
@@ -1423,7 +1532,7 @@ come from the other side, and without those proofs a match proves nothing
 | Maximum attempts | 3 |
 | Session timeout | 2700 seconds (45 minutes) |
 | Retry cooldown | 30 seconds |
-| KDF rounds | 50,000 |
+| KDF rounds (Step 1b, wire `0x01`/`0x02` only; `0x04` uses Argon2id) | 50,000 |
 
 The session timeout accommodates high-latency transports (I2P) with the large
 hybrid-PQ wire overhead. On expiry or attempt-limit exhaustion, the SMP session
@@ -1432,12 +1541,20 @@ MUST abort and zeroize all secret state.
 ### 6.10 Transcript Binding
 
 Each SMP message is fed into a running HMAC-SHA3-512 transcript keyed by the
-session ID:
+session ID itself, not a hash of it:
 ```
-transcript_mac = HMAC-SHA3-512(SHA3-512(session_id)[truncated to 64], all_wire_bytes_in_order)
+pad64(session_id) = session_id || 0x00 * (64 - len(session_id))   // 32 + 32 zero bytes
+transcript_mac    = HMAC-SHA3-512(pad64(session_id), all_wire_bytes_in_order)
 ```
-The transcript binds the sequence of messages to the session, preventing
-message reordering or cross-session splicing.
+Only one value of it is used: the tag after SMP1, as `transcript_tag` in
+`pq_binding_key` (§6.7). Implementations go on feeding SMP2, SMP3 and SMP4
+into it, but no later tag enters any key or signature; a compatible
+implementation need not compute them. That one tag binds the run's
+`pq_binding_key` to its SMP1 and to the session, so a signature from one run
+or session does not verify in another. Within a run, each message is
+accepted only in its own phase and has its own field count. (Before this
+revision this section keyed the MAC with `SHA3-512(session_id)`; no build has
+done that.) Reference: `Rust/src/smp.rs`, `SmpTranscript`.
 
 ---
 
@@ -1641,6 +1758,14 @@ The fingerprints are sorted before hashing so both endpoints produce identical
 bytes; the X448 publics are ordered by role rather than by local/remote for the
 same reason.
 
+`otr_binding` is the fixed 22-byte ASCII label `"OTRv4+Voice/session/v3"`, not
+the session ID: a session ID is not guaranteed to be identical on both sides
+everywhere a call can start, and one that differs gives two roots that do not
+agree. What ties a call to its session is that every control message travels
+inside it (§9.3), the two fingerprints above, and SMP (§9.1); the fresh hybrid
+exchange gives the keys. (Until 2026-12-03 this section did not say what
+`otr_binding` was. Reference: `_otr_material` in `client/otrv4plus_voice.py`.)
+
 Directional media keys:
 
 ```
@@ -1654,9 +1779,25 @@ dir_byte = 0x01  initiator -> responder
 
 The two directions never share a key, so both counters may start at zero.
 
-Confirmation tags use `"OTRv4+Voice/Confirm/v1" || LP(call_id) || u64(epoch)`,
-producing 2 × 32 bytes, one per role. Rekey derives a new root from the old one
-under `"OTRv4+Voice/Rekey/v1"`.
+Confirmation tags, one per role:
+
+```
+tags = HKDF-SHA512(root, salt = call_id,
+                   info = "OTRv4+Voice/Confirm/v1" || LP(call_id) || u64(epoch))   // 64 bytes
+confirm_initiator = tags[0..32],  confirm_responder = tags[32..64]
+```
+
+Rekey (epoch `e` to `e + 1`) chains the new root onto the old, with the
+transcript of the new epoch:
+
+```
+ikm  = LP(old_root) || LP(x448_shared) || LP(mlkem_shared)
+salt = SHA-512("OTRv4+Voice/Salt/v3" || transcript)
+root = HKDF-SHA512(ikm, salt, info = "OTRv4+Voice/Rekey/v1" || transcript)
+```
+
+Reference: `Rust/src/voice.rs` (`derive_initial`, `derive_next`,
+`confirmations`).
 
 ### 9.5 Media Frame
 
@@ -1704,7 +1845,10 @@ on speech.
 ### 9.6 Replay, Ordering, and the Symmetric Ratchet
 
 Each epoch runs a symmetric ratchet every 500 frames (30 s at the 60 ms
-default), giving forward secrecy within an epoch. The ratchet cannot provide
+default), giving forward secrecy within an epoch:
+`K' = HKDF-SHA512(K, salt = "", info = "OTRv4+Voice/Ratchet/v1")`, 32 bytes,
+the old key dropped; a frame's sub-epoch is `counter / 500`. The counter does
+not restart at a ratchet, so the nonce never repeats under a key. The ratchet cannot provide
 post-compromise security; that comes only from a successful hybrid rekey.
 
 A sliding replay window rejects a counter already accepted. A limited number of

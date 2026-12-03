@@ -18,6 +18,40 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Maths review (2026-12-03): one open protocol weakness, the spec corrected
+  where it never matched the code, no wire change.** SMP, the ring
+  signature, the key schedule, calls, MLS and the at-rest constructions
+  were checked equation by equation, and where the spec defines a
+  derivation, against implementations written here from the spec alone
+  (docs/MATHS_REVIEW_2026-12-03.md).
+  - **Open, K1 (Medium): the responder can be wrong about who the initiator
+    is.** The DAKE2 MAC covers DAKE2 alone. An attacker who can rewrite the
+    traffic signs a profile naming its own identity and the initiator's
+    public prekey, swaps it into DAKE1 and answers with its own DAKE3: the
+    responder then holds the initiator's session under the attacker's
+    identity (it reads nothing; the responder misattributes). SMP and calls
+    between the two fail. The fix changes the wire and is not landed:
+    docs/SECURITY_ISSUES.md K1, asserted by a test that fails once fixed.
+    The audit of 2026-11-29 had marked this "Held"; corrected there.
+  - **Spec, where it never matched any build:** the AEAD's associated data
+    is `"OTRv4-DATA"`, not the ssid (§5.4; wrong since v10.10.4); the SMP
+    binding key's domain is the 21-byte `"OTRv4+SMP-PQ-BIND-v1\0"` and the
+    transcript is keyed by the session id itself (§6.7, §6.10; also
+    v10.10.4); the initiator's DH formulas (§4.4, "symmetric" swapped two);
+    the session keys from `mixed_secret` (§4.4, said only "per OTRv4");
+    SMP's `session_id` and "fingerprints" (§6.4, undefined) and its subgroup
+    check (§6.3, missing); the voice `otr_binding` (§9.4, undefined); the
+    per-message MAC key (§2.2, said none was derived).
+  - **What SMP's post-quantum layer gives**, corrected in SPEC §6.7,
+    SECURITY.md, docs/TECHNICAL.md and smp.rs: its ML-KEM and ML-DSA keys are
+    per run and unsigned, so they authenticate no one, and an attacker who
+    is not an endpoint does not have to break them; the session SMP runs in
+    keeps such an attacker out.
+  - Four new tests, each an implementation from the spec run against the
+    core: `tests/test_smp_from_spec.py` (both roles), `tests/test_dake_from_spec.py`
+    (handshake and first messages, ratchet v1 and v2),
+    `tests/test_ring_sig_from_spec.py` (RFC 8032 vectors, ring signatures
+    either way), and `smp::tests::the_pq_binding_is_what_the_spec_says`.
 - **Rust core review (2026-12-03): four fixes, no wire change.** Every Rust
   file (the core, MLS and the Opus wrapper, 23,500 lines) was linted with
   Clippy's correctness and suspicious groups and 25 stricter lints, and

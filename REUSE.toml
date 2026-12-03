@@ -67,6 +67,7 @@ path = [
     "docs/CRYPTOGRAPHER_BRIEF.md",
     "docs/SECURITY_AUDIT_2026-10-11.md",
     "docs/SECURITY_AUDIT_2026-11-29.md",
+    "docs/MATHS_REVIEW_2026-12-03.md",
     "docs/PHYSICAL_TEST_PLAN.md",
     "docs/PQC_DECISIONS.md",
     "docs/CRYPTO_SOURCE_OF_TRUTH.md",

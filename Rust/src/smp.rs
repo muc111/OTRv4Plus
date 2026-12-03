@@ -4,46 +4,54 @@
 //
 // Security model
 // ==============
-// The classical OTRv4 SMP (four-step Schnorr ZKP over a 3072-bit safe prime)
-// is preserved verbatim and remains wire-compatible with any implementation
-// that understands the PQ extension flag (SMP_VERSION_PQ = 0x02).
+// The classical OTRv4 SMP (four-step Schnorr ZKPs over the 3072-bit RFC 3526
+// safe prime, generator 2, order q = (p-1)/2) with every proof OTRv4 has
+// (wire 0x04, rc.216), and alongside it a PQ binding layer (docs/SPEC.md
+// §6.7):
 //
-// On top of the classical layer, this module adds a PQ binding layer:
+//   SMP1  Initiator makes an ML-KEM-1024 key pair and an ML-DSA-87 key pair
+//           for this run.  Sends: version || classical fields ||
+//           mlkem_ek (1568) || mldsa_pk (2592).  Nothing signs SMP1.
 //
-//   SMP1  Initiator generates ML-KEM-1024 keypair.  Sends:
-//           classical fields || PQ_FLAG=0x02 || mlkem_ek (1568 bytes)
-//           The KEM public key is hashed into the secret derivation so that
-//           Pa, Qa, Pb, Qb all commit to the PQ layer.
+//   SMP2  Responder encapsulates to mlkem_ek -> kem_ss, and derives
+//           pq_binding_key = KDF_1(PQ_BRACE_KEY, PQ_BINDING_DOMAIN || kem_ss
+//           || transcript tag after SMP1, 32).  Makes its own ML-DSA-87 key
+//           pair and signs version || classical || mlkem_ct || mldsa_pk.
+//           Sends that || mldsa_sig (4627).
 //
-//   SMP2  Responder encapsulates to the KEM key → kem_ss.
-//           Derives pq_binding_key = KDF(PQ_BRACE_KEY, kem_ss || transcript).
-//           Signs the canonical SMP2 wire body with ML-DSA-87 under pq_binding_key
-//           (as additional data in the DSA context).
-//           Sends: classical fields || mlkem_ct (1568 bytes) || mldsa_sig (4627 bytes)
+//   SMP3  Initiator decapsulates -> kem_ss, derives the same pq_binding_key
+//           (from the same SMP1-only tag), verifies SMP2's signature.
+//           Signs version || classical.  Sends that || mldsa_sig.
 //
-//   SMP3  Initiator decapsulates → kem_ss.  Derives same pq_binding_key.
-//           Verifies ML-DSA-87 over SMP2.  Signs SMP3 wire body.
-//           Sends: classical fields || mldsa_sig (4627 bytes)
+//   SMP4  Responder verifies SMP3's signature, signs version || classical,
+//           makes the final equality check; the initiator verifies SMP4's
+//           signature and makes its own.
 //
-//   SMP4  Responder verifies ML-DSA-87 over SMP3.  Signs SMP4 wire body.
-//           Final equality check exactly as OTRv4 spec.
-//           Initiator verifies ML-DSA-87 over SMP4.
-//           Sends: classical fields || mldsa_sig (4627 bytes)
+// Every signature is pure ML-DSA-87, empty FIPS 204 context, over
+// len(pq_binding_key) (4 bytes BE) || pq_binding_key || the message.
 //
-// A quantum adversary must break BOTH:
-//   - The 3072-bit discrete log (Shor) to forge ZKPs, AND
-//   - ML-KEM-1024 (to recover kem_ss and derive pq_binding_key), AND
-//   - ML-DSA-87 (to forge the per-step signatures)
-//
-// A classical adversary who breaks ML-DSA-87 or ML-KEM-1024 still faces the
-// classical ZKPs.  Neither layer alone is sufficient.
+// What the PQ layer is worth.  Its keys are fresh per run and travel
+// unsigned (the initiator's in SMP1, the responder's in SMP2), so they
+// authenticate no one: they tie a run's four messages to each other and to
+// its SMP1.  Whoever can rewrite SMP messages substitutes its own keys and
+// holds both ends' pq_binding_key without breaking ML-KEM-1024 or ML-DSA-87.
+// An attacker who is not an endpoint is kept out by the session SMP runs in
+// (its TLVs travel inside ratchet-encrypted data messages: X448 and
+// ML-KEM-1024 both have to fall); inside it, the equality proof rests on the
+// 3072-bit discrete logarithm.  Against an endpoint (a man in the middle of
+// the handshake) that can take 3072-bit discrete logarithms, SMP is only as
+// strong as the passphrase (SPEC §6.7).  An earlier version of this comment
+// said a quantum adversary had to break the discrete logarithm, ML-KEM-1024
+// and ML-DSA-87 all three; review of 2026-12-03 corrected it.
 //
 // Wire format
 // ===========
 // All messages are prefixed with a single VERSION byte:
 //   0x01 = classical SMP only (backward compat, no PQ)
 //   0x02 = hybrid PQ SMP, iterated SHAKE-256 secret stretch
-//   0x03 = hybrid PQ SMP, Argon2id secret stretch  (default since v10.13.0)
+//   0x03 = hybrid PQ SMP, Argon2id secret stretch  (v10.13.0 to rc.215)
+//   0x04 = as 0x03, SMP3 with the Pa/Qa proof and both R proofs two-base
+//          (rc.216).  The only version a build sends or accepts.
 //
 // 0x02 and 0x03 have IDENTICAL message layouts.  They differ only in
 // set_secret: 0x02 stretches the passphrase alone through 50,000 SHAKE-256
@@ -61,8 +69,9 @@
 // =============
 // All secret scalars (a2, a3, b2, b3, r*, secret) live in SecretVec with
 // ZeroizeOnDrop.  The KEM secret key and ML-DSA signing key live in
-// SecretBytes with ZeroizeOnDrop.  The pq_binding_key is a SecretBytes<32>
-// that is wiped immediately after use in each step.
+// SecretBytes with ZeroizeOnDrop.  The pq_binding_key is a SecretBytes<32>,
+// kept for the run (SMP2 to SMP4 sign and verify under it) and wiped when it
+// ends (PqBundle::wipe) or is destroyed.
 //
 // The destroy() method overwrites all secret fields and sets phase = Aborted.
 // fail_and_zeroize() calls destroy() on the third failure; before that it
@@ -296,10 +305,13 @@ pub enum SmpPhase {
 
 // ─── transcript accumulator ───────────────────────────────────────────────────
 //
-// HMAC-SHA3-512 keyed with the session_id (truncated/padded to 64 bytes).
-// Every message's wire bytes are fed in order: SMP1, SMP2, SMP3, SMP4.
-// The running HMAC tag is used as additional data in ML-DSA-87 signing so
-// that each step's signature binds to the full conversation history.
+// HMAC-SHA3-512 keyed with the session_id itself, zero-padded (or cut) to
+// 64 bytes; not a hash of it (SPEC §6.10).  Every message's wire bytes are
+// fed in order: SMP1, SMP2, SMP3, SMP4.  One tag is used: the one after
+// SMP1, which goes into pq_binding_key (derive_binding_key) on both sides.
+// The later tags enter no key or signature.  An earlier version of this
+// comment said the running tag went into every ML-DSA-87 signature; no
+// build has done that, and changing it now would change the wire.
 
 struct SmpTranscript {
     mac:       Hmac<Sha3_512>,
@@ -1060,20 +1072,19 @@ impl SmpState {
         Ok(())
     }
 
-    // ─── secret derivation ───────────────────────────────────────────────────
+    // ─── secret derivation (SPEC §6.4) ───────────────────────────────────────
     //
-    // Hybrid derivation when PQ is active:
-    //   Step 1: 50k-round SHAKE-256 iterated KDF over raw_secret.
-    //   Step 2: HMAC-SHA3-512 session + fingerprint binding.
-    //   Step 3: Mix in the ML-KEM public key (initiator's mlkem_ek) so that
-    //           Pa, Qa, Pb, Qb all commit to the PQ layer from the start.
-    //   Step 4: Reduce mod order.
+    //   Step 1: stretch the passphrase: Argon2id salted with the session id
+    //           and both identity keys (0x03, 0x04), or the legacy 50,000
+    //           rounds of SHAKE-256 (0x01, 0x02).
+    //   Step 2: HMAC-SHA3-512 keyed with SHA3-512(session_id) over both
+    //           identity keys (in byte order) and the stretched state.
+    //   Step 3: the 64-byte result as a scalar (it is below q; zero becomes 1).
     //
-    // This means a quantum adversary who recovers the classical secret scalar
-    // from Pa/Qa/Pb/Qb still cannot verify or forge without the ML-KEM key.
-    //
-    // In classical-only mode (version == SMP_VERSION_CLASSICAL) the mlkem_ek
-    // mix-in is skipped for backward compatibility.
+    // No ML-KEM material enters the scalar, on any version.  An earlier
+    // version of this comment said the initiator's ML-KEM key was mixed in
+    // and that this kept a quantum adversary who recovered the scalar from
+    // being able to use it; neither was ever true (see set_secret).
 
     // Wire version 0x02 and earlier: 50,000 rounds of SHAKE-256 over the
     // passphrase alone.
@@ -1233,7 +1244,7 @@ impl SmpState {
         let mut binding = mac.finalize().into_bytes();
         state.zeroize();
 
-        // Step 4: the binding as a scalar mod q. It is an HMAC-SHA3-512
+        // Step 3: the binding as a scalar mod q. It is an HMAC-SHA3-512
         // output -- 64 bytes, below 2^512 and so far below q (3071 bits) --
         // so "mod q" leaves it unchanged; it is padded straight into the
         // 384-byte scalar. Review F2: this went through a `num_bigint`
@@ -2310,11 +2321,18 @@ mod tests {
         }
     }
 
-    /// H1 (audit 2026-11-29): a response is accepted in one encoding only.
-    /// `d + q` used to verify exactly as `d` does (g has order q, so
-    /// g^(d+q) = g^d), and so did `d` behind 385 bytes of zero padding.
+    /// H1 (audit 2026-11-29): a response is accepted as its value below q,
+    /// in at most 384 bytes. `d + q` used to verify exactly as `d` does (g
+    /// has order q, so g^(d+q) = g^d), and so did `d` behind 385 bytes of
+    /// zero padding; both are refused. Leading zero bytes within 384 bytes
+    /// are still accepted, as the same value (`check_scalar` reads the
+    /// value): this test was called "exactly one accepted encoding" until
+    /// the maths review of 2026-12-03 found that claim one step too strong.
+    /// Nothing is gained by it: the value, and so the proof, is unchanged,
+    /// and the peer signs what it sends. Asserted below, so a change to it
+    /// is seen.
     #[test]
-    fn a_proof_response_has_exactly_one_accepted_encoding() {
+    fn a_proof_response_is_refused_above_q_or_past_384_bytes() {
         let (sid, fa, fb) = (b"sid-h1", b"fp-a", b"fp-b");
         let (mut a, _) = classical_pair();
         a.set_secret(b"same secret", sid, fa, fb);
@@ -2344,6 +2362,13 @@ mod tests {
         let mut padded = vec![0u8; SMP_SCALAR_BYTES + 1 - fields[2].len()];
         padded.extend_from_slice(&fields[2]);
         assert!(answer(&rebuild(padded)).is_err(), "a padded d verified");
+        // Residual, asserted: one leading zero byte, within 384 bytes, on the
+        // challenge (64 bytes; a response is usually the full 384 already).
+        let mut f: Vec<Vec<u8>> = fields.clone();
+        f[1] = [&[0u8][..], &fields[1][..]].concat();
+        let refs: Vec<&[u8]> = f.iter().map(|v| v.as_slice()).collect();
+        let longer = [&[m1[0]][..], &SmpState::encode_group_elems(&refs)[..]].concat();
+        assert!(answer(&longer).is_ok(), "the same challenge, one zero byte longer");
     }
 
     #[test]
@@ -2485,6 +2510,82 @@ mod tests {
         assert!(ok, "matching secret must verify (PQ hybrid)");
         assert!(a.is_verified());
         assert!(b.is_verified());
+    }
+
+    /// SPEC §6.4, §6.7 and §6.10, rebuilt from the text alone: the 1:1
+    /// session_id (ssid and 24 zero bytes), the transcript key (that
+    /// session_id zero-padded to 64 bytes, not a hash of it), the 21-byte
+    /// domain, KDF usage 0x20, and the signed input (4-byte length ||
+    /// pq_binding_key || wire bytes, pure ML-DSA-87, empty FIPS 204 context).
+    /// Review of 2026-12-03: the spec said a 12-byte domain and a
+    /// SHA3-512(ssid) transcript key, which no build has ever used; an
+    /// implementation written from it would not have interoperated.
+    #[test]
+    fn the_pq_binding_is_what_the_spec_says() {
+        let mut sid = [0u8; 32];
+        sid[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let (fp_a, fp_b) = ([0xAAu8; 57], [0xBBu8; 57]);
+        let mut a = SmpState::new(true);
+        let mut b = SmpState::new(false);
+        a.set_secret(b"spec", &sid, &fp_a, &fp_b);
+        b.set_secret(b"spec", &sid, &fp_b, &fp_a);
+        let m1 = a.generate_smp1(None).expect("smp1");
+        let m2 = b.process_smp1_generate_smp2(&m1).expect("smp2");
+
+        // transcript_tag = HMAC-SHA3-512(pad64(session_id), smp1_wire_bytes)
+        let mut pad64 = [0u8; 64];
+        pad64[..32].copy_from_slice(&sid);
+        let mut mac = <Hmac<Sha3_512> as KeyInit>::new_from_slice(&pad64).expect("key");
+        Update::update(&mut mac, &m1);
+        let tag = mac.finalize().into_bytes();
+
+        // kem_ss, as the initiator decapsulates it from SMP2's ct.
+        let (_, end) = SmpState::decode_group_elems(&m2[1..], 11).expect("decode");
+        let ct_at = 1 + end;
+        let pk_at = ct_at + MLKEM_CT_SIZE;
+        let sig_at = pk_at + MLDSA_PUB_SIZE;
+        let dk = a.pq.mlkem_sk.as_ref().expect("initiator dk").expose().to_vec();
+        let kem_ss = mlkem_decapsulate(&dk, &m2[ct_at..pk_at]).expect("decapsulate");
+
+        // pq_binding_key = KDF_1(0x20, domain || kem_ss || transcript_tag, 32)
+        let spec_key = |domain: &[u8], tag: &[u8]| {
+            let mut ikm = domain.to_vec();
+            ikm.extend_from_slice(kem_ss.expose());
+            ikm.extend_from_slice(tag);
+            kdf::kdf_1(0x20, &ikm, 32)
+        };
+        let domain = b"OTRv4+SMP-PQ-BIND-v1\x00";
+        assert_eq!(domain.len() + 32 + 64, 117, "SPEC §6.7: the KDF input is 117 bytes");
+        let binding = spec_key(domain, &tag);
+        assert_eq!(
+            binding.as_slice(),
+            b.pq.pq_binding_key.as_ref().expect("responder key").expose_slice(),
+        );
+
+        // What the spec used to say gives another key.
+        let old_tag = {
+            let mut m = <Hmac<Sha3_512> as KeyInit>::new_from_slice(&Sha3_512::digest(&sid[..8]))
+                .expect("key");
+            Update::update(&mut m, &m1);
+            m.finalize().into_bytes()
+        };
+        assert_ne!(spec_key(b"OTRv4+SMP-PQ", &old_tag), binding);
+
+        // signed_input = INT(32) || pq_binding_key || wire_bytes
+        let mut signed = 32u32.to_be_bytes().to_vec();
+        signed.extend_from_slice(&binding);
+        signed.extend_from_slice(&m2[..sig_at]);
+        assert!(crate::mldsa::raw_verify(
+            &m2[pk_at..sig_at], &signed, &m2[sig_at..sig_at + MLDSA_SIG_SIZE]));
+
+        // The initiator derives the same key from the same SMP1-only tag.
+        let m3 = a.process_smp2_generate_smp3(&m2).expect("smp3");
+        assert_eq!(
+            binding.as_slice(),
+            a.pq.pq_binding_key.as_ref().expect("initiator key").expose_slice(),
+        );
+        let m4 = b.process_smp3_generate_smp4(&m3).expect("smp4");
+        assert!(a.process_smp4(&m4).expect("final"));
     }
 
     // ── PQC_DECISIONS.md (e): SMP's ML-DSA-87 keys are made fresh for each
