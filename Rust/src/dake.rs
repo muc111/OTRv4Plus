@@ -426,10 +426,17 @@ impl DakeState {
             return Err(OtrError::TooShort { need: DAKE1_FIXED_PREFIX + 2, got: data.len() });
         }
         if data[0] != MSG_DAKE1 { return Err(OtrError::WireFormat); }
+        // Parsed into locals and written to the state only once the whole
+        // message has been checked: a refused DAKE1 (a bad profile signature,
+        // an expired profile, our own identity) leaves nothing behind. Writing
+        // the peer's keys first let an injected DAKE1 that was then refused
+        // replace the ephemeral and ML-KEM keys of a handshake in progress,
+        // next to the real peer's identity, and break it.
         let mut off = 1;
-        self.peer_eph_x448_pub.copy_from_slice(&data[off..off + X448_PUB_SIZE]);
+        let mut peer_eph = [0u8; X448_PUB_SIZE];
+        peer_eph.copy_from_slice(&data[off..off + X448_PUB_SIZE]);
         off += X448_PUB_SIZE;
-        self.peer_mlkem_ek.copy_from_slice(&data[off..off + MLKEM_EK_SIZE]);
+        let peer_ek = &data[off..off + MLKEM_EK_SIZE];
         off += MLKEM_EK_SIZE;
 
         // parse profile
@@ -447,6 +454,9 @@ impl DakeState {
 
         let peer = Self::extract_identity_from_profile(profile_slice)?;
         Self::refuse_our_own_identity(&peer, &self.our_identity_pub)?;
+        // Every check has passed: only now does the DAKE1 reach the state.
+        self.peer_eph_x448_pub = peer_eph;
+        self.peer_mlkem_ek.copy_from_slice(peer_ek);
         self.peer_identity_pub = peer;
         self.peer_profile_bytes = Some(profile_slice.to_vec());
         // The responder's transcript STARTS at the peer's DAKE1. On glare
@@ -539,11 +549,14 @@ impl DakeState {
         }
         if data[0] != MSG_DAKE2 { return Err(OtrError::WireFormat); }
 
+        // As in process_dake1: nothing of this message reaches the state
+        // until its MAC and the responder's profile have both checked out.
         let mut off = 1;
         if off + X448_PUB_SIZE > data.len() {
             return Err(OtrError::WireFormat);
         }
-        self.peer_eph_x448_pub.copy_from_slice(&data[off..off + X448_PUB_SIZE]);
+        let mut peer_eph = [0u8; X448_PUB_SIZE];
+        peer_eph.copy_from_slice(&data[off..off + X448_PUB_SIZE]);
         off += X448_PUB_SIZE;
 
         if off + MLKEM_CT_SIZE > data.len() {
@@ -576,17 +589,19 @@ impl DakeState {
         let mac_received = &data[off..];
         let message_body = &data[..off];
 
-        // ── Critical: store peer profile BEFORE deriving DH so that
-        // peer_prekey_pub() can read it.  We will reset on MAC failure.
-        self.peer_profile_bytes = Some(profile_slice.to_vec());
+        // The responder's prekey is read from the profile in hand, not from
+        // the state. (It used to be stored first so that peer_prekey_pub()
+        // could read it, and reset on a MAC failure -- but an X448 or ML-KEM
+        // error between the two returned early and left it behind.)
+        let peer_prekey = Self::prekey_from_profile(profile_slice);
 
         // ── Cryptography (initiator side) ──────────────────────
         let prekey_priv_bytes = our_prekey_priv.unwrap_or(self.our_prekey_priv.expose());
 
 
-        let dh1 = Self::x448_dh(self.our_eph_x448_priv.expose(), &self.peer_eph_x448_pub)?;
-        let dh2 = Self::x448_dh(prekey_priv_bytes, &self.peer_eph_x448_pub)?;
-        let dh3 = Self::x448_dh(self.our_eph_x448_priv.expose(), &self.peer_prekey_pub())?;
+        let dh1 = Self::x448_dh(self.our_eph_x448_priv.expose(), &peer_eph)?;
+        let dh2 = Self::x448_dh(prekey_priv_bytes, &peer_eph)?;
+        let dh3 = Self::x448_dh(self.our_eph_x448_priv.expose(), &peer_prekey)?;
         let mlkem_ss = Self::mlkem_decapsulate(self.our_mlkem_sk.expose(), &mlkem_ct)?;
         let brace_key = kdf::derive_brace_key(&[0u8; 32], &mlkem_ss);
 
@@ -612,27 +627,19 @@ impl DakeState {
         let expected_mac = kdf::hmac_sha3_512(&mac_key, message_body);
 
         if !crate::secure_mem::ct_eq(mac_received, &expected_mac) {
-            // MAC failed: clear the prematurely-stored profile so a later
-            // retry doesn't keep stale state.
-            self.peer_profile_bytes = None;
             return Err(OtrError::AeadDecrypt);
         }
 
         // A profile that fails here (signature, expiry, a degenerate or our
-        // own identity) is dropped like one whose MAC failed: nothing of a
+        // own identity) is refused like one whose MAC failed: nothing of a
         // refused DAKE2 stays behind.
-        let peer = match Self::extract_identity_from_profile(profile_slice)
+        let peer = Self::extract_identity_from_profile(profile_slice)
             .and_then(|peer| Self::refuse_our_own_identity(&peer, &self.our_identity_pub)
-                .map(|()| peer))
-        {
-            Ok(peer) => peer,
-            Err(e) => {
-                self.peer_profile_bytes = None;
-                return Err(e);
-            }
-        };
+                .map(|()| peer))?;
+        // Every check has passed: only now does the DAKE2 reach the state.
+        self.peer_eph_x448_pub = peer_eph;
+        self.peer_profile_bytes = Some(profile_slice.to_vec());
         self.peer_identity_pub = peer;
-        // peer_profile_bytes already stored before DH (line above).
         self.transcript.extend_from_slice(data);
         let session_keys = Self::derive_session_keys(&mixed_secret, &brace_key, &ssid)?;
         self.phase = DakePhase::ReceivedDake2;
@@ -689,12 +696,23 @@ impl DakeState {
 
     // ── utility functions ──────────────────────────────────────
     fn peer_prekey_pub(&self) -> [u8; X448_PUB_SIZE] {
-        if let Some(ref profile) = self.peer_profile_bytes {
-            let vc = if profile.len() > 1 { profile[1] as usize } else { 0 };
-            let hl = 2 + vc;
-            if profile.len() >= hl + 57 + 56 { let mut a = [0u8; 56]; a.copy_from_slice(&profile[hl+57..hl+57+56]); return a; }
+        match self.peer_profile_bytes {
+            Some(ref profile) => Self::prekey_from_profile(profile),
+            None => [0u8; X448_PUB_SIZE],
         }
-        [0u8; 56]
+    }
+
+    /// The X448 prekey a client profile carries, or all zeros when the
+    /// profile is too short (refused later by x448_dh: an all-zero key gives
+    /// an all-zero shared secret, which it rejects).
+    fn prekey_from_profile(profile: &[u8]) -> [u8; X448_PUB_SIZE] {
+        let vc = if profile.len() > 1 { profile[1] as usize } else { 0 };
+        let hl = 2 + vc;
+        let mut a = [0u8; X448_PUB_SIZE];
+        if let Some(prekey) = profile.get(hl + ED448_PUB_SIZE..hl + ED448_PUB_SIZE + X448_PUB_SIZE) {
+            a.copy_from_slice(prekey);
+        }
+        a
     }
 
     /// Extract the peer identity key from a client profile AND verify the
@@ -1872,5 +1890,57 @@ mod deniable_handshake_tests {
         assert!(verify_dake3(&i.s.transcript, &back, &rp, &ip).is_ok(), "good, as the ring sees it");
         assert!(matches!(i.s.process_dake3(&back), Err(OtrError::Dake(_))), "to the initiator");
         assert!(i.s.phase == DakePhase::ReceivedDake2);
+    }
+
+    /// A DAKE1 that is refused leaves the handshake in progress as it was
+    /// (review of 2026-12-03). It used to write the peer's ephemeral and
+    /// ML-KEM keys before checking the profile, so a refused DAKE1 injected
+    /// while a responder had yet to answer left that responder holding the
+    /// injector's keys beside the real initiator's identity.
+    #[test]
+    fn a_refused_dake1_changes_nothing() {
+        let (mut i, mut r) = (party(0x41, 1), party(0x52, 2));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        r.s.process_dake1(&d1).expect("process dake1");
+        let (eph, ek) = (r.s.peer_eph_x448_pub, r.s.peer_mlkem_ek);
+
+        // A third party's DAKE1 whose profile signature does not verify.
+        let mut m = party(0x63, 3);
+        let mut bad = m.s.generate_dake1(&m.profile.clone()).expect("dake1");
+        let last = bad.len() - 1;
+        bad[last] ^= 0x01;
+        assert!(r.s.process_dake1(&bad).is_err());
+        assert!(r.s.peer_eph_x448_pub == eph, "the ephemeral key was replaced");
+        assert!(r.s.peer_mlkem_ek == ek, "the ML-KEM key was replaced");
+        assert!(r.s.phase == DakePhase::ReceivedDake1);
+
+        // The real handshake still completes, to the same keys.
+        let (d2, kr) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
+        let ki = i.s.process_dake2(&d2, None).expect("process dake2");
+        let d3 = i.s.generate_dake3().expect("dake3");
+        r.s.process_dake3(&d3).expect("process dake3");
+        assert_eq!(ki.root_key.expose(), kr.root_key.expose());
+    }
+
+    /// A DAKE2 refused before its MAC is checked (here X448 refuses a
+    /// low-order ephemeral key) keeps nothing either. The profile used to be
+    /// stored before the key agreement and cleared only on a MAC or profile
+    /// failure; an error in between left the unverified profile behind.
+    #[test]
+    fn a_dake2_refused_before_its_mac_keeps_nothing() {
+        let (mut i, mut r) = (party(0x41, 1), party(0x52, 2));
+        let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
+        r.s.process_dake1(&d1).expect("process dake1");
+        let (d2, _) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
+        let eph_before = i.s.peer_eph_x448_pub;
+
+        let mut bad = d2.clone();
+        bad[1..1 + X448_PUB_SIZE].fill(0);          // a low-order point
+        assert!(i.s.process_dake2(&bad, None).is_err());
+        assert!(i.s.peer_profile_bytes.is_none(), "the unverified profile was kept");
+        assert!(i.s.peer_eph_x448_pub == eph_before, "the unverified key was kept");
+        assert!(i.s.phase == DakePhase::SentDake1);
+
+        assert!(i.s.process_dake2(&d2, None).is_ok(), "the genuine DAKE2 still works");
     }
 }

@@ -279,17 +279,24 @@ pub fn ring_sign_bytes(
     if a2.len()   != 57 { return Err("a2 must be 57 bytes"); }
 
     // ── Step 1: signing scalar a1_scalar (signer's secret) ─────────────────
-    let a1_scalar = derive_signing_scalar(seed);
+    let mut a1_scalar = derive_signing_scalar(seed);
 
     // ── Step 2: ephemeral scalar t1 (per-signature, message-bound; audit C1) ─
-    let t1 = derive_ephemeral_scalar(seed, msg);
+    let mut t1 = derive_ephemeral_scalar(seed, msg);
 
     // ── Step 3: T1 = t1·G ──────────────────────────────────────────────────
     let t1_point = EdwardsPoint::mul_by_generator(&t1);
     let t1_enc   = encode_point(&t1_point);
 
     // ── Step 4: simulate responder (c2, r2 random; T2 = r2·G + c2·A2) ──────
-    let a2_point = decode_public_key(a2).ok_or("a2 is not an acceptable Ed448 public key")?;
+    let a2_point = match decode_public_key(a2) {
+        Some(p) => p,
+        None => {
+            a1_scalar.zeroize();
+            t1.zeroize();
+            return Err("a2 is not an acceptable Ed448 public key");
+        }
+    };
 
     let c2 = random_scalar();
     let r2 = random_scalar();
@@ -307,6 +314,11 @@ pub fn ring_sign_bytes(
 
     // ── Step 7: r1 = (t1 - c1·a1_scalar) mod Q ─────────────────────────────
     let r1 = t1 - (c1 * a1_scalar);
+    // The two secrets are done with: the long-term signing scalar, and the
+    // nonce, which would give the signing scalar away together with this
+    // signature. Wiped, as their derivations wipe their own buffers.
+    a1_scalar.zeroize();
+    t1.zeroize();
 
     // ── Encode output ──────────────────────────────────────────────────────
     let c1_bytes = scalar_to_le57(&c1);

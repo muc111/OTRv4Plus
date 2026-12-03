@@ -18,6 +18,26 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Rust core review (2026-12-03): four fixes, no wire change.** Every Rust
+  file (the core, MLS and the Opus wrapper, 23,500 lines) was linted with
+  Clippy's correctness and suspicious groups and 25 stricter lints, and
+  swept for the mistakes that matter in cryptographic code: discarded
+  verification results, comparisons that leak timing, key material not
+  wiped, AES-GCM nonce reuse, randomness, unchecked length arithmetic, and
+  values overwritten unread (the scan finds the two smp.rs stores removed
+  earlier today, and nothing else).
+  - The handshake keeps nothing of a message it refuses. `process_dake1`
+    wrote the peer's ephemeral and ML-KEM keys before checking the
+    profile's signature, so a refused DAKE1 injected while a responder had
+    yet to answer broke that handshake; `process_dake2` left an unverified
+    profile behind when X448 refused a key (`Rust/src/dake.rs`).
+  - A group call's media keys are handed out once per call per epoch
+    (`Rust/mls/src/client.rs`): a second set would encrypt under the same
+    AES-GCM key and nonces. The app never asked twice
+    (`android_bridge/group_call.py` `join`); the core now refuses it.
+  - The ring signature wipes its secret scalar and nonce
+    (`Rust/src/ring_sig.rs`); the ratchet wipes the MAC key `kdf_chain`
+    returns where it does not use it (`Rust/src/ratchet.rs`).
 - **The APK did not start: "failed to load its encryption engine".** The
   rc.217 APK first published (build e9a5f345) could not import its engine:
   `otrv4+.py` imports `otrv4plus_irc_fragment` at module scope, and the APK

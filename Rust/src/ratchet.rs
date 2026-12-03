@@ -663,7 +663,11 @@ impl DoubleRatchet {
         let mut scratch_ck = self.chain_key_recv;
         let mut pending_skipped = PendingSkipped::with_capacity(skip_count);
         for n in self.msg_num_recv..header.msg_num {
-            let (mut next_ck, mut enc_key, _) = kdf_chain(&scratch_ck);
+            // The MKmac kdf_chain also returns is not needed here (the
+            // skipped store re-derives it from MKenc), but it is key material:
+            // wiped, not dropped as it is.
+            let (mut next_ck, mut enc_key, mut mkmac) = kdf_chain(&scratch_ck);
+            mkmac.zeroize();
             scratch_ck.zeroize();
             scratch_ck = next_ck;
             next_ck.zeroize();
@@ -671,7 +675,8 @@ impl DoubleRatchet {
             enc_key.zeroize();
         }
 
-        let (mut next_ck, mut enc_key, _) = kdf_chain(&scratch_ck);
+        let (mut next_ck, mut enc_key, mut mkmac) = kdf_chain(&scratch_ck);
+        mkmac.zeroize();   // re-derived from recv_enc_key once authenticated
         scratch_ck.zeroize();
 
         let recv_enc_key = enc_key;
@@ -904,14 +909,16 @@ impl DoubleRatchet {
         new_recv_chain.zeroize();
         let mut pending_skipped = PendingSkipped::with_capacity(header.msg_num);
         for n in 0..header.msg_num {
-            let (mut next, mut mk, _) = kdf_chain(&scratch_ck);
+            let (mut next, mut mk, mut mkmac) = kdf_chain(&scratch_ck);
+            mkmac.zeroize();   // key material: wiped, not dropped (see above)
             scratch_ck.zeroize();
             scratch_ck = next;
             next.zeroize();
             pending_skipped.push(n, mk);
             mk.zeroize();
         }
-        let (mut next_recv_ck, mut enc_key, _) = kdf_chain(&scratch_ck);
+        let (mut next_recv_ck, mut enc_key, mut mkmac) = kdf_chain(&scratch_ck);
+        mkmac.zeroize();   // re-derived from recv_enc_key once authenticated
         scratch_ck.zeroize();
         let mut recv_enc_key = enc_key;
 

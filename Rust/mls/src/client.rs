@@ -326,9 +326,20 @@ pub struct MlsClient {
     /// a message from it verified in that epoch, or the epoch it joined in.
     /// A leaf with no entry is known in no epoch.
     seen: HashMap<Vec<u8>, HashMap<u32, u64>>,
+    /// group -> (epoch, call ids whose media keys were handed out in it).
+    /// A group call's sending key and nonces come from (epoch, call id, our
+    /// leaf) alone and its counter starts at 0, so keys handed out twice for
+    /// one call in one epoch would encrypt different audio under the same
+    /// AES-GCM key and nonce. Refused instead (`group_voice`). Not persisted:
+    /// the app makes one call's keys once (android_bridge/group_call.py
+    /// `join`), and this is the guard for any other caller.
+    voice_issued: HashMap<Vec<u8>, (u64, Vec<Vec<u8>>)>,
     app_data: Zeroizing<Vec<u8>>,
     wiped: bool,
 }
+
+/// Calls whose keys one group can hand out within one epoch.
+const MAX_CALLS_PER_EPOCH: usize = 64;
 
 /// What our leaves say they support: the hybrid suite, and only it. It is a
 /// private code point, so it is not in OpenMLS's default list and must be
@@ -391,6 +402,7 @@ impl MlsClient {
             retired: HashMap::new(),
             retired_epochs: HashMap::new(),
             seen: HashMap::new(),
+            voice_issued: HashMap::new(),
             app_data: Zeroizing::new(Vec::new()),
             wiped: false,
         }
@@ -941,8 +953,38 @@ impl MlsClient {
         -> Result<crate::group_voice::GroupVoice>
     {
         let (root, epoch, own) = self.voice_root(group_id, call_id)?;
-        crate::group_voice::GroupVoice::new(&root[..], call_id, epoch, own)
-            .map_err(|_| MlsError::Refused("bad call id"))
+        self.voice_keys_free(group_id, call_id, epoch)?;
+        let voice = crate::group_voice::GroupVoice::new(&root[..], call_id, epoch, own)
+            .map_err(|_| MlsError::Refused("bad call id"))?;
+        self.record_voice_keys(group_id, call_id, epoch);
+        Ok(voice)
+    }
+
+    /// Whether this call's media keys for `epoch` may be handed out: refused
+    /// if they already are in use (see `voice_issued`).
+    fn voice_keys_free(&self, group_id: &[u8], call_id: &[u8], epoch: u64) -> Result<()> {
+        if let Some((at, calls)) = self.voice_issued.get(group_id) {
+            if *at == epoch {
+                if calls.iter().any(|c| c.as_slice() == call_id) {
+                    return Err(MlsError::Refused(
+                        "this call's keys are already in use in this epoch"));
+                }
+                if calls.len() >= MAX_CALLS_PER_EPOCH {
+                    return Err(MlsError::Refused("too many calls in one epoch"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Record that this call's media keys for `epoch` are now in use.
+    fn record_voice_keys(&mut self, group_id: &[u8], call_id: &[u8], epoch: u64) {
+        let entry = self.voice_issued.entry(group_id.to_vec())
+            .or_insert_with(|| (epoch, Vec::new()));
+        if entry.0 != epoch {
+            *entry = (epoch, Vec::new());
+        }
+        entry.1.push(call_id.to_vec());
     }
 
     /// Move a call's keys to the group's current epoch (after a commit).
@@ -955,7 +997,11 @@ impl MlsClient {
             return Ok(false);
         }
         let (root, epoch, own) = self.voice_root(group_id, call_id)?;
+        // If this call's keys for the new epoch are already in use elsewhere,
+        // the call stays where it was rather than share them.
+        self.voice_keys_free(group_id, call_id, epoch)?;
         voice.rekey(&root[..], epoch, own).map_err(|_| MlsError::Refused("call epoch"))?;
+        self.record_voice_keys(group_id, call_id, epoch);
         Ok(true)
     }
 
@@ -987,6 +1033,7 @@ impl MlsClient {
         self.retired.remove(group_id);           // unpublished: zeroized
         self.retired_epochs.remove(group_id);
         self.seen.remove(group_id);
+        self.voice_issued.remove(group_id);
         if let Some(mut group) = self.groups.remove(group_id) {
             let _ = group.delete(self.provider.storage());
         }
@@ -1002,6 +1049,7 @@ impl MlsClient {
         self.retired.clear();
         self.retired_epochs.clear();
         self.seen.clear();
+        self.voice_issued.clear();
         self.kp_signers.clear();
         self.app_data = Zeroizing::new(Vec::new());
         self.wiped = true;
@@ -1210,7 +1258,8 @@ impl MlsClient {
             }
         }
         Ok(Self { identity, provider, signers, kp_signers, groups, pending, retired,
-                  retired_epochs, seen, app_data, wiped: false })
+                  retired_epochs, seen, voice_issued: HashMap::new(), app_data,
+                  wiped: false })
     }
 
     /// A version-1 state (one signing key for everything) in today's shape:
@@ -1944,5 +1993,76 @@ mod f4_containment_tests {
         c.process(G, &commit).unwrap();
         ack(G, &mut again, &mut c);
         assert!(again.reveal_retired(G).unwrap().is_some());
+    }
+}
+
+#[cfg(test)]
+mod voice_key_reuse_tests {
+    //! A group call's media keys are handed out once per call per epoch
+    //! (review of 2026-12-03). The sending key and the nonces come from
+    //! (epoch, call id, our leaf) alone and the counter starts at 0, so a
+    //! second set for the same call in the same epoch would reuse AES-GCM
+    //! nonces under one key: the XOR of two frames, and the authentication
+    //! key, given away.
+    use super::*;
+    use crate::group_voice::GroupVoice;
+
+    const G: &[u8] = b"room@conference.example.i2p";
+
+    fn pair() -> (MlsClient, MlsClient) {
+        let mut a = MlsClient::new(b"alice");
+        let mut b = MlsClient::new(b"bob");
+        a.create_group(G).unwrap();
+        let commit = a.add_members(G, &[b.key_package().unwrap()]).unwrap();
+        let welcome = match a.process(G, &commit).unwrap() {
+            Event::Commit { welcome: Some(w), .. } => w,
+            other => panic!("{other:?}"),
+        };
+        b.join(&welcome).unwrap();
+        (a, b)
+    }
+
+    /// The hazard itself: two senders for one (root, call, epoch, leaf)
+    /// encrypt with the same keystream.
+    #[test]
+    fn two_sets_of_keys_for_one_call_and_epoch_share_a_keystream() {
+        let root = [7u8; 64];
+        let mut one = GroupVoice::new(&root, b"call", 3, 1).unwrap();
+        let mut two = GroupVoice::new(&root, b"call", 3, 1).unwrap();
+        let (p, q) = (b"first frame of audio", b"other frame of audio");
+        let (x, y) = (one.seal(p).unwrap(), two.seal(q).unwrap());
+        let body = 16..16 + p.len();                 // after the frame header
+        let xor: Vec<u8> = x[body.clone()].iter().zip(&y[body]).map(|(a, b)| a ^ b).collect();
+        let plain: Vec<u8> = p.iter().zip(q.iter()).map(|(a, b)| a ^ b).collect();
+        assert_eq!(xor, plain, "the ciphertexts' XOR is the plaintexts' XOR");
+    }
+
+    #[test]
+    fn a_calls_keys_are_handed_out_once_per_epoch() {
+        let (mut a, mut b) = pair();
+        let mut va = a.group_voice(G, b"call-1").expect("first");
+        assert!(matches!(a.group_voice(G, b"call-1"), Err(MlsError::Refused(_))),
+                "a second set of keys for the same call in the same epoch");
+        assert!(a.group_voice(G, b"call-2").is_ok(), "another call has other keys");
+        assert!(b.group_voice(G, b"call-1").is_ok(), "another member has other keys");
+
+        // A commit moves the call on; in the new epoch its keys are the
+        // moved call's, and are not handed out again either.
+        let commit = a.self_update(G).unwrap();
+        a.process(G, &commit).unwrap();
+        b.process(G, &commit).unwrap();
+        assert!(a.group_voice_rekey(G, b"call-1", &mut va).unwrap());
+        assert!(matches!(a.group_voice(G, b"call-1"), Err(MlsError::Refused(_))));
+        assert!(!a.group_voice_rekey(G, b"call-1", &mut va).unwrap(), "already there");
+    }
+
+    #[test]
+    fn forgetting_the_group_forgets_its_calls() {
+        let (mut a, _b) = pair();
+        let _v = a.group_voice(G, b"call").unwrap();
+        a.forget_group(G);
+        assert!(a.voice_issued.is_empty());
+        a.wipe();
+        assert!(a.voice_issued.is_empty());
     }
 }
