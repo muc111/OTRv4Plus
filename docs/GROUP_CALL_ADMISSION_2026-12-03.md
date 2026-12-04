@@ -14,11 +14,60 @@ Two reports from the owner on build `9bd015bf` (Android rc.217, desktop
    then `participant_added` twice, then a media line with `peers=0`, and kept
    capturing.
 
-The three diagnostic reports were not available in this session. What follows
-is from the code, with every defect reproduced by a test against the real Rust
-MLS and SMP (`tests/test_group_call_admission.py`), mapped to the timeline the
-owner gave. Where the timeline alone cannot say which of several paths was
-taken, this says so.
+This was first written without the diagnostic reports: from the code, with
+every defect reproduced by a test against the real Rust MLS and SMP
+(`tests/test_group_call_admission.py`), mapped to the timeline the owner gave.
+The two phones' reports arrived on 2026-12-04 (both from build `9bd015bf`,
+before this fix). They show that the two reports are one session, and that
+the second call was in a different group from the first. R3 and R4 below are
+corrected to them, and *What the phone reports show* gives the sequence. The
+desktop's report is still not available.
+
+## What the phone reports show (added 2026-12-04)
+
+Times are each phone's own clock. Identities in the reports are per-file
+labels; here they are named by device.
+
+| Time | Pixel 7 | 25028RN03Y |
+| --- | --- | --- |
+| 11:06 | 1:1 session with the desktop; joins the **old group**, invitation over OTRv4+ | the same |
+| 11:07:16 | the desktop rings and joins call A in the old group; its join is held, **unverified** | the same |
+| 11:07 | 11:07:32 joins call A anyway (R1); microphone claimed | 11:07:26 joins call A anyway (R1); microphone claimed |
+| 11:07 | 11:07:28 the other phone's join held, unverified | 11:07:33 the other phone's join held, unverified |
+| 11:07-11:09 | `peers=0`, `rx=0`, `tx=0`: nothing sent or received | the same |
+| 11:08-11:09 | the old group is deleted. **No deletion notice, removal or room destroy is recorded on either phone** (`deleted_by_creator`, `removed_us`, `muc room_destroyed`: all three are traced on this build) | the same |
+| 11:09:10 | | joins the **new group**, still in call A |
+| 11:09:32 | call A ends; its `leave` bounces off the deleted room (`gone`), and only that tells the Pixel the old group is gone (`room_gone`) | stays in call A; nothing ever tells it the old group is gone |
+| 11:09:39 | joins the new group | |
+| 11:11:31 | the desktop rings call B in the new group; the Pixel joins it and admits the desktop (`peers=1`); they talk | call B's ring and the desktop's and Pixel's joins reach it (`participant_added`, `peers=1`, `peers=2`); it cannot join, being in call A (`call_in_progress`) |
+| to 11:17:48 | call B, then ended at 11:14:42 | still in call A of the deleted group: microphone on for over ten minutes, `peers=0`, `rx=0`, `tx=0` |
+
+So in the old group neither phone held anybody verified (every join refused
+there), and in the new group everyone was verified: the 25028RN03Y admitted
+both others into its record of call B. "3/3 verified" and
+`join_refused_unverified` were about different groups. The R6 side paths
+were not needed to explain this run, and R2 did not occur in it. Neither
+phone received a single datagram in call A (`rx=0` and `rx_bad=0`; `rx_bad`
+counts datagrams refused), so the desktop was not sending to them either: it
+had most likely not admitted them. The desktop's report would confirm it.
+
+Two things in this run are not call defects and are not changed here:
+
+- **The deletion of the old group reached neither phone.** The creator's
+  Delete says it four ways: in the group before the removal
+  (`deleted_by_creator` on a member), the removal commit (`removed_us`), the
+  room's destroy (`muc room_destroyed`), and over each member's OTRv4+
+  session. None of the first three is in either report. The fourth, had it
+  come from the group's creator, would have ended the group on the
+  25028RN03Y, which it did not. The desktop's report shows which of them were
+  sent. With this fix an empty call no longer depends on it (R3; but see
+  *Open*, item 2), but a group deleted this way stays listed on the phone
+  until it next sends to the room or reconnects.
+- **`group_keys_missing` at 11:06 and 11:09** is the room's history arriving
+  during the join that accepting an invitation makes, a few milliseconds
+  before the invitation is marked as awaiting its Welcome
+  (`accept_group_invite` joins first, then `groups.accept`). The keys came
+  seconds later and the group worked. It is a false alarm.
 
 ## What "verified" means, and why the badge and the call agree
 
@@ -38,14 +87,15 @@ with the same test on the sender's current key (`on_room_body`), and the late
 admission path (`_admit_pending`) calls `members()` itself. **On one device at
 one moment they cannot disagree.** "3/3 verified" next to
 `join_refused_unverified` therefore means verification changed between the
-two moments, or the badge and the refusal were on different devices. The
-paths that remove or withhold verification without anyone typing a wrong
-passphrase are a member's leaf being replaced (R2: a re-invite, for instance
-after `group_keys_missing`, or a new device) and the side paths in R6. Which
-one ran at 11:06-11:07 is not in the timeline, and may not be in the reports
-either: verification changes were not recorded in the trace. They are now
-(`groups member_verified` with how, `member_bound`, `group_verify
-verify_stale`, `vouch_ignored`).
+two moments, the badge and the refusal were on different devices, or they
+were about different groups. The phone reports show the last: the refusals
+were in the old group, the 3/3 in the new one. The paths that remove or
+withhold verification without anyone typing a wrong passphrase are a
+member's leaf being replaced (R2: a re-invite, for instance after
+`group_keys_missing`, or a new device) and the side paths in R6. None of them
+was needed in this run. Verification changes were not recorded in the trace.
+They are now (`groups member_verified` with how, `member_bound`,
+`group_verify verify_stale`, `vouch_ignored`).
 
 ## Root causes
 
@@ -64,7 +114,8 @@ accounts became "callable". If the administrator's 1:1 sessions with them were
 SMP-verified, the administrator held them verified through the documented 1:1
 path and audio flowed between them by design; their own screens still asked
 for the group verification because they had verified nobody else. The
-timeline cannot tell which of the two applied.
+timeline could not tell which of the two applied. The phone reports point to
+the first: neither phone received a datagram in the call.
 
 Layers: call initiation was correct (needs a verified member); incoming join
 admission on verified devices held (`join_refused_unverified`); media went
@@ -81,27 +132,31 @@ audio and having their frames played, because frames are matched by name;
 ended a joined call when everyone else had left, or when nobody was ever
 admitted. The phone that answered the first call stayed joined with `peers=0`
 after the desktop (11:08:08) and the Pixel (11:09:32) hung up; the microphone
-stayed claimed (Android claims it while `in_call`). Every later ring in that
-group was then ignored: `_on_control` replaced only a call record that had not
-been joined. So the second call never rang on that phone (no start, no join in
-its report), and its `join`/`here` messages, carrying the new call id, were
-dropped. The starter of a call nobody answered stayed in it the same way.
+stayed claimed (Android claims it while `in_call`). The only other way out,
+the group being gone (`tick`), never came, because the deletion of the old
+group never reached it (above). A device takes part in one call at a time, so
+call B in the new group could not be joined while call A held it
+(`call_in_progress`). That is what the reports show. The code had a second
+way to lose a later call, not exercised in this run: within the same group,
+every later ring was ignored, because `_on_control` replaced only a call
+record that had not been joined, and its `join`/`here` messages, carrying the
+new call id, were dropped. The starter of a call nobody answered stayed in it
+the same way. With this fix, the 25028RN03Y would not have joined call A
+(R1). Had it been in an empty call, the call would have ended after 90 s.
 
-**R4 — Removals were not recorded (report 2, `peers=2` then `peers=0`).**
-The media line's `peers` is the participant count of the call the device is
-in (`active()`). The old code recorded `participant_added`, including late
-admissions of pending joiners (`via=verified_later`), but recorded nothing
-when a participant left through their `leave` message or was dropped by a
-commit (`_on_epoch`). So the report's "no participant-removal event" does not
-mean nothing was removed. One sequence consistent with the timeline: the
-desktop and the Pixel had been refused into the first call as unverified
-(11:07) and kept as pending. At 11:11:31-32 they were admitted into that same
-first call, once verified on the phone. Their `leave` messages for it then
-arrived late, or a commit dropped them, and they were removed without a
-trace. This could happen because a message waits on its sender while that
-sender's group is syncing or its own commit is pending. Either way, the
-phone was still in the first call, and its media counted on from it (R3).
-Every removal and every end is now recorded with its reason.
+**R4 — Two calls in two groups read as one (report 2, `peers=2` then
+`peers=0`).** The media line's `peers` is the participant count of the call
+the device is in (`active()`). `participant_added` counts the call whose
+message it was. The old traces named neither call. On the 25028RN03Y the two
+`participant_added` at 11:11:31-32 were the desktop's and the Pixel's joins
+of call B, in the new group, filling a record the phone had not joined. The
+media line after them was call A's, in the deleted old group, where nobody
+had been admitted. Nothing was removed. (An earlier version of this section,
+written before the reports, guessed a removal that was not recorded; the
+reports rule it out.) The old code also recorded no removal by `leave` or by
+commit. Since this fix every `group_call` trace carries an 8-character label
+of its call (`call=`) and every removal and end is recorded with its reason.
+The 10-second media line does not carry the label yet.
 
 **R5 — Media released on only two paths (report 2, the microphone).**
 `GroupCallBridge` closed the microphone, speaker and I2P session in its own
@@ -126,15 +181,15 @@ refusals).**
   not typed it yet. It took the creator's word about everyone else and could
   answer their calls.
 
-**Relationship.** The two reports share one root, R1 plus R3: **a call was
-open, from the answering side, to a device that had verified nobody in it,
-and stayed open after everyone left.** In the old group that let unverified
-newcomers sit in the administrator's call. In the new group it let the
-25028RN03Y join a call it could not take part in and keep it, which then hid
-the next call from it. R4 and R5 explain the media line and the microphone.
-R6 explains how verification shown earlier can be missing at call time
-without a wrong passphrase. This is proven at the code level; which R6 path
-ran is in the reports.
+**Relationship.** The two reports are one session, and share one root, R1
+plus R3: **a call was open, from the answering side, to a device that had
+verified nobody in it, and stayed open after everyone left.** In the old
+group that let the unverified newcomers sit in the administrator's call. On
+the 25028RN03Y the same call (call A) outlived its group, whose deletion it
+never heard of. That kept it from joining call B in the new group. R4 and R5
+explain the media line and the microphone. R6 is hardening: it explains how
+verification shown earlier can be missing at call time without a wrong
+passphrase, but the reports do not show it in this run.
 
 ## Policy, as implemented
 
@@ -270,3 +325,30 @@ on the desktop, the Pixel 7 and the 25028RN03Y:
    stays, and the microphone is released when it ends.
 7. Regression: a 1:1 call (normal and masked voice), a file, an image with
    metadata stripped and kept, voice notes (normal and masked).
+8. Delete a group on the desktop while both phones are in it, in a call: each
+   phone's report should show `deleted_by_creator`, `removed_us` or
+   `muc room_destroyed`, the group gone from its list and the call ended. If
+   none does (as on 2026-12-03), keep the desktop's report of the same
+   minutes: it shows which notices were sent.
+
+## Open, not changed here
+
+Found in the phone reports; each touches group chat or voice, so each waits
+for the owner:
+
+1. **Deletion not reaching members** (above). Needs the desktop's report
+   first; deletion behaviour is not to be changed without the owner.
+2. **A call held up by a deleted group.** If admitted peers hang up and their
+   `leave` bounces off a deleted room this device was never told about, its
+   call keeps them, so the 90 s end never starts. It ends when the device next
+   sends to the room (the bounce ends the group) or by hand. This follows from
+   item 1. Ending a call when no admitted peer has sent a datagram for some
+   time would cover it, unless that peer is paused.
+3. **The media line has no call label.** One field (`call=`, the active
+   call's label) would have made this run readable from the reports alone.
+4. **`group_keys_missing` while accepting an invitation.** A false alarm
+   (above). Marking the invitation as awaiting its Welcome before the room is
+   joined would end it.
+5. **One call per device, across groups.** An empty call in one group holds
+   the device for up to 90 s against a ring from a verified member in another
+   group. Within one group a newer call takes over at once (`_take_up`).

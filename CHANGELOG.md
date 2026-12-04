@@ -34,8 +34,10 @@ owner signed off the SMP security wording below on 2026-12-02.
     key. A member takes the creator's vouch only once it has verified the
     creator itself.
   - **Reliability:** a call with nobody else in it ends after 90 s. Before, a
-    phone kept one with `peers=0` and its microphone on, and ignored every
-    later ring. A newer call in the group takes the place of an empty one,
+    phone kept one with `peers=0` and its microphone on, even after its
+    group was deleted, and that kept it out of every later call (the two
+    phones' reports, read on 2026-12-04, show the later call was in a new
+    group). A newer call in the group takes the place of an empty one,
     even when the others' "leave" was lost to a commit. Two calls rung at
     once become one. Late messages of an ended call change nothing. The
     microphone, speaker and I2P session are released on every way a call
