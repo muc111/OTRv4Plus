@@ -618,6 +618,9 @@ class SecureGroups:
         self._epoch_listener: Optional[Callable[[str], None]] = None
         #: Further listeners for every commit (group verification).
         self._epoch_listeners: List[Callable[[str], None]] = []
+        #: Told when a group goes from this device (`on_room_destroyed`): its
+        #: call ends at once (GroupCalls).
+        self._gone_listener: Optional[Callable[[str], None]] = None
         self._pacer = RoomPacer(
             send_room, burst=self.ROOM_BURST, interval=self.ROOM_INTERVAL,
             send_volatile=send_room_volatile,
@@ -1183,6 +1186,9 @@ class SecureGroups:
     def set_epoch_listener(self, fn: Optional[Callable[[str], None]]) -> None:
         self._epoch_listener = fn
 
+    def set_gone_listener(self, fn: Optional[Callable[[str], None]]) -> None:
+        self._gone_listener = fn
+
     def add_epoch_listener(self, fn: Callable[[str], None]) -> None:
         """Another listener for every commit (the calls keep the first)."""
         if fn not in self._epoch_listeners:
@@ -1279,6 +1285,13 @@ class SecureGroups:
         """Whether we accepted an invitation to `room` and await its Welcome."""
         with self._lock:
             return room in self._awaiting_welcome
+
+    def invited_to(self, room: str) -> bool:
+        """Whether an invitation to `room` is held here (not expired, not
+        declined): its keys may still come."""
+        with self._lock:
+            self._expire()
+            return room in self._invites
 
     def pending_invites(self) -> List[Dict[str, Any]]:
         with self._lock:
@@ -2363,6 +2376,13 @@ class SecureGroups:
                 book.pop(room, None)
             self.save()
         self._emit(GroupChanged(peer=room, change="deleted"))
+        # Outside our lock: the calls take theirs, and call into us under it.
+        listener = self._gone_listener
+        if listener is not None:
+            try:
+                listener(room)
+            except Exception:
+                _TRACE.record("groups", "gone_listener_failed", "warning")
         return True
 
     def on_room_body(self, room: str, nick: str, body: str, timestamp: float = 0.0,

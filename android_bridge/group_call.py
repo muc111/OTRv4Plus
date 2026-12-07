@@ -47,13 +47,17 @@ What this module decides, and where each guarantee comes from:
     the destination it is addressed to) and every verified member drops its
     frames. Its own honest client also refuses to join.
 
-  * HOW A CALL ENDS: hung up here; its group gone; its keys unable to follow
-    the group's epoch; superseded (everyone it had moved to a newer call in
-    the same group, whose ring is taken up instead); or nobody admitted for
-    ALONE_SECONDS. Each says why in the diagnostics (`call_closed`). Messages
-    of a call that ended change nothing in the next: every one carries its
-    call id. One call per group and one active call per device: a newer call
-    is never merged into an older one.
+  * HOW A CALL ENDS: hung up here; its group gone (at once: the groups say
+    so, `_on_group_gone`); its keys unable to follow the group's epoch;
+    superseded (everyone it had moved to a newer call in the same group,
+    whose ring is taken up instead); answered elsewhere (nobody reached it,
+    and a call in another group was started or joined: `make_room_for`); or
+    nobody admitted for ALONE_SECONDS. A call nobody reaches is also probed
+    (PROBE_GAP): a room deleted without this device being told answers with
+    <gone/>, and the group and the call end then. Each says why in the
+    diagnostics (`call_closed`). Messages of a call that ended change nothing
+    in the next: every one carries its call id. One call per group and one
+    active call per device: a newer call is never merged into an older one.
   * TRANSPORT: I2P datagrams, a full mesh (each sends to each), so at most
     MAX_PARTICIPANTS. The transport is supplied by the caller
     (`send_datagram(destination, packet)`); this module never opens a
@@ -120,6 +124,16 @@ RING_SECONDS = 60.0
 #: microphone -- after everyone else had hung up, and so ignored the next
 #: ring for good. Longer than a ring, so a caller waits for answers.
 ALONE_SECONDS = 90.0
+#: A call nobody reaches for this long is DEAD (`_dead`): no participant
+#: admitted, or none of those who have not paused sending (each sends
+#: continuously unless paused). A dead call is probed (PROBE_GAP) and gives way
+#: to a call started or joined in another group (`make_room_for`).
+ORPHAN_SILENT = 20.0
+#: While a call is dead, one control message goes into its room this often. A
+#: room deleted without this device being told answers it with <gone/>, which
+#: ends the group here and so the call (device report, 2026-12-03: a phone sat
+#: in a deleted group's call, microphone on, for over ten minutes).
+PROBE_GAP = 30.0
 MAX_DEST_LEN = 1024
 MAX_CONTROL_LEN = 2048
 
@@ -158,6 +172,11 @@ class _Call:
     alone_since: float = 0.0
     #: The call's label in the diagnostics (`_tag`).
     tag: str = ""
+    #: identity -> when their last frame came, or when `_dead` first saw them
+    #: admitted (ORPHAN_SILENT).
+    heard: Dict[str, float] = field(default_factory=dict)
+    #: When the room was last probed for this call (PROBE_GAP).
+    probed_at: float = 0.0
 
 
 def mix(frames: List[bytes]) -> bytes:
@@ -190,6 +209,8 @@ class GroupCalls:
     REKEY_SECONDS = REKEY_SECONDS
     GRACE_SECONDS = GRACE_SECONDS
     ALONE_SECONDS = ALONE_SECONDS
+    ORPHAN_SILENT = ORPHAN_SILENT
+    PROBE_GAP = PROBE_GAP
 
     def __init__(self, groups: Any, *,
                  send_datagram: Callable[[str, bytes], None],
@@ -218,6 +239,10 @@ class GroupCalls:
         self._ended: Dict[str, "collections.OrderedDict[str, bool]"] = {}
         groups.set_call_handler(self._on_control)
         groups.set_epoch_listener(self._on_epoch)
+        # Told the moment a group goes from this device (`_on_group_gone`).
+        gone = getattr(groups, "set_gone_listener", None)
+        if gone is not None:
+            gone(self._on_group_gone)
 
     # -- what the user does ---------------------------------------------------
 
@@ -236,10 +261,20 @@ class GroupCalls:
             raise ValueError("group_too_large")
         verified = self._verified_ids(room)
         with self._lock:
-            if self._active is not None:
+            if self._active == room:
                 raise ValueError("call_in_progress")
             if not verified:
                 raise ValueError("no_verified_member")
+            held = self._calls.get(room)
+            if (held is not None and not held.joined and held.starter in verified
+                    and self._clock() - held.rang_at < RING_SECONDS):
+                raise ValueError("call_ringing")
+        # A call this device is in in another group ends first if nobody is
+        # in it; one with someone in it is call_in_progress.
+        self.make_room_for(room, start=True)
+        with self._lock:
+            if self._active is not None:
+                raise ValueError("call_in_progress")
             held = self._calls.get(room)
             if (held is not None and not held.joined and held.starter in verified
                     and self._clock() - held.rang_at < RING_SECONDS):
@@ -264,6 +299,9 @@ class GroupCalls:
         standing = self._standing(room)
         verified = standing[1] if standing is not None else set()
         me = self._me()
+        # A call this device is in in another group ends first if nobody is
+        # in it; one with someone in it is call_in_progress.
+        self.make_room_for(room)
         refused = keys_error = ""
         with self._lock:
             call = self._calls.get(room)
@@ -319,7 +357,8 @@ class GroupCalls:
                 self._ended_now(room, call.call_id)
         if call is None:
             return
-        if call.joined:
+        # A group gone from this device has no room left to say it in.
+        if call.joined and reason != "group_gone":
             try:
                 self._control(room, {"t": "leave", "call": call.call_id})
             except Exception as exc:
@@ -341,6 +380,49 @@ class GroupCalls:
         """The room of the call we are in, if any."""
         with self._lock:
             return self._active
+
+    def call_tag(self, room: str) -> str:
+        """[room]'s call as the diagnostics name it (`_tag`); "" if none."""
+        with self._lock:
+            call = self._calls.get(room)
+            return call.tag if call is not None else ""
+
+    def yields_to(self, room: str) -> bool:
+        """Whether a call in [room] can be started or joined without the user
+        hanging up first: no call is up, or the one up is in another group
+        and nobody reaches it there (`_dead`; it ends first,
+        `make_room_for`). False while in a call in [room] itself."""
+        with self._lock:
+            other = self._active
+            if other is None:
+                return True
+            if other == room:
+                return False
+            call = self._calls.get(other)
+            return call is None or self._gives_way(call, self._clock())
+
+    def make_room_for(self, room: str, start: bool = False) -> None:
+        """Before a call in [room] is started ([start]) or joined. A call this
+        device is in in ANOTHER group ends first if nobody reaches it there
+        (`_gives_way`), so it no longer keeps the device out of the next call
+        (device report, 2026-12-03: an empty call in one group, the next call
+        in another). Nothing is ended for a call that could not happen here
+        (`_could_take`). A call with someone in it stays:
+        ValueError("call_in_progress")."""
+        with self._lock:
+            if self._active in (None, room):
+                return
+        if not self._could_take(room, start):
+            return
+        with self._lock:
+            other = self._active
+            if other is None or other == room:
+                return
+            call = self._calls.get(other)
+            dead = call is None or self._gives_way(call, self._clock())
+        if not dead:
+            raise ValueError("call_in_progress")
+        self.hangup(other, reason="answered_elsewhere")
 
     def pause(self, on: Optional[bool] = None) -> bool:
         """Stop (or resume) sending our audio; we stay in the call and keep
@@ -465,6 +547,7 @@ class GroupCalls:
                 return False
             if who not in call.peers:
                 return False                 # not a verified participant
+            call.heard[who] = self._clock()
         self._on_audio(room, who, bytes(frame))
         return True
 
@@ -505,13 +588,46 @@ class GroupCalls:
                    and now - call.last_rekey >= self.REKEY_SECONDS)
             if due:
                 call.last_rekey = now
+            probe = (self._dead(call, now)
+                     and (bool(call.peers) or (bool(call.alone_since) and
+                                               now - call.alone_since >= self.ORPHAN_SILENT))
+                     and now - call.probed_at >= self.PROBE_GAP)
+            if probe:
+                call.probed_at = now
+            call_id, tag, peers = call.call_id, call.tag, len(call.peers)
         if due:
             try:
                 self._groups.rekey(room)
             except Exception:
                 self._emit(ErrorOccurred(peer=room, code="call_rekey_failed"))
+        with self._lock:
+            probe = probe and self._calls.get(room) is call and call.joined
+        if probe:
+            # Nobody reaches us. A room deleted without this device being told
+            # answers this with <gone/>: the group ends here
+            # (SecureGroups.on_room_rejected) and the call with it, at once
+            # (`_on_group_gone`). A live room only hears our destination again.
+            _TRACE.record("group_call", "call_probe", "info", call=tag, peers=peers)
+            try:
+                self._control(room, {"t": "here", "call": call_id,
+                                     "dest": self._local_destination()})
+            except Exception as exc:
+                _TRACE.record("group_call", "call_probe_not_sent", "warning",
+                              call=tag, error=type(exc).__name__)
 
     # -- from the group ---------------------------------------------------------
+
+    def _on_group_gone(self, room: str) -> None:
+        """[room]'s group is gone from this device: deleted by its creator,
+        its room destroyed, or found gone by a message sent to it (a probe, a
+        leave: `on_room_rejected`). Its call ends now -- and with it the
+        microphone and media (`call_ended`) -- not at the next tick and never
+        after ALONE_SECONDS; a ring or a newer call noted for it is dropped."""
+        with self._lock:
+            self._newer.pop(room, None)
+            held = room in self._calls
+        if held:
+            self.hangup(room, reason="group_gone")
 
     def _on_epoch(self, room: str) -> None:
         """A commit landed: the call moves to the new epoch's keys, and every
@@ -812,6 +928,44 @@ class GroupCalls:
                           reason=why, peers=len(call.peers), call=call.tag)
             self._emit(GroupChanged(peer=room, change="call_participant_left",
                                     detail=who[:200]))
+
+    def _dead(self, call: "_Call", now: float) -> bool:
+        """Lock held. Nobody in [call] reaches us: no participant admitted, or
+        every one who has not paused silent for ORPHAN_SILENT (participants
+        send continuously unless paused; everyone paused is a quiet call, not
+        a dead one). Silence counts from a participant's last frame
+        (`on_datagram`), or from when this first saw them admitted."""
+        for who in [w for w in call.heard if w not in call.peers]:
+            del call.heard[who]                 # left: coming back starts afresh
+        if not call.peers:
+            return True
+        live = [w for w in call.peers if w not in call.paused_peers]
+        for who in live:
+            call.heard.setdefault(who, now)
+        return bool(live) and all(now - call.heard[w] >= self.ORPHAN_SILENT for w in live)
+
+    def _could_take(self, room: str, start: bool) -> bool:
+        """Whether starting ([start]) or joining [room]'s call could go ahead
+        once nothing else is up -- the checks `start` and `join` make: to
+        start, someone here verified and no ring to answer instead; to join,
+        a fresh ring from a caller (or with a participant) held verified."""
+        verified = self._verified_ids(room)
+        with self._lock:
+            ring = self._calls.get(room)
+            fresh = (ring is not None and not ring.joined
+                     and self._clock() - ring.rang_at < RING_SECONDS)
+            if start:
+                return bool(verified) and not (fresh and ring.starter in verified)
+            return fresh and (ring.starter in verified or bool(set(ring.peers) & verified))
+
+    def _gives_way(self, call: "_Call", now: float) -> bool:
+        """Lock held. Whether [call] ends for a call in another group: nobody
+        reaches it (`_dead`) -- unless it is our own call still ringing out,
+        which is waiting for answers, not dead."""
+        if (call.starter == self._me() and not call.peers
+                and now - call.rang_at < RING_SECONDS):
+            return False
+        return self._dead(call, now)
 
     def _settle_alone(self, room: str) -> bool:
         """Our call has nobody admitted: take up a newer call rung in the

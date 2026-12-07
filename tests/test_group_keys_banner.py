@@ -42,6 +42,7 @@ def _app(groups):
     app._rooms = {ROOM: {}}
     app._knocking = set()
     app._keyless_groups = set()
+    app._keyless_said = set()
     app.canonical_peer = lambda p: str(p).lower()
     app.events = []
     app._emit = app.events.append
@@ -89,3 +90,64 @@ def test_the_banner_comes_down_when_the_group_joins():
     fn = fn[:fn.index("\n    }\n")]
     assert 'event.change in setOf("created", "joined", "synced")' in fn
     assert 'notice == GroupText.failure("group_keys_missing", room)' in fn
+
+
+class _Invited(_Groups):
+    """An invitation to the room is held: accepting it joins the room first,
+    then answers (`accept_group_invite`), so the room's history lands before
+    the Welcome is awaited."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.invited = True
+
+    def invited_to(self, room):
+        return self.invited
+
+
+def test_history_while_an_invitation_is_being_accepted_is_not_called_keyless():
+    """Device reports, 2026-12-03: "no keys for this group" at 11:06 and
+    11:09, each 4 ms before the join of an invitation being accepted
+    returned; the keys came seconds later and the group worked."""
+    app = _app(_Invited())
+    app.receive_room_message(ROOM, "bob", FRAME)
+    assert _keys_missing(app) == []
+
+
+def test_the_room_is_still_closed_to_plaintext_meanwhile():
+    """Only the warning waits: a send into the room is refused as before,
+    never plaintext into an encrypted group."""
+    app = _app(_Invited())
+    app.receive_room_message(ROOM, "bob", FRAME)
+    assert ROOM in app._keyless_groups
+
+
+def test_said_once_no_invitation_is_held_and_still_no_keys():
+    groups = _Invited()
+    app = _app(groups)
+    app.receive_room_message(ROOM, "bob", FRAME)
+    groups.invited = False             # declined, or expired
+    app.receive_room_message(ROOM, "carol", FRAME)
+    app.receive_room_message(ROOM, "dave", FRAME)
+    assert len(_keys_missing(app)) == 1
+
+
+def test_the_real_groups_say_whether_an_invitation_is_held():
+    """`SecureGroups.invited_to`: held from the invitation until it is
+    declined or expires."""
+    from android_bridge import groups as _g
+    sg = _g.SecureGroups.__new__(_g.SecureGroups)
+    import threading
+    sg._lock = threading.RLock()
+    sg._invites = {}
+    sg._awaiting_welcome = {}
+    sg._outgoing = {}
+    now = [1000.0]
+    sg._clock = lambda: now[0]
+    sg._emit = lambda ev: None
+    sg._invites[ROOM] = type("Inv", (), {"at": now[0], "peer": "alice@example.i2p",
+                                          "accepted": False})()
+    assert sg.invited_to(ROOM)
+    assert not sg.invited_to("other@conference.example.i2p")
+    now[0] += _g.INVITE_TTL + 1
+    assert not sg.invited_to(ROOM), "an expired invitation brings no keys"

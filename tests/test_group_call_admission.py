@@ -958,3 +958,553 @@ class TestTheMicrophoneIsReleased:
         text = TRACE.render()
         assert "@x.i2p" not in text and "dest-" not in text
         TRACE.clear()
+
+
+# -- 6. a group gone under a call, and calls in two groups (2026-12-07) -------------
+#
+# The two phones' reports of 2026-12-03 (docs/GROUP_CALL_ADMISSION_2026-12-03.md):
+# the old group was deleted and neither phone was told; one stayed in that
+# group's call, microphone on, and could not join the next call, rung in a new
+# group. What is pinned here: a call ends the moment its group is known gone;
+# a call nobody reaches finds out (a probe the deleted room bounces); and a call
+# nobody is in no longer keeps a device out of a call in another group.
+
+import collections                                                       # noqa: E402
+
+from android_bridge.groups import SecureGroups                           # noqa: E402
+from android_bridge.trace import TRACE                                   # noqa: E402
+
+ROOM2 = "second@conference.example.i2p"
+SILENT = getattr(GroupCalls, "ORPHAN_SILENT", 20.0)
+PROBE_GAP = getattr(GroupCalls, "PROBE_GAP", 30.0)
+
+
+class NamedRoom(T.Room):
+    """A room under its own name. Once `gone` (destroyed on the server and
+    nobody told), whatever is sent to it comes back <gone/> to the sender --
+    as the Pixel's leave did on 2026-12-03 -- and reaches nobody."""
+
+    def __init__(self, world, name):
+        super().__init__()
+        self.world, self.name = world, name
+        self.gone = False
+        self.bounced = []
+
+    def post(self, sender_jid, body):
+        if self.gone:
+            self.bounced.append(sender_jid)
+            self.world.members[sender_jid].groups.on_room_rejected(self.name, "gone")
+            return
+        super().post(sender_jid, body)
+
+    def _deliver(self, sender_jid, body):
+        self._queue = getattr(self, "_queue", collections.deque())
+        self._queue.append((sender_jid, body))
+        if getattr(self, "_busy", False):
+            return
+        self._busy = True
+        try:
+            while self._queue:
+                frm, item = self._queue.popleft()
+                nick = frm.split("@")[0]
+                for jid, m in list(self.occupants.items()):
+                    m.groups.on_room_body(self.name, nick, item, 0.0, own=(jid == frm))
+        finally:
+            self._busy = False
+
+
+class Member2(T.Member):
+    """A member whose groups post to the room each one belongs to."""
+
+    def __init__(self, world, jid, state_dir=None):
+        self.world, self.jid = world, jid
+        self.events = []
+        self.groups = SecureGroups(
+            send_room=lambda room, body: world.rooms[room].post(jid, body),
+            send_private=lambda peer, body: world.private(jid, peer, body),
+            emit=self.events.append,
+            peer_security=lambda peer: world.otr.get(frozenset((jid, peer)),
+                                                     SecurityState.PLAINTEXT),
+            state_dir=state_dir)
+        self.groups.open(jid)
+
+    def enter(self, room):
+        self.world.rooms[room].occupants[self.jid] = self
+
+
+class Rooms(T.World):
+    """Two groups' rooms, for members who are in both."""
+
+    def __init__(self):
+        super().__init__()
+        self.rooms = {ROOM: NamedRoom(self, ROOM), ROOM2: NamedRoom(self, ROOM2)}
+        self.room = self.rooms[ROOM]
+
+    def add(self, jid, state_dir=None):
+        m = Member2(self, jid, state_dir)
+        self.members[jid] = m
+        return m
+
+
+def _two_groups(n=3, apps=False):
+    """The same members in two groups, verified in both (the reported setup:
+    the old group, then a new one)."""
+    w = Rooms()
+    members = [w.add(name) for name in NAMES[:n]]
+    a = members[0]
+    for room in (ROOM, ROOM2):
+        a.enter(room)
+        a.groups.create(room)
+        for m in members[1:]:
+            w.pair(a.jid, m.jid, SecurityState.ENCRYPTED)
+            m.enter(room)
+            a.groups.invite(room, m.jid)
+            m.groups.accept(room)
+    rig = Apps(w) if apps else Phones(w).equip()
+    for room in (ROOM, ROOM2):
+        rig.ver[a.jid].start(room, bytearray(RIGHT))
+        for m in members[1:]:
+            rig.ver[m.jid].start(room, bytearray(RIGHT))
+    for room in (ROOM, ROOM2):
+        for m in members:
+            assert all(x["verified"] for x in m.groups.members(room) if not x["me"])
+    return w, rig, members
+
+
+def _talk(p, *members):
+    """One frame from each: everyone hears everyone (constant-rate audio)."""
+    for m in members:
+        m.calls.send_audio(b"\x01\x02" * 80)
+
+
+def _closed(reason):
+    return [e for e in TRACE.events() if e["component"] == "group_call"
+            and e["event"] == "call_closed" and e["fields"].get("reason") == reason]
+
+
+class TestAGroupGoneEndsItsCallAtOnce:
+
+    def test_a_deleted_group_ends_its_call_without_waiting_for_a_tick(self):
+        """Deleted by its creator, its room destroyed, or the 1:1 notice: each
+        ends the group (`on_room_destroyed`), and the call goes with it then
+        -- not at the next tick, never after ALONE_SECONDS."""
+        TRACE.clear()
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        b.calls.join(ROOM)
+        c.calls.join(ROOM)
+        c.groups.on_room_destroyed(ROOM)
+        assert c.calls.active() is None
+        assert "call_ended" in _changes(c)
+        assert _closed("group_gone")
+        assert not [e for e in TRACE.events() if e["event"] == "leave_not_sent"], (
+            "no leave is tried into a room that is gone")
+        TRACE.clear()
+
+    def test_a_message_bounced_by_the_deleted_room_ends_the_call_at_once(self):
+        """The Pixel's path on 2026-12-03: its message to the deleted room came
+        back <gone/>, which ended the group there (`room_gone`)."""
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        c.groups.on_room_rejected(ROOM, "gone")
+        assert c.calls.active() is None and "call_ended" in _changes(c)
+
+    def test_a_ring_from_a_group_that_went_is_dropped_at_once(self):
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        assert c.calls.ringing()
+        c.groups.on_room_destroyed(ROOM)
+        assert c.calls.ringing() == [] and ROOM not in c.calls._calls
+
+
+class TestACallNobodyReachesFindsOut:
+
+    def _deleted_under(self, w, *told):
+        """The room is destroyed; only [told] hear of it (their calls end, and
+        their leave can no longer reach anyone)."""
+        w.rooms[ROOM].gone = True
+        for m in told:
+            m.groups.on_room_destroyed(ROOM)
+
+    def test_participants_whose_leave_bounced_no_longer_keep_the_call_up(self):
+        """Task 2, the variant the reports point to: everyone else's leave
+        bounced off the deleted room, so this device still holds them as
+        participants and its 90 s end never starts. Their audio stops; after
+        ORPHAN_SILENT the room is probed, the probe bounces, and the group and
+        the call end here -- microphone released (`call_ended`)."""
+        TRACE.clear()
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        b.calls.join(ROOM)
+        c.calls.join(ROOM)
+        _talk(p, a, b, c)
+        p.tick(a, b, c)
+        assert _remote(c) == _others(c, a, b, c)
+        self._deleted_under(w, a, b)
+        assert _remote(c) == _others(c, a, b, c), "nothing reached the third phone"
+        ended_at = None
+        for second in range(1, 600):
+            p.clock.advance(1)
+            c.calls.tick()
+            if c.calls.active() is None:
+                ended_at = second
+                break
+        assert ended_at is not None, "the call outlived its deleted group"
+        assert ended_at <= SILENT + 2, ended_at
+        assert c.jid in w.rooms[ROOM].bounced and not c.groups.is_secure(ROOM)
+        assert _closed("group_gone") and "call_ended" in _changes(c)
+        TRACE.clear()
+
+    def test_alone_in_a_deleted_room_ends_long_before_the_alone_timeout(self):
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        a.calls.hangup(ROOM)                      # Carol is alone in it now
+        self._deleted_under(w, a, b)
+        for second in range(1, int(ALONE) + 5):
+            p.clock.advance(1)
+            c.calls.tick()
+            if c.calls.active() is None:
+                break
+        assert c.calls.active() is None
+        assert second <= SILENT + 2 < ALONE, second
+
+    def test_in_a_live_room_the_probe_is_rare_and_harmless(self):
+        """Nobody admitted, the room alive: a few "here" messages over the
+        ALONE_SECONDS, nobody is added or removed by them, and the call ends
+        as before (alone)."""
+        TRACE.clear()
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        a.calls.hangup(ROOM)
+        for _ in range(int(ALONE) + 2):
+            p.clock.advance(1)
+            c.calls.tick()
+        probes = [e for e in TRACE.events() if e["event"] == "call_probe"]
+        assert 1 <= len(probes) <= int(ALONE // PROBE_GAP) + 1, len(probes)
+        assert c.calls.active() is None and _closed("alone")
+        assert c.groups.is_secure(ROOM) and w.rooms[ROOM].bounced == []
+        TRACE.clear()
+
+    def test_a_call_that_is_heard_is_never_probed(self):
+        TRACE.clear()
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        for _ in range(int(SILENT) * 4):
+            _talk(p, a, c)
+            p.clock.advance(1)
+            p.tick(a, c)
+        assert not [e for e in TRACE.events() if e["event"] == "call_probe"]
+        assert a.calls.active() == ROOM and c.calls.active() == ROOM
+        TRACE.clear()
+
+    def test_everyone_paused_is_a_quiet_call_not_a_dead_one(self):
+        TRACE.clear()
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        _talk(p, a, c)
+        a.calls.pause(True)
+        for _ in range(int(SILENT) * 3):
+            p.clock.advance(1)
+            c.calls.tick()
+        assert not [e for e in TRACE.events() if e["event"] == "call_probe"
+                    and e["fields"].get("peers") not in (0, "0")]
+        assert c.calls.yields_to(ROOM2) is False
+        TRACE.clear()
+
+
+class TestCallsInTwoGroups:
+
+    def test_a_ring_in_another_group_is_answered_from_an_empty_call(self):
+        """The reported phone: alone in the old group's call when the next
+        call rang in the new group. It is offered, and joining it ends the
+        empty one (`answered_elsewhere`) instead of call_in_progress."""
+        TRACE.clear()
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        a.calls.hangup(ROOM)                      # Carol is alone in ROOM
+        b.calls.start(ROOM2)
+        assert [r["room"] for r in c.calls.ringing()] == [ROOM2]
+        assert c.calls.yields_to(ROOM2)
+        c.calls.join(ROOM2)
+        assert c.calls.active() == ROOM2
+        assert _closed("answered_elsewhere")
+        p.tick(b, c)
+        assert c.calls.participants(ROOM2) == [b.jid]
+        assert c.jid in b.calls.participants(ROOM2)
+        TRACE.clear()
+
+    def test_a_call_with_someone_in_it_is_not_dropped_for_another_group(self):
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        _talk(p, a, c)
+        b.calls.start(ROOM2)
+        assert not c.calls.yields_to(ROOM2)
+        with pytest.raises(ValueError, match="call_in_progress"):
+            c.calls.join(ROOM2)
+        assert c.calls.active() == ROOM and _remote(c) == [a.jid]
+        # Starting there instead: the ring up there is to be joined, and the
+        # call here is not ended for a start that cannot happen.
+        with pytest.raises(ValueError, match="call_ringing"):
+            c.calls.start(ROOM2)
+        assert c.calls.active() == ROOM
+        b.calls.hangup(ROOM2)
+        with pytest.raises(ValueError, match="call_in_progress"):
+            c.calls.start(ROOM2)
+        assert c.calls.active() == ROOM and _remote(c) == [a.jid]
+
+    def test_a_call_whose_participants_went_silent_gives_way(self):
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        _talk(p, a, c)
+        p.tick(a, c)
+        b.calls.start(ROOM2)
+        p.clock.advance(SILENT + 1)               # Alice's audio stopped
+        assert c.calls.yields_to(ROOM2)
+        c.calls.join(ROOM2)
+        assert c.calls.active() == ROOM2
+
+    def test_starting_in_another_group_ends_an_empty_call_too(self):
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        a.calls.hangup(ROOM)
+        c.calls.start(ROOM2)
+        assert c.calls.active() == ROOM2 and _closed("answered_elsewhere")
+
+    def test_a_refused_join_elsewhere_leaves_the_call_here_alone(self):
+        """Nothing is ended for a join that cannot happen: no ring in the
+        other group, or its caller not verified here."""
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        a.calls.hangup(ROOM)
+        with pytest.raises(ValueError, match="no_call"):
+            c.calls.join(ROOM2)
+        assert c.calls.active() == ROOM
+
+    def test_our_own_call_still_ringing_out_is_not_abandoned(self):
+        """Empty, but waiting for answers: a call this device just rang is
+        not given up for a ring from another group (the app's auto-join must
+        not drop it). Once its ring is over with nobody in it, it gives way."""
+        from android_bridge.group_call import RING_SECONDS
+        w, p, (a, b, c) = _two_groups()
+        c.calls.start(ROOM)
+        b.calls.start(ROOM2)
+        assert not c.calls.yields_to(ROOM2)
+        with pytest.raises(ValueError, match="call_in_progress"):
+            c.calls.join(ROOM2)
+        assert c.calls.active() == ROOM
+        p.clock.advance(RING_SECONDS + 1)
+        b.calls._calls[ROOM2].rang_at = p.clock()      # a fresh ring there
+        c.calls._calls[ROOM2].rang_at = p.clock()
+        assert c.calls.yields_to(ROOM2)
+        c.calls.join(ROOM2)
+        assert c.calls.active() == ROOM2
+
+    def test_one_call_per_group_still_holds(self):
+        """Within one group nothing changed: in a call there, a second start
+        is call_in_progress and a newer call is taken up only as before."""
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        a.calls.hangup(ROOM)
+        with pytest.raises(ValueError, match="call_in_progress"):
+            c.calls.start(ROOM)
+        assert not c.calls.yields_to(ROOM)
+
+
+class TestTheAppFollows:
+
+    def test_the_media_line_names_its_call_and_group(self):
+        """Task 3: `call` is the call's label, the same on every device in
+        it; `room` is its group, aliased in the report. The closing line still
+        names the call it closed."""
+        TRACE.clear()
+        w, apps, (a, b, c) = _two_groups(apps=True)
+        apps.bridges[a.jid].start(ROOM)
+        apps.bridges[c.jid].join(ROOM)
+        tag = c.calls.call_tag(ROOM)
+        assert tag and tag == a.calls.call_tag(ROOM)
+        apps.bridges[c.jid]._trace_media(apps.media(c), force=True)
+        apps.bridges[a.jid]._trace_media(apps.media(a), force=True)
+        lines = [e["fields"] for e in TRACE.events()
+                 if e["component"] == "group_call" and e["event"] == "media"]
+        assert [line["call"] for line in lines[-2:]] == [tag, tag]
+        assert all(line["room"].startswith("room-") for line in lines[-2:])
+        apps.bridges[c.jid].hangup()
+        apps.settle(c)
+        # Closed by the hang-up or by the release the call's end starts,
+        # whichever takes the media first: once, naming the call.
+        closing = [e["fields"] for e in TRACE.events()
+                   if e["component"] == "group_call"
+                   and e["event"] in ("call_ended", "media_closed")]
+        assert len(closing) == 1 and closing[0]["call"] == tag
+        text = TRACE.render()
+        assert ROOM not in text and "@x.i2p" not in text and "dest-" not in text
+        TRACE.clear()
+
+    def test_joining_another_groups_call_from_an_empty_one_gets_fresh_media(self):
+        w, apps, (a, b, c) = _two_groups(apps=True)
+        assert apps.bridges[a.jid].start(ROOM) == "ok"
+        assert apps.bridges[c.jid].join(ROOM) == "ok"
+        old = apps.media(c)
+        apps.bridges[a.jid].hangup()
+        apps.settle(a)
+        assert apps.bridges[b.jid].start(ROOM2) == "ok"
+        assert apps.bridges[c.jid]._free_for(ROOM2)
+        assert apps.bridges[c.jid].join(ROOM2) == "ok"
+        apps.settle(c)
+        assert c.calls.active() == ROOM2
+        assert old.closed and apps.media(c) is not old and apps.media(c).audio_running
+
+    def test_a_live_call_keeps_the_device_and_its_media(self):
+        w, apps, (a, b, c) = _two_groups(apps=True)
+        apps.bridges[a.jid].start(ROOM)
+        apps.bridges[c.jid].join(ROOM)
+        media = apps.media(c)
+        a.calls.send_audio(b"\x01\x02" * 80)
+        apps.bridges[b.jid].start(ROOM2)
+        assert not apps.bridges[c.jid]._free_for(ROOM2)
+        assert apps.bridges[c.jid].join(ROOM2) == "call_in_progress"
+        apps.settle(c)
+        assert c.calls.active() == ROOM and apps.media(c) is media and not media.closed
+
+    def test_auto_join_takes_a_ring_from_another_group_when_the_call_here_is_empty(self):
+        import time as _time
+        w, apps, (a, b, c) = _two_groups(apps=True)
+        apps.bridges[a.jid].start(ROOM)
+        apps.bridges[c.jid].join(ROOM)
+        apps.bridges[a.jid].hangup()
+        apps.settle(a)
+        apps.bridges[c.jid].auto_join = True
+        apps.bridges[b.jid].start(ROOM2)
+        deadline = _time.monotonic() + 5
+        while c.calls.active() != ROOM2 and _time.monotonic() < deadline:
+            _time.sleep(0.01)
+        assert c.calls.active() == ROOM2
+
+    def test_the_ticks_release_never_ends_or_cancels_a_call_joined_elsewhere(self):
+        """The race the old tick had: it saw the call end under it and hung up
+        from a thread -- by when the user's Join of a call in another group was
+        building its tunnel, and was cancelled (or, once joined, ended). The
+        tick now only releases media, after any join in progress, and only
+        while no call is up."""
+        import asyncio
+        import threading
+        w, apps, (a, b, c) = _two_groups(apps=True)
+        br = apps.bridges[c.jid]
+        apps.bridges[a.jid].start(ROOM)
+        br.join(ROOM)
+        apps.bridges[a.jid].hangup()
+        apps.settle(a)
+        apps.bridges[b.jid].start(ROOM2)
+        loop = asyncio.new_event_loop()
+        runner = threading.Thread(target=loop.run_forever, daemon=True)
+        runner.start()
+        try:
+            gate, building = threading.Event(), threading.Event()
+            made = br._media_factory
+
+            def slow():
+                building.set()
+                gate.wait(5)
+                return made()
+            out = []
+            real_tick = br.calls.tick
+            switched = []
+
+            def tick_while_switching():
+                # The user's Join of ROOM2 lands during this tick: the call
+                # here ends (`make_room_for`), and the new one is still
+                # building its tunnel when the tick looks again. Once.
+                if switched:
+                    return real_tick()
+                switched.append(True)
+                br._media_factory = slow
+                threading.Thread(target=lambda: out.append(br.join(ROOM2)),
+                                 daemon=True).start()
+                assert building.wait(5)
+                real_tick()
+            br.calls.tick = tick_while_switching
+            br._loop = loop
+            br._schedule_tick()
+            deadline = __import__("time").monotonic() + 5
+            while not out and __import__("time").monotonic() < deadline:
+                if building.is_set():
+                    gate.set()
+                __import__("time").sleep(0.01)
+            br.calls.tick = real_tick
+            apps.settle(c)
+            assert out == ["ok"], out
+            assert c.calls.active() == ROOM2
+            assert apps.media(c) is not None and apps.media(c).audio_running
+        finally:
+            loop.call_soon_threadsafe(loop.stop)
+            runner.join(5)
+            loop.close()
+
+
+class TestTheTerminalFollows:
+
+    def test_joining_another_groups_call_closes_the_old_media_first(self, monkeypatch):
+        """The terminal client shares the engine: joining a call in another
+        group from an empty one ends it (`make_room_for`) and closes its media
+        first. Starting audio again on the old session opened a second
+        microphone; its destination had been announced in the other group."""
+        import asyncio
+        import otrv4plus_groupcall
+        import otrv4plus_groups as OG
+
+        class TermMedia:
+            made = []
+
+            def __init__(self, **kw):
+                self.started = 0
+                self.closed = False
+                self.destination = "dest-term-%d" % len(TermMedia.made)
+                TermMedia.made.append(self)
+
+            async def open(self):
+                return None
+
+            @property
+            def audio_running(self):
+                return self.started > 0 and not self.closed
+
+            def start_audio(self, calls):
+                self.started += 1
+
+            def close(self):
+                self.closed = True
+
+        monkeypatch.setattr(otrv4plus_groupcall, "GroupCallMedia", TermMedia)
+        w, p, (a, b, c) = _two_groups()
+        a.calls.start(ROOM)
+        c.calls.join(ROOM)
+        a.calls.hangup(ROOM)                    # Carol alone in ROOM
+        b.calls.start(ROOM2)
+
+        g = OG.TermuxGroups.__new__(OG.TermuxGroups)
+        g._calls = c.calls
+        g._group_calls = lambda: g._calls
+        old = TermMedia()
+        old.start_audio(c.calls)
+        g._media = old
+        g._call_tick = None
+        printed = []
+        g._print = printed.append
+        g.host = type("Host", (), {"loop": type("Loop", (), {
+            "call_later": staticmethod(lambda delay, fn: type("H", (), {
+                "cancel": lambda self: None})())})()})()
+        asyncio.run(g._call(ROOM2, start=False))
+        assert c.calls.active() == ROOM2, printed
+        assert old.closed and old.started == 1
+        assert g._media is not old and g._media.started == 1

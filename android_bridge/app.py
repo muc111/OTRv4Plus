@@ -227,6 +227,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         self._outbox: Dict[str, List[str]] = {}
         #: Rooms carrying MLS frames that this device holds no group for.
         self._keyless_groups: set = set()
+        #: Those of them the user has been told about ("group_keys_missing").
+        self._keyless_said: set = set()
         #: peer -> rooms to invite them to once OTRv4+ with them is up.
         self._invite_after_otr: Dict[str, List[str]] = {}
         #: peer -> rooms we deleted, to tell them once a session is up

@@ -91,6 +91,9 @@ class GroupCallBridge:
         #: Tests: a callable returning an opened media object, in place of the
         #: I2P datagram session and the device's audio.
         self._media_factory = None
+        #: (room, call label) the current media was last used for: what its
+        #: lines in the diagnostics name, up to and including its closing one.
+        self._media_call: Tuple[Any, Any] = (None, None)
         #: Watchdog state for the current call (see RX_* above).
         self._seen: Dict[str, float] = {}
         self._reopens = 0
@@ -137,6 +140,7 @@ class GroupCallBridge:
                 pass
         if media is not None:
             self._trace_media(media, "call_ended", force=True)
+            self._media_call = (None, None)
             try:
                 media.close()
             except Exception:
@@ -147,7 +151,10 @@ class GroupCallBridge:
         """Every 10 s while in a call, and at its end: which leg is silent.
         Counters and device names only -- no destination, no identity.
         `peers` is the participants admitted to the call we are in now (0 when
-        we are in none); `reason` says why media is being closed."""
+        we are in none); `reason` says why media is being closed. `call` is
+        the call's label (the same on every device in it) and `room` its group
+        (aliased in the report): device report, 2026-12-03, where one phone's
+        lines for a call in a deleted group read as the next call's."""
         now = time.monotonic()
         if not force and now - self._traced_at < 10.0:
             return
@@ -158,6 +165,10 @@ class GroupCallBridge:
             info["peers"] = len(self.calls.participants(room)) if room else 0
             info["in_call"] = room is not None
             info["paused"] = bool(self.calls.paused)
+            if room is not None:
+                tag = getattr(self.calls, "call_tag", None)
+                self._media_call = (room, tag(room) if tag is not None else None)
+            info["room"], info["call"] = self._media_call
             if reason:
                 info["reason"] = reason
             _TRACE.record("group_call", event, "info", **info)
@@ -208,7 +219,7 @@ class GroupCallBridge:
             # no call at all (device report, 2026-12-03).
             self._release_media_soon("call_ended")
         if (isinstance(ev, GroupChanged) and ev.change == "call_ringing"
-                and self.calls.active() is None
+                and self._free_for(ev.peer)
                 and self._verified(ev.peer, ev.detail or "")):
             if self.auto_join:
                 # Joined in the background: the open can take a minute on I2P.
@@ -222,6 +233,13 @@ class GroupCallBridge:
                 # closed again if nobody does.
                 threading.Thread(target=self._prewarm, name="group-call-prewarm",
                                  daemon=True).start()
+
+    def _free_for(self, room: str) -> bool:
+        """Whether a call in [room] can be joined now: none is up, or the one
+        up is in another group with nobody reaching it (GroupCalls.yields_to;
+        it ends when this one is joined)."""
+        yields = getattr(self.calls, "yields_to", None)
+        return yields(room) if yields is not None else self.calls.active() is None
 
     def _prewarm(self) -> None:
         try:
@@ -340,6 +358,18 @@ class GroupCallBridge:
             self._emit_out(ErrorOccurred(peer=room, code="group_too_large"))
             return "group_too_large"
         with self._go_lock:
+            other = self.calls.active()
+            make_room = getattr(self.calls, "make_room_for", None)
+            if other is not None and other != room and make_room is not None:
+                try:
+                    # In a call in another group that nobody reaches: it ends
+                    # first, and its media with it -- a session announced in
+                    # one group is never carried into another group's call.
+                    make_room(room, start=start)
+                except ValueError:
+                    pass                # someone is in it: the start/join says so
+                else:
+                    self._release_media("answered_elsewhere")
             with self._lock:
                 gen = self._gen
             try:
@@ -398,6 +428,7 @@ class GroupCallBridge:
                 pass
         if media is not None:
             self._trace_media(media, "media_closed", force=True, reason=reason)
+            self._media_call = (None, None)
             try:
                 media.close()
             except Exception as exc:
@@ -478,9 +509,9 @@ class GroupCallBridge:
                 # The call ended underneath us (its group is gone from this
                 # device: GroupCalls.tick). Close the microphone and speaker
                 # too -- off this loop, because closing joins the audio
-                # threads. hangup() is idempotent with a user's own.
-                threading.Thread(target=self.hangup, daemon=True,
-                                 name="group-call-ended").start()
+                # threads. Never a hang-up here: by the time it ran, a call
+                # joined in another group could be the active one.
+                self._release_media_soon("call_ended")
                 return
             media = self._media
             if media is not None:

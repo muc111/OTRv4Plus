@@ -18,6 +18,37 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls end when their group is gone, a call nobody is in gives way
+  to one in another group, and the media line names its call (2026-12-07;
+  the two phones' reports of 2026-12-03).**
+  docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - A group gone from the device ends its call at once, microphone and
+    media released. "Gone" means deleted, its room destroyed, or a message
+    to it bounced with <gone/>. The call no longer waits for the next tick,
+    and never for the 90 s alone timeout.
+  - A call nobody reaches sends one control message into its room every
+    30 s. "Nobody reaches" means nobody admitted, or no unpaused participant
+    heard for 20 s. A room deleted without this device being told answers
+    <gone/>, and the group and the call end then. Before, a phone whose
+    others' "leave" bounced off the deleted room kept the call, and its
+    microphone, for good.
+  - A call nobody reaches no longer keeps the device out of a call in
+    another group. Answering, auto-joining or starting a call there ends
+    the dead one (`answered_elsewhere`) and opens fresh media. The terminal
+    client does the same. A call with someone in it, or one this device is
+    still ringing out, still says call_in_progress.
+  - When a call ends under the app's tick, the tick no longer starts a
+    hang-up from a thread. That hang-up could cancel or end a call just
+    joined in another group. The tick now releases media, and only while
+    no call is up.
+  - The 10 s media line says which call it is about (`call=`, the same
+    label on every device) and which group (`room=`, aliased), up to and
+    including its closing line.
+  - "No keys for this group" is no longer shown while an invitation to the
+    room is being accepted. The room's history arrives just before the
+    Welcome is awaited. The room stays closed to plaintext meanwhile.
+  - No Rust, wire or crypto change. One existing source check was changed
+    (the tick's release, above); otherwise only assertions were added.
 - **Group calls: unverified members can no longer answer, and a call no
   longer outlives its participants (2026-12-03; device reports, desktop +
   Pixel 7 + 25028RN03Y).** docs/GROUP_CALL_ADMISSION_2026-12-03.md.

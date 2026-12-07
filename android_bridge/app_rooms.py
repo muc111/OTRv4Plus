@@ -216,6 +216,7 @@ class RoomChatMixin:
             # A group this device holds now: any earlier "no keys" verdict
             # was history that arrived before the keys did.
             self._keyless_groups.discard(room)
+            self._keyless_said.discard(room)
         if secure and body.startswith(self.ENTRY_REQUEST_PREFIX):
             self._entry_requested(room, body, timestamp, own, item)
             return
@@ -247,9 +248,22 @@ class RoomChatMixin:
             # pending.
             if groups is None or not groups.is_open or groups.awaiting_welcome(room):
                 return
-            if room not in self._keyless_groups:
-                self._keyless_groups.add(room)
-                self._emit(ErrorOccurred(peer=room, code="group_keys_missing"))
+            # Marked at once, whatever is said: nothing goes into this room
+            # as plaintext (`send_user_text`).
+            self._keyless_groups.add(room)
+            if room in self._keyless_said:
+                return
+            invited = getattr(groups, "invited_to", None)
+            if invited is not None and invited(room):
+                # Accepting an invitation joins the room BEFORE it answers it
+                # (`accept_group_invite`), so the room's history lands a few
+                # milliseconds before the Welcome is awaited (device reports,
+                # 2026-12-03: "no keys" at every accepted invitation). The
+                # keys are on their way; said only if a message still finds
+                # none once no invitation is held.
+                return
+            self._keyless_said.add(room)
+            self._emit(ErrorOccurred(peer=room, code="group_keys_missing"))
             return
         if own:
             return

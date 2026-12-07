@@ -329,7 +329,12 @@ class TestHangUp:
         from android_bridge.group_call_bridge import GroupCallBridge
         body = inspect.getsource(GroupCallBridge._schedule_tick)
         assert "was is not None and self.calls.active() is None" in body
-        assert "target=self.hangup" in body
+        # Released, not hung up (2026-12-07): a hang-up started from the tick
+        # could end -- or cancel -- a call being joined in another group by
+        # then. The release closes media only while no call is up, after any
+        # start/join in progress (test_group_call_admission, the tick race).
+        assert "self._release_media_soon(" in body
+        assert "target=self.hangup" not in body
 
     def test_the_terminal_hangup_ends_a_call_whose_group_is_gone(self):
         """Terminal: /hangup walked groups.rooms(), which no longer holds a

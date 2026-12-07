@@ -756,6 +756,18 @@ class TermuxGroups:
             self._print("[group call] this group has more than %d members: "
                         "large groups are text only" % calls.MAX_PARTICIPANTS)
             return
+        active = calls.active()
+        if active is not None and active != room:
+            try:
+                # A call up in another group that nobody reaches ends first,
+                # and its media with it: a session announced in one group is
+                # never carried into another's call, nor its audio started
+                # twice (GroupCalls.make_room_for).
+                calls.make_room_for(room, start=start)
+            except ValueError:
+                pass                # someone is in it: the start/join says so
+            if calls.active() is None:
+                self._close_media()
         if self._media is None:
             self._print("[group call] building an I2P datagram tunnel "
                         "(this can take a minute)...")

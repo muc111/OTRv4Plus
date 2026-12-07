@@ -331,24 +331,43 @@ on the desktop, the Pixel 7 and the 25028RN03Y:
    none does (as on 2026-12-03), keep the desktop's report of the same
    minutes: it shows which notices were sent.
 
-## Open, not changed here
+## Found in the phone reports, and what became of it (2026-12-07)
 
-Found in the phone reports; each touches group chat or voice, so each waits
-for the owner:
+Each touches group chat or voice, so each waited for the owner (owner's go-ahead,
+2026-12-07):
 
-1. **Deletion not reaching members** (above). Needs the desktop's report
-   first; deletion behaviour is not to be changed without the owner.
-2. **A call held up by a deleted group.** If admitted peers hang up and their
-   `leave` bounces off a deleted room this device was never told about, its
-   call keeps them, so the 90 s end never starts. It ends when the device next
-   sends to the room (the bounce ends the group) or by hand. This follows from
-   item 1. Ending a call when no admitted peer has sent a datagram for some
-   time would cover it, unless that peer is paused.
-3. **The media line has no call label.** One field (`call=`, the active
-   call's label) would have made this run readable from the reports alone.
-4. **`group_keys_missing` while accepting an invitation.** A false alarm
-   (above). Marking the invitation as awaiting its Welcome before the room is
-   joined would end it.
-5. **One call per device, across groups.** An empty call in one group holds
-   the device for up to 90 s against a ring from a verified member in another
-   group. Within one group a newer call takes over at once (`_take_up`).
+1. **Deletion not reaching members** (above). Investigated: the room's
+   destroy presence never reaches the transport once a room has been joined
+   through slixmpp's MUC plugin (it marks the room `ignore_updates`, and the
+   core presence events, which the transport listens on, then skip every
+   later presence from that room). The fix is held for the owner's review
+   before it is committed. Deletion behaviour itself is not changed.
+2. **A call held up by a deleted group.** Done. A call nobody reaches is
+   probed: no participant admitted, or none of those who have not paused
+   heard for `ORPHAN_SILENT` (20 s). It then sends one "here" into its room
+   every `PROBE_GAP` (30 s). A deleted room answers `<gone/>`; the group
+   ends (`on_room_rejected`), and the call ends at once with it
+   (`SecureGroups.set_gone_listener` -> `GroupCalls._on_group_gone`,
+   microphone released). A live room only hears the destination again.
+3. **The media line has no call label.** Done. `call=` (the call's label,
+   the same on every device) and `room=` (aliased per report) are on every
+   media line, the closing one included.
+4. **`group_keys_missing` while accepting an invitation.** Done. While an
+   invitation to the room is held (`SecureGroups.invited_to`), the warning
+   is not raised. It is raised once the invitation has been declined or has
+   expired and a message still finds no keys. The room is still marked
+   keyless at once, so nothing is sent into it as plaintext. The accept
+   order is unchanged.
+5. **One call per device, across groups.** Done. A call nobody reaches (as
+   in 2) ends when a call in another group is joined or started
+   (`make_room_for`, reason `answered_elsewhere`). The phone's auto-join
+   takes such a ring (`yields_to`), and fresh media is opened for the new
+   call. A call with someone in it, or one this device is still ringing out
+   (waiting for answers), is still `call_in_progress`. The app's
+   tick no longer hangs up from a thread when a call ends under it; that
+   could cancel or end a call just joined in another group. It releases
+   media, after any join in progress, and only while no call is up.
+
+Tests: `tests/test_group_call_admission.py` sections 6 (real MLS, two
+groups, a room that bounces once deleted, the app's tick on a real event
+loop) and `tests/test_group_keys_banner.py`.
