@@ -486,6 +486,11 @@ internal fun GroupVerifyAndCallBar(model: ChatViewModel, jid: String) {
                              style = MaterialTheme.typography.bodySmall,
                              color = MaterialTheme.colorScheme.error)
                     }
+                    if (callState.reconnecting) {
+                        Text(org.otrv4plus.android.bridge.CALL_RECONNECTING_TEXT,
+                             style = MaterialTheme.typography.bodySmall,
+                             color = MaterialTheme.colorScheme.error)
+                    }
                 }
                 callState.ringingFrom.isNotEmpty() -> {
                     Text("${callState.ringingFrom} is calling the group",

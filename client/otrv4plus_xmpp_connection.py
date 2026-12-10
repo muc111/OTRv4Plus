@@ -457,6 +457,14 @@ class ConnectionMixin:
         # Our stream is what went away. Every peer will look unavailable for
         # the duration, and none of them has actually gone anywhere.
         self._clear_peer_gone("our transport dropped")
+        # A group call stays up and says it is reconnecting; it is joined
+        # again when its room is (TermuxGroups.connection_lost).
+        lost = getattr(getattr(self, "_groups", None), "connection_lost", None)
+        if lost is not None:
+            try:
+                lost()
+            except Exception:
+                pass
         self._schedule_reconnect("disconnect")
 
     def _on_connection_failed(self, event):

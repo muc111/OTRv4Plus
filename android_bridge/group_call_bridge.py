@@ -123,6 +123,13 @@ class GroupCallBridge:
     def pause(self) -> bool:
         return self.calls.pause()
 
+    def connection_lost(self) -> None:
+        """Our stream to the server dropped (OtrApp.forget_rooms): the call
+        says it is reconnecting and waits for its room (GroupCalls). The
+        watchdog spends no rebuild meanwhile: a new destination could not be
+        announced, and a dead network is not a dead path."""
+        self.calls.connection_lost()
+
     def hangup(self) -> None:
         with self._lock:
             self._gen += 1
@@ -189,7 +196,17 @@ class GroupCallBridge:
             # here (GroupCalls.join). Said so a screen can tell the user why.
             "ringing_unverified": unverified[0]["from"] if unverified and not ringing else "",
             "mic_silent": active == room and self._mic_silent(),
+            # Our connection to the server is gone and the call waits for it
+            # (GroupCalls.connection_lost): the screens say so.
+            "reconnecting": active == room and self._offline(room),
         }
+
+    def _offline(self, room: str) -> bool:
+        offline = getattr(self.calls, "offline", None)
+        try:
+            return bool(offline(room)) if offline is not None else False
+        except Exception:
+            return False
 
     def _mic_silent(self) -> bool:
         """Our microphone is sending only silence (muted outside the app?)
@@ -218,6 +235,8 @@ class GroupCallBridge:
             # tick happened to see the call go: a phone kept capturing with
             # no call at all (device report, 2026-12-03).
             self._release_media_soon("call_ended")
+        if isinstance(ev, GroupChanged) and ev.change == "call_reconnected":
+            self._after_reconnect(ev.peer)
         if (isinstance(ev, GroupChanged) and ev.change == "call_ringing"
                 and self._free_for(ev.peer)
                 and self._verified(ev.peer, ev.detail or "")):
@@ -306,17 +325,34 @@ class GroupCallBridge:
             _TRACE.record("group_call", "mic_silent", "warning")
         if self._reopening:
             return
+        if self._offline(room):
+            # Our connection is gone: the silence is ours, not the path's,
+            # and a new destination could not be announced. Nothing is
+            # spent until the room is back (`_after_reconnect`).
+            return
         now = time.monotonic()
         silent = self.silent_participants(room, media, now)
         if not silent or self._reopens >= MAX_REOPENS:
             return
         if self._reopened_at and now - self._reopened_at < REOPEN_GAP:
             return
-        self._reopening = True
-        self._reopens += 1
-        self._reopened_at = now
-        _TRACE.record("group_call", "receive_stalled", "warning",
-                      silent=len(silent), attempt=self._reopens)
+        self._rebuild(media, room, stalled=len(silent))
+
+    def _rebuild(self, media: Any, room: str, stalled: int = 0) -> None:
+        """A new datagram session (new tunnels, new destination) in place of
+        [media]'s, announced to the call once up. One at a time. [stalled]:
+        how many participants the watchdog found silent -- such a rebuild is
+        one of its MAX_REOPENS; 0 for one after a reconnect."""
+        with self._lock:
+            if self._reopening:
+                return
+            self._reopening = True
+            if stalled:
+                self._reopens += 1
+                self._reopened_at = time.monotonic()
+        if stalled:
+            _TRACE.record("group_call", "receive_stalled", "warning",
+                          silent=stalled, attempt=self._reopens)
         loop = self._loop
 
         async def rebuild():
@@ -344,6 +380,35 @@ class GroupCallBridge:
             asyncio.run_coroutine_threadsafe(rebuild(), loop)
         else:
             self._reopening = False
+
+    def _after_reconnect(self, room: str) -> None:
+        """Back in [room] after our stream dropped (GroupCalls.room_back has
+        joined the call again). The outage spent none of the watchdog's
+        rebuilds, and everyone's silence is counted afresh. If nobody's audio
+        is arriving, the media session is rebuilt now rather than RX_SILENT
+        from now: after a network change the others' routers still hold
+        routes to our old tunnels, and a new destination replaces them (the
+        watchdog's reasoning, above). Not counted against MAX_REOPENS."""
+        media = self._media
+        if media is None or self.calls.active() != room:
+            return
+        now = time.monotonic()
+        with self._lock:
+            self._reopens = 0
+            self._reopened_at = 0.0
+            for who in list(self._seen):
+                self._seen[who] = now
+        paused = set(self.calls.paused_peers(room))
+        live = [w for w in self.calls.participants(room) if w not in paused]
+        try:
+            silent = bool(live) and all(now - media.last_heard(w) >= RX_SILENT
+                                        for w in live)
+        except Exception:
+            silent = False
+        _TRACE.record("group_call", "back_in_call", "info", peers=len(live),
+                      rebuild=silent)
+        if silent:
+            self._rebuild(media, room)
 
     def _verified(self, room: str, who: str) -> bool:
         try:

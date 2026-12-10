@@ -474,6 +474,7 @@ class DesktopCore(private val engine: Engine) : OtrCore {
             participants = (v["participants"] as? JsonArray).orEmpty().map { it.asStr() },
             ringingFrom = v.str("ringing_from"),
             micSilent = v["mic_silent"].flag(),
+            reconnecting = v["reconnecting"].flag(),
         )
     }
 

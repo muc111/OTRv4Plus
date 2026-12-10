@@ -463,7 +463,9 @@ class TermuxGroups:
                               "verify_started", "verify_running", "verify_progress",
                               "verify_finished", "member_verify_failed",
                               "group_verified", "call_paused", "call_resumed",
-                              "replaced", "call_ringing_unverified", "verify_stale"):
+                              "replaced", "call_ringing_unverified", "verify_stale",
+                              "call_reconnecting", "call_reconnected",
+                              "call_connection_lost"):
                 p("[group %s] %s%s%s" % (ev.peer[:64], change, detail, epoch))
             if change == "joined":
                 self._flush_prejoin(ev.peer)
@@ -517,6 +519,15 @@ class TermuxGroups:
                   "/pause again to talk" % ev.peer[:64])
             elif change == "call_resumed":
                 p("[group call %s] talking again" % ev.peer[:64])
+            elif change == "call_reconnecting":
+                p("[group call %s] connection to the server lost: reconnecting. "
+                  "The call stays up; it ends if nothing comes back within %d s."
+                  % (ev.peer[:64], int(getattr(self._calls, "RECONNECT_GRACE", 120))))
+            elif change == "call_reconnected":
+                p("[group call %s] reconnected: back in the call" % ev.peer[:64])
+            elif change == "call_connection_lost":
+                p("[group call %s] the connection did not come back and nobody "
+                  "could be heard: the call ended" % ev.peer[:64])
             elif change == "verify_started":
                 if (ev.detail or "") != self.groups.account:
                     self._ask("verify", ev.peer)
@@ -745,6 +756,13 @@ class TermuxGroups:
                 emit=self._on_event, clock=self._clock)
         return self._calls
 
+    def connection_lost(self) -> None:
+        """Our stream to the server dropped: a group call says it is
+        reconnecting and is joined again when its room is
+        (GroupCalls.connection_lost, room_back)."""
+        if self._calls is not None:
+            self._calls.connection_lost()
+
     async def _call(self, room: str, *, start: bool) -> None:
         # Terminal-only (microphone, speaker, its own SAM session); loaded by
         # name so the APK, which ships this module but has no terminal
@@ -846,8 +864,8 @@ class TermuxGroups:
                             "is ringing: /group answer %s" % newer[0]["room"].split("@", 1)[0])
                 self._close_media()
             else:
-                self._print("[group call] the call ended (its group is gone, or "
-                            "nobody else is in it).")
+                self._print("[group call] the call ended (its group is gone, "
+                            "nobody else is in it, or the connection was lost).")
                 self._hangup()
             return
         self._warn_mic_silent()

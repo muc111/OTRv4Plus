@@ -968,7 +968,14 @@ data class GroupCallState(
     /** In the call, not paused, and our microphone has sent only silence
      *  for a few seconds: muted outside the app (otrv4plus_groupcall). */
     val micSilent: Boolean = false,
+    /** In the call, and our connection to the server is gone: the call
+     *  waits for it to come back (GroupCalls.connection_lost). */
+    val reconnecting: Boolean = false,
 )
+
+/** What the call screens say when [GroupCallState.reconnecting]. */
+const val CALL_RECONNECTING_TEXT = "Connection lost: reconnecting. You stay in the call; it " +
+    "ends if the connection is not back within 2 minutes and nobody can be heard."
 
 /** What the call screens say when [GroupCallState.micSilent]. */
 const val MIC_SILENT_TEXT = "Your microphone is sending silence, so nobody hears you. It may " +

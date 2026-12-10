@@ -95,6 +95,11 @@ fun GroupBar(model: AppModel, room: String) {
                            color = MaterialTheme.colorScheme.error,
                            style = MaterialTheme.typography.bodySmall)
                   }
+                  if (call.reconnecting) {
+                      Text(org.otrv4plus.android.bridge.CALL_RECONNECTING_TEXT,
+                           color = MaterialTheme.colorScheme.error,
+                           style = MaterialTheme.typography.bodySmall)
+                  }
                 }
                 call.ringingFrom.isNotEmpty() -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Call, null)

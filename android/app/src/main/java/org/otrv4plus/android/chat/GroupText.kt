@@ -211,6 +211,10 @@ object GroupText {
         "call_ringing_unverified" -> "${event.detail} is calling the group ${event.room}, " +
             "but is not verified on this device, so you cannot join. Verify the group " +
             "(the creator's passphrase) first."
+        // 2026-12-10: our connection dropped mid-call and stayed away for two
+        // minutes with nobody heard (GroupCalls.RECONNECT_GRACE).
+        "call_connection_lost" -> "The call in ${event.room} ended: the connection to the " +
+            "server was lost for over 2 minutes and nobody could be heard."
         "verify_stale" -> "${event.detail}'s key in ${event.room} changed while they were " +
             "being verified (invited again, or a new device): not verified. Verify again."
         "held" -> "${event.room} is still syncing: your messages wait until the " +

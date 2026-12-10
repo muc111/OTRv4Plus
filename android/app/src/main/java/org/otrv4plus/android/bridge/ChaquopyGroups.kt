@@ -87,6 +87,7 @@ internal class ChaquopyGroups(private val handles: BridgeHandles) : SecureGroups
             participants = people,
             ringingFrom = entry(value, "ringing_from"),
             micSilent = flag(value, "mic_silent"),
+            reconnecting = flag(value, "reconnecting"),
         )
     }
 

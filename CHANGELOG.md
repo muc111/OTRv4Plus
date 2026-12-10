@@ -18,6 +18,36 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: a device whose own connection drops says so, and rejoins
+  when it is back (2026-12-10; three devices' reports).**
+  docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - The 25028RN03Y lost its Wi-Fi mid-call. Its server link went quiet, audio
+    stopped arriving, and the call stayed up saying nothing until it was hung
+    up. Its leave never reached the others.
+  - Now, when the stream to the server drops during a call, the call bar says
+    "Connection lost: reconnecting" (Android, desktop; a line in the
+    terminal). The call stays up, because its audio does not pass through
+    the server.
+  - While away, nothing is tried in the group's room: no probe, no forced
+    rekey. The media watchdog spends none of its two rebuilds.
+  - When the room is joined again, the device joins the call again. Each
+    participant takes its destination again and answers with its own, so a
+    participant that rebuilt its media meanwhile is reached again. If nobody's
+    audio is arriving, the app also rebuilds its media session at once. This
+    rebuild is not counted against the watchdog's.
+  - A hang-up while away ends the call at once. Its leave goes when the room
+    is back.
+  - Away for 2 minutes with nobody heard, the call ends (`connection_lost`),
+    with a notice saying so.
+  - No Rust, wire or crypto change: the rejoin is the existing "join"
+    message.
+  - Not changed, and why: the report also showed a joining phone (the Pixel)
+    receiving almost nothing for its first ~25 s. Read closely, its session
+    was a pre-built one about 11 minutes old, not a new one. It carried audio
+    both ways for about 2 s, then went silent both ways until the watchdog
+    rebuilt it 22 s later. Holding back the announcement until the session
+    is reachable would not have changed that, and the 1:1 call has no such
+    check either. That fix was not made.
 - **Group calls end when their group is gone, a call nobody is in gives way
   to one in another group, and the media line names its call (2026-12-07;
   the two phones' reports of 2026-12-03).**

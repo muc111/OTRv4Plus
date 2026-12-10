@@ -371,3 +371,76 @@ Each touches group chat or voice, so each waited for the owner (owner's go-ahead
 Tests: `tests/test_group_call_admission.py` sections 6 (real MLS, two
 groups, a room that bounces once deleted, the app's tick on a real event
 loop) and `tests/test_group_keys_banner.py`.
+
+## Three devices' reports, and what became of them (2026-12-10)
+
+Desktop (build 9bd015bf, before the fixes above), Pixel 7 and 25028RN03Y
+(both 36eeac4f). A 1:1 call between the two phones (9 min), then a group call
+of all three (call 9a06097a, 18:01:48–18:05:19).
+
+**The 25028RN03Y lost its connection mid-call.**
+
+- Its server link went quiet at about 18:02:41, and audio stopped arriving
+  at 18:03:20. Its router then logged "Network is unreachable", and the
+  server closed the stream at 18:04:44 (quiet for 124 s).
+- The call stayed up, with nothing going in or out, until it was hung up at
+  18:05:02. Its control messages failed (`group_send_failed`), and its leave
+  never reached the others.
+- Fixed:
+  - When the stream drops during a call, the call says it is reconnecting
+    (`GroupCalls.connection_lost`, from `OtrApp.forget_rooms`, or the
+    terminal's disconnect handler). The call bar says so (`reconnecting` in
+    the call state).
+  - The call stays up, because audio between members does not pass through
+    the server.
+  - While away, nothing is tried in the room: no probe, no forced rekey. The
+    media watchdog spends none of its rebuilds.
+  - When the room is joined again (`SecureGroups.on_room_rejoined` -> the
+    rejoined listener -> `GroupCalls.room_back`), the device sends the
+    call's existing "join" again. Each participant takes its destination
+    again and answers with "here", so one that rebuilt its media meanwhile
+    is reached again even if the room's history no longer holds its
+    announcement.
+  - If nobody's audio is arriving then, the app rebuilds its media session
+    at once (`GroupCallBridge._after_reconnect`). This rebuild is not
+    counted against `MAX_REOPENS`.
+  - A hang-up while away ends the call at once, and its leave goes once the
+    room is back.
+  - After `RECONNECT_GRACE` (120 s) away with nobody heard, the call ends
+    (`connection_lost`), with a notice saying so. A call still carrying
+    audio stays up.
+- What this cannot do: the app learns of the drop when the XMPP stream
+  ends. Here that was 124 s after the link went quiet, set by the server.
+  Android's network callback could say it sooner. It is not wired to the
+  engine, and that is not part of this change.
+
+**The Pixel heard almost nothing for its first ~25 s.**
+
+- The proposal made on 2026-12-10 was to hold back a device's media address
+  until its session is reachable, "as the 1:1 call does". The logs, read
+  closely, do not support it, so it was not made:
+  - The Pixel joined on a pre-built session (`warm=1`) about 11 minutes old,
+    already settled (the warm path's "ready").
+  - That session carried audio both ways for about 2 s: the desktop and the
+    25028RN03Y each counted two senders by their first line. Then it went
+    silent both ways: the others' `jb_gaps` jumped by ~360–420 frames when
+    the Pixel's stream came back, and the Pixel's `rx` stayed at 10.
+  - The Pixel's watchdog rebuilt it 22 s after the silence began (another
+    pre-built session, 64 ms), and audio flowed at once.
+  - The 1:1 call has no such check either: its caller's destination goes in
+    the invitation, and both phones' 1:1 sessions were pre-built too.
+- The evidence points elsewhere, for the owner to decide:
+  - Both rebuilds that helped (the Pixel at 18:02:14, the desktop at
+    18:04:41) came when every participant had gone silent at once (the
+    Pixel's `rx` stopped for both; the desktop heard neither phone). That
+    is our side failing.
+  - The two that could not help (the desktop and the Pixel at
+    18:03:40–41) came when one participant of two went silent: the phone
+    that had lost its network.
+  - A watchdog that rebuilds sooner when everyone goes silent at once, and
+    spends no rebuild when only one of several does, would match all four.
+    Not changed without the owner's go-ahead.
+
+Tests: `tests/test_group_call_admission.py` section 7 (real MLS: away and
+back, history kept or not, a leave while away, the grace; the app's bridge
+on a real event loop; the app's drop handler; the terminal).

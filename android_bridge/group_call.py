@@ -51,8 +51,11 @@ What this module decides, and where each guarantee comes from:
     so, `_on_group_gone`); its keys unable to follow the group's epoch;
     superseded (everyone it had moved to a newer call in the same group,
     whose ring is taken up instead); answered elsewhere (nobody reached it,
-    and a call in another group was started or joined: `make_room_for`); or
-    nobody admitted for ALONE_SECONDS. A call nobody reaches is also probed
+    and a call in another group was started or joined: `make_room_for`);
+    nobody admitted for ALONE_SECONDS; or our own connection to the server
+    gone for RECONNECT_GRACE with nobody's audio arriving (`connection_lost`;
+    until then the call says it is reconnecting, and is joined again when
+    its room is: `room_back`). A call nobody reaches is also probed
     (PROBE_GAP): a room deleted without this device being told answers with
     <gone/>, and the group and the call end then. Each says why in the
     diagnostics (`call_closed`). Messages of a call that ended change nothing
@@ -134,6 +137,15 @@ ORPHAN_SILENT = 20.0
 #: ends the group here and so the call (device report, 2026-12-03: a phone sat
 #: in a deleted group's call, microphone on, for over ten minutes).
 PROBE_GAP = 30.0
+#: Our own stream to the server dropped mid-call (device report, 2026-12-10:
+#: a phone lost its Wi-Fi and sat in a dead call, saying nothing, until it
+#: was hung up). The call says it is reconnecting (`connection_lost`) and is
+#: joined again when its room is (`room_back`). It ends -- connection_lost --
+#: once we have been away this long AND nobody's audio has arrived for
+#: ORPHAN_SILENT: the audio does not pass through the server, so a server
+#: that drops us does not by itself end a call that still carries it. 120 s
+#: is the media path's budget elsewhere (1:1 call setup).
+RECONNECT_GRACE = 120.0
 MAX_DEST_LEN = 1024
 MAX_CONTROL_LEN = 2048
 
@@ -177,6 +189,9 @@ class _Call:
     heard: Dict[str, float] = field(default_factory=dict)
     #: When the room was last probed for this call (PROBE_GAP).
     probed_at: float = 0.0
+    #: When our stream to the server dropped during this call, 0 while
+    #: connected (RECONNECT_GRACE).
+    offline_since: float = 0.0
 
 
 def mix(frames: List[bytes]) -> bytes:
@@ -211,6 +226,7 @@ class GroupCalls:
     ALONE_SECONDS = ALONE_SECONDS
     ORPHAN_SILENT = ORPHAN_SILENT
     PROBE_GAP = PROBE_GAP
+    RECONNECT_GRACE = RECONNECT_GRACE
 
     def __init__(self, groups: Any, *,
                  send_datagram: Callable[[str, bytes], None],
@@ -237,12 +253,19 @@ class GroupCalls:
         #: late messages change nothing: not the next call's participants,
         #: and no ring is offered for them again.
         self._ended: Dict[str, "collections.OrderedDict[str, bool]"] = {}
+        #: room -> id of a call we left while our connection was gone: its
+        #: "leave" goes once the room is joined again (`room_back`).
+        self._unsent_leave: Dict[str, str] = {}
         groups.set_call_handler(self._on_control)
         groups.set_epoch_listener(self._on_epoch)
         # Told the moment a group goes from this device (`_on_group_gone`).
         gone = getattr(groups, "set_gone_listener", None)
         if gone is not None:
             gone(self._on_group_gone)
+        # Told each time a room is joined again after our stream dropped.
+        back = getattr(groups, "set_rejoined_listener", None)
+        if back is not None:
+            back(self.room_back)
 
     # -- what the user does ---------------------------------------------------
 
@@ -357,8 +380,14 @@ class GroupCalls:
                 self._ended_now(room, call.call_id)
         if call is None:
             return
-        # A group gone from this device has no room left to say it in.
-        if call.joined and reason != "group_gone":
+        # A group gone from this device has no room left to say it in. With
+        # our connection gone, nothing can be said in it until the room is
+        # joined again: the leave waits for that (`room_back`).
+        if call.joined and reason != "group_gone" and call.offline_since:
+            with self._lock:
+                self._unsent_leave[room] = call.call_id
+            _TRACE.record("group_call", "leave_waits", "info", call=call.tag)
+        elif call.joined and reason != "group_gone":
             try:
                 self._control(room, {"t": "leave", "call": call.call_id})
             except Exception as exc:
@@ -464,6 +493,65 @@ class GroupCalls:
         self._control(room, {"t": "here", "call": call_id,
                              "dest": self._local_destination()})
 
+    def connection_lost(self) -> None:
+        """Our stream to the server dropped (the front-end says so; every room
+        membership went with it). The call we are in stays -- its audio does
+        not pass through the server -- but nothing can be said in its room
+        until the room is joined again (`room_back`): no probe, no rekey, and
+        a leave waits. The screens say it is reconnecting (`offline`). It ends
+        after RECONNECT_GRACE if nobody's audio arrives either (`tick`).
+        Idempotent."""
+        with self._lock:
+            room = self._active
+            call = self._calls.get(room) if room else None
+            if call is None or not call.joined or call.offline_since:
+                return
+            call.offline_since = self._clock()
+            tag, peers = call.tag, len(call.peers)
+        _TRACE.record("group_call", "call_connection_lost", "warning", call=tag, peers=peers)
+        self._emit(GroupChanged(peer=room, change="call_reconnecting"))
+
+    def offline(self, room: str) -> bool:
+        """Whether [room]'s call is waiting for our connection to come back."""
+        with self._lock:
+            call = self._calls.get(room)
+            return bool(call is not None and call.offline_since)
+
+    def room_back(self, room: str) -> None:
+        """We are in [room] again after our stream dropped (SecureGroups, on
+        every rejoin). A leave that waited goes now. A call that was waiting
+        goes on: we join it again -- a "join" for the call we are in, so each
+        participant takes our destination again and answers with theirs (one
+        that rebuilt its media while we were away is reached again) -- and
+        "call_reconnected" says so (the app then rebuilds its media session
+        if nobody's audio arrives)."""
+        with self._lock:
+            leave = self._unsent_leave.pop(room, None)
+            call = self._calls.get(room)
+            back = (call is not None and call.joined and self._active == room
+                    and bool(call.offline_since))
+            if back:
+                away = self._clock() - call.offline_since
+                call.offline_since = 0.0
+                call_id, tag = call.call_id, call.tag
+        if leave is not None:
+            try:
+                self._control(room, {"t": "leave", "call": leave})
+            except Exception as exc:
+                _TRACE.record("group_call", "leave_not_sent", "warning",
+                              call=_tag(leave), error=type(exc).__name__)
+        if not back:
+            return
+        _TRACE.record("group_call", "call_reconnected", "info", call=tag,
+                      away_s=int(away))
+        self._emit(GroupChanged(peer=room, change="call_reconnected"))
+        try:
+            self._control(room, {"t": "join", "call": call_id,
+                                 "dest": self._local_destination()})
+        except Exception as exc:
+            _TRACE.record("group_call", "rejoin_not_sent", "warning", call=tag,
+                          error=type(exc).__name__)
+
     def participants(self, room: str) -> List[str]:
         with self._lock:
             call = self._calls.get(room)
@@ -556,8 +644,10 @@ class GroupCalls:
     def tick(self) -> None:
         """Call about once a second: ends a call whose group is gone, checks
         every participant again, admits who was verified since, ends a call
-        nobody is left in, drops a previous epoch after the grace period, and
-        has the starter force a rekey every REKEY_SECONDS."""
+        nobody is left in, drops a previous epoch after the grace period, has
+        the starter force a rekey every REKEY_SECONDS, and ends a call our
+        connection has been gone from for RECONNECT_GRACE with nobody's audio
+        arriving (`connection_lost`)."""
         with self._lock:
             room = self._active
         # The group is no longer on this device -- deleted (by its owner or a
@@ -584,17 +674,27 @@ class GroupCalls:
             if call.drop_previous_at and now >= call.drop_previous_at:
                 call.voice.drop_previous()
                 call.drop_previous_at = 0.0
-            due = (call.starter == self._me()
+            # Away from the server (`connection_lost`): nothing can be said
+            # in the room, so no rekey and no probe; the call ends once we
+            # have been away RECONNECT_GRACE and nobody's audio arrives.
+            away = bool(call.offline_since)
+            lost = (away and now - call.offline_since >= self.RECONNECT_GRACE
+                    and self._dead(call, now))
+            due = (not away and call.starter == self._me()
                    and now - call.last_rekey >= self.REKEY_SECONDS)
             if due:
                 call.last_rekey = now
-            probe = (self._dead(call, now)
+            probe = (not away and self._dead(call, now)
                      and (bool(call.peers) or (bool(call.alone_since) and
                                                now - call.alone_since >= self.ORPHAN_SILENT))
                      and now - call.probed_at >= self.PROBE_GAP)
             if probe:
                 call.probed_at = now
             call_id, tag, peers = call.call_id, call.tag, len(call.peers)
+        if lost:
+            self._emit(GroupChanged(peer=room, change="call_connection_lost"))
+            self.hangup(room, reason="connection_lost")
+            return
         if due:
             try:
                 self._groups.rekey(room)

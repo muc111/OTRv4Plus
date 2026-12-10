@@ -621,6 +621,9 @@ class SecureGroups:
         #: Told when a group goes from this device (`on_room_destroyed`): its
         #: call ends at once (GroupCalls).
         self._gone_listener: Optional[Callable[[str], None]] = None
+        #: Told each time a room is joined again (`on_room_rejoined`): a call
+        #: that waited for our connection goes on (GroupCalls.room_back).
+        self._rejoined_listener: Optional[Callable[[str], None]] = None
         self._pacer = RoomPacer(
             send_room, burst=self.ROOM_BURST, interval=self.ROOM_INTERVAL,
             send_volatile=send_room_volatile,
@@ -1188,6 +1191,9 @@ class SecureGroups:
 
     def set_gone_listener(self, fn: Optional[Callable[[str], None]]) -> None:
         self._gone_listener = fn
+
+    def set_rejoined_listener(self, fn: Optional[Callable[[str], None]]) -> None:
+        self._rejoined_listener = fn
 
     def add_epoch_listener(self, fn: Callable[[str], None]) -> None:
         """Another listener for every commit (the calls keep the first)."""
@@ -1947,8 +1953,9 @@ class SecureGroups:
     def on_room_rejoined(self, room: str) -> None:
         """We are in `room` again after a reconnect: a commit lost with the
         old stream goes out again (the room's history replay may also bring
-        it back, which settles it first), and held messages go once the
-        history has been applied."""
+        it back, which settles it first), held messages go once the history
+        has been applied, and a call that waited for our connection goes on
+        (the rejoined listener: GroupCalls.room_back)."""
         self._settled_from = self._clock()
         with self._lock:
             settle = self.SYNC_SETTLE_SECONDS
@@ -1956,6 +1963,14 @@ class SecureGroups:
                 self._syncing[room] = self._clock() + max(settle, 1e-9)
         self.resend_pending_commit(room, "rejoined")
         self.resend_welcomes(force=True)
+        # Held like any message until the room is in sync, so after the
+        # commit above.
+        listener = self._rejoined_listener
+        if listener is not None:
+            try:
+                listener(room)
+            except Exception:
+                _TRACE.record("groups", "rejoined_listener_failed", "warning")
         if settle <= 0:
             self._sync_check(room)
             return

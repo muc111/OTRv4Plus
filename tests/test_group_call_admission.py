@@ -1508,3 +1508,353 @@ class TestTheTerminalFollows:
         assert c.calls.active() == ROOM2, printed
         assert old.closed and old.started == 1
         assert g._media is not old and g._media.started == 1
+
+
+# -- 7. our own connection drops mid-call (device report, 2026-12-10) ---------------
+#
+# The 25028RN03Y lost its Wi-Fi during a three-device call. Its stream to the
+# server went quiet, audio stopped arriving, the server closed the stream two
+# minutes later -- and the call stayed up, saying nothing, until it was hung
+# up; its leave never went. Now the call says it is reconnecting, sends
+# nothing into a room it is not in, joins again when the room is back (each
+# participant answers with its destination), rebuilds its media if nobody is
+# heard, and ends -- connection_lost -- after RECONNECT_GRACE with nobody
+# heard. A leave made while away goes once the room is back.
+
+GRACE = getattr(GroupCalls, "RECONNECT_GRACE", 120.0)
+
+
+def _drop(w, m, tell=None):
+    """[m]'s stream to the server goes: it is out of the room (hears nothing
+    there), what it posts reaches nobody (kept in w.lost), and the app says so
+    (OtrApp.forget_rooms; the terminal's disconnect handler)."""
+    room = w.room
+    room.occupants.pop(m.jid, None)
+    if not hasattr(w, "offline"):
+        w.offline, w.lost = set(), []
+        real = room.post
+
+        def post(sender_jid, body):
+            if sender_jid in w.offline:
+                w.lost.append(sender_jid)
+                return
+            real(sender_jid, body)
+        room.post = post
+    w.offline.add(m.jid)
+    w.away_from = getattr(w, "away_from", {})
+    w.away_from[m.jid] = len(room.log)
+    (tell or m.calls.connection_lost)()
+
+
+def _back(w, m, replay=False):
+    """[m] reconnected and joined the room again, as the app's rejoin does:
+    syncing, in the room, [replay] of what was posted meanwhile (a room whose
+    history did not keep it gives none), then on_room_rejoined."""
+    w.offline.discard(m.jid)
+    m.groups.mark_syncing(ROOM)
+    m.join_room()
+    if replay:
+        for frm, body in w.room.log[w.away_from[m.jid]:]:
+            m.groups.on_room_body(ROOM, frm.split("@")[0], body, 0.0, own=(frm == m.jid))
+    m.groups.on_room_rejoined(ROOM)
+
+
+def _in_call(p, *members):
+    a = members[0]
+    a.calls.start(ROOM)
+    for m in members[1:]:
+        m.calls.join(ROOM)
+    p.tick(*members)
+    for m in members:
+        assert _remote(m) == _others(m, *members)
+
+
+class TestOurConnectionDropsMidCall:
+
+    def test_away_the_call_says_so_and_sends_nothing_into_the_room(self):
+        """While away: "call_reconnecting", offline() for the screens, and
+        nothing tried in the room -- no probe while nobody is heard, not even
+        the starter's forced rekey. Audio between the members does not pass
+        through the server: a call still carrying it stays up past the grace,
+        and ends once it stops."""
+        w, p, (a, b, c) = _verified_three()
+        _in_call(p, a, b, c)
+        _drop(w, a)                         # the starter: it would rekey
+        assert a.calls.offline(ROOM) and not b.calls.offline(ROOM)
+        assert _changes(a).count("call_reconnecting") == 1
+        a.calls.connection_lost()           # said once
+        assert _changes(a).count("call_reconnecting") == 1
+        for _ in range(6):                  # nobody heard: probes were due
+            p.clock.advance(10)
+            p.tick(a)
+        assert a.calls.active() == ROOM and w.lost == []
+        for _ in range(int((GRACE + GroupCalls.REKEY_SECONDS) // 10) + 2):
+            p.clock.advance(10)
+            _talk(p, b, c)
+            p.tick(a)
+        assert a.calls.active() == ROOM and a.calls.offline(ROOM)
+        assert w.lost == []
+        for _ in range(int(SILENT // 10) + 1):
+            p.clock.advance(10)
+            p.tick(a)
+        assert a.calls.active() is None
+        assert "call_connection_lost" in _changes(a)
+        assert w.lost == []
+
+    def test_back_in_the_room_the_call_goes_on_and_destinations_are_renewed(self):
+        """Bob rebuilt his media while Carol was away; his new destination was
+        announced in the room, and Carol's room history did not keep it. Her
+        join on coming back makes everyone answer with theirs: her audio
+        reaches Bob's new session."""
+        w, p, (a, b, c) = _verified_three()
+        _in_call(p, a, b, c)
+        _drop(w, c)
+        p.mesh.calls["dest-b2"] = b.calls
+        b.calls._local_destination = lambda: "dest-b2"
+        b.calls.announce(ROOM)
+        sent = len(p.mesh.sent)
+        c.calls.send_audio(b"\x01\x02" * 80)
+        assert (c.jid, "dest-b2") not in p.mesh.sent[sent:]
+        _back(w, c)
+        assert not c.calls.offline(ROOM)
+        assert "call_reconnected" in _changes(c)
+        sent = len(p.mesh.sent)
+        c.calls.send_audio(b"\x01\x02" * 80)
+        assert (c.jid, "dest-b2") in p.mesh.sent[sent:]
+        for m in (a, b, c):
+            assert _remote(m) == _others(m, a, b, c)
+        assert w.lost == []
+
+    def test_a_replayed_history_and_the_rejoin_agree(self):
+        """With the room's history replayed on the way back, nothing is
+        doubled: one call, everyone in it, Carol a participant once."""
+        w, p, (a, b, c) = _verified_three()
+        _in_call(p, a, b, c)
+        _drop(w, c)
+        p.mesh.calls["dest-b2"] = b.calls
+        b.calls._local_destination = lambda: "dest-b2"
+        b.calls.announce(ROOM)
+        _back(w, c, replay=True)
+        sent = len(p.mesh.sent)
+        c.calls.send_audio(b"\x01\x02" * 80)
+        assert sorted(d for f, d in p.mesh.sent[sent:]) == ["dest-alice@x.i2p", "dest-b2"]
+        for m in (a, b, c):
+            assert _remote(m) == _others(m, a, b, c)
+
+    def test_a_leave_while_away_reaches_the_others_once_back(self):
+        """Hung up while away: the call ends here at once, its leave waits
+        (posting it would only fail) and goes when the room is back -- the
+        others stop sending to us then."""
+        w, p, (a, b, c) = _verified_three()
+        _in_call(p, a, b, c)
+        _drop(w, c)
+        c.calls.hangup(ROOM)
+        assert c.calls.active() is None
+        assert w.lost == []
+        assert c.jid in _remote(a) and c.jid in _remote(b)
+        _back(w, c)
+        assert c.jid not in _remote(a) and c.jid not in _remote(b)
+        assert c.calls.active() is None and w.lost == []
+
+    def test_away_with_nobody_heard_the_call_ends_after_the_grace(self):
+        """Nobody heard and the connection not back after RECONNECT_GRACE: the
+        call ends (connection_lost, said on screen), and its leave goes when
+        the room is back. Not a moment before the grace."""
+        TRACE.clear()
+        w, p, (a, b, c) = _verified_three()
+        _in_call(p, a, b, c)
+        _drop(w, c)
+        for _ in range(int(GRACE // 10) - 1):
+            p.clock.advance(10)
+            p.tick(c)
+        assert c.calls.active() == ROOM
+        p.clock.advance(11)
+        p.tick(c)
+        assert c.calls.active() is None
+        assert "call_connection_lost" in _changes(c)
+        assert _closed("connection_lost")
+        assert w.lost == []
+        _back(w, c)
+        assert c.jid not in _remote(a) and c.jid not in _remote(b)
+        TRACE.clear()
+
+    def test_a_dropped_connection_outside_a_call_changes_nothing(self):
+        w, p, (a, b, c) = _verified_three()
+        _drop(w, c)
+        assert c.calls.active() is None and not c.calls.offline(ROOM)
+        assert "call_reconnecting" not in _changes(c)
+        _back(w, c)
+        assert "call_reconnected" not in _changes(c)
+        _in_call(p, a, b, c)                # and the next call is whole
+
+
+class TestTheAppFollowsTheConnection:
+
+    def _loop(self):
+        import asyncio
+        import threading
+        loop = asyncio.new_event_loop()
+        runner = threading.Thread(target=loop.run_forever, daemon=True)
+        runner.start()
+        return loop, runner
+
+    def _stop(self, loop, runner):
+        loop.call_soon_threadsafe(loop.stop)
+        runner.join(5)
+        loop.close()
+
+    def _rig(self, heard_ago):
+        """Carol in a three-device call through the app, her media's reopen
+        recorded; [heard_ago] seconds since she last heard anyone."""
+        import time as _time
+        w, apps, (a, b, c) = _apps()
+        assert apps.bridges[a.jid].start(ROOM) == "ok"
+        assert apps.bridges[b.jid].join(ROOM) == "ok"
+        assert apps.bridges[c.jid].join(ROOM) == "ok"
+        br, media = apps.bridges[c.jid], apps.media(c)
+        media.reopened = []
+
+        async def reopen():
+            media.reopened.append(True)
+            media.destination = "dest-carol-2"
+            apps.mesh.calls["dest-carol-2"] = c.calls
+            return media.destination
+        media.reopen = reopen
+        media.last_heard = lambda who: _time.monotonic() - heard_ago
+        return w, apps, (a, b, c), br, media
+
+    def _wait(self, cond):
+        import time as _time
+        deadline = _time.monotonic() + 5
+        while not cond() and _time.monotonic() < deadline:
+            _time.sleep(0.01)
+        return cond()
+
+    def test_the_screen_says_reconnecting_and_the_watchdog_waits_for_the_room(self):
+        """While away the watchdog spends nothing -- the silence is ours, and a
+        new destination could not be announced. Back in the room with nobody
+        heard, the media session is rebuilt at once and announced (not counted
+        against the watchdog's rebuilds), and the screen stops saying it."""
+        import time as _time
+        from android_bridge.group_call_bridge import RX_SILENT
+        w, apps, (a, b, c), br, media = self._rig(heard_ago=10 * RX_SILENT)
+        loop, runner = self._loop()
+        br._loop = loop
+        try:
+            assert br.status(ROOM)["reconnecting"] is False
+            _drop(w, c, tell=br.connection_lost)
+            assert br.status(ROOM)["reconnecting"] is True
+            assert br.status(ROOM)["in_call"] is True
+            br._seen = {who: _time.monotonic() - 10 * RX_SILENT
+                        for who in c.calls.participants(ROOM)}
+            br._watch(media)
+            assert media.reopened == [] and br._reopens == 0
+            _back(w, c)
+            assert br.status(ROOM)["reconnecting"] is False
+            assert self._wait(lambda: media.reopened == [True])
+            assert self._wait(lambda: not br._reopening)
+            assert br._reopens == 0
+            sent = len(apps.mesh.sent)
+            a.calls.send_audio(b"\x01\x02" * 80)
+            assert (a.jid, "dest-carol-2") in apps.mesh.sent[sent:]
+        finally:
+            self._stop(loop, runner)
+
+    def test_back_while_audio_still_arrives_keeps_the_media_session(self):
+        w, apps, (a, b, c), br, media = self._rig(heard_ago=1.0)
+        loop, runner = self._loop()
+        br._loop = loop
+        try:
+            _drop(w, c, tell=br.connection_lost)
+            _back(w, c)
+            assert not self._wait(lambda: media.reopened)
+            assert c.calls.active() == ROOM and apps.media(c) is media
+        finally:
+            self._stop(loop, runner)
+
+    def test_the_watchdog_still_works_once_back(self):
+        """The outage spent no rebuild: once back, a path that dies is
+        rebuilt by the watchdog as before."""
+        import time as _time
+        from android_bridge.group_call_bridge import RX_SILENT
+        w, apps, (a, b, c), br, media = self._rig(heard_ago=1.0)
+        loop, runner = self._loop()
+        br._loop = loop
+        try:
+            _drop(w, c, tell=br.connection_lost)
+            _back(w, c)
+            media.last_heard = lambda who: _time.monotonic() - 10 * RX_SILENT
+            br._seen = {who: _time.monotonic() - 10 * RX_SILENT
+                        for who in c.calls.participants(ROOM)}
+            br._watch(media)
+            assert self._wait(lambda: media.reopened == [True])
+            assert br._reopens == 1
+        finally:
+            self._stop(loop, runner)
+
+    def test_forget_rooms_tells_the_group_call(self):
+        """The app's drop handler (every transport drop goes through
+        forget_rooms) is what says it."""
+        from android_bridge.app_rooms import RoomChatMixin
+
+        told = []
+
+        class App(RoomChatMixin):
+            pass
+        app = object.__new__(App)
+        app._rooms, app._handshake_seen = {"x"}, {"y"}
+        app._group_calls = type("Calls", (), {
+            "connection_lost": lambda self: told.append(True)})()
+        app.forget_rooms()
+        assert told == [True] and not app._rooms
+        app._group_calls = None
+        app.forget_rooms()                  # no group calls: nothing to tell
+
+
+class TestTheTerminalFollowsTheConnection:
+
+    def test_a_disconnect_tells_the_call_and_the_lines_say_it(self):
+        import otrv4plus_groups as OG
+        import otrv4plus_xmpp_connection as XC
+
+        w, p, (a, b, c) = _verified_three()
+        _in_call(p, a, b, c)
+        g = OG.TermuxGroups.__new__(OG.TermuxGroups)
+        g._calls = c.calls
+        printed = []
+        g._print = printed.append
+        g._sound = lambda *a, **k: None
+
+        class Client:
+            _keepalive_task = None
+            _groups = g
+            _clear_trades = staticmethod(lambda why: None)
+            _clear_peer_gone = staticmethod(lambda why: None)
+            _schedule_reconnect = staticmethod(lambda why: None)
+        w.room.occupants.pop(c.jid, None)
+        XC.ConnectionMixin._on_disconnected(Client(), None)
+        assert c.calls.offline(ROOM)
+        for ev in c.events:
+            if isinstance(ev, GroupChanged) and ev.change.startswith("call_reconnect"):
+                g._on_event(ev)
+        assert any("reconnecting" in line for line in printed), printed
+
+
+def test_every_app_shows_it():
+    """The screens read `reconnecting` and say it (the Android and desktop
+    UIs are not run here; the terminal's lines are, above)."""
+    import os
+    from kotlin_parts import with_parts
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    def src(*parts):
+        return with_parts(os.path.join(root, *parts))
+    kt = "android/app/src/main/java/org/otrv4plus/android".split("/")
+    desk = "desktop/src/main/kotlin/org/otrv4plus/desktop".split("/")
+    assert "val reconnecting: Boolean = false" in src(*kt, "bridge", "OtrCore.kt")
+    assert "CALL_RECONNECTING_TEXT" in src(*kt, "bridge", "OtrCore.kt")
+    assert 'flag(value, "reconnecting")' in src(*kt, "bridge", "ChaquopyOtrCore.kt")
+    assert "callState.reconnecting" in src(*kt, "ui", "ConversationGroupUi.kt")
+    assert 'v["reconnecting"].flag()' in src(*desk, "engine", "DesktopCore.kt")
+    assert "call.reconnecting" in src(*desk, "ui", "GroupPane.kt")
+    assert '"call_connection_lost" ->' in src(*kt, "chat", "GroupText.kt")

@@ -173,6 +173,15 @@ class RoomChatMixin:
         """The stream went; so did every room membership it carried."""
         self._rooms.clear()
         self._handshake_seen.clear()
+        # A group call goes on -- its audio does not pass through the server
+        # -- but cannot speak in its room until the room is joined again: it
+        # says it is reconnecting (GroupCallBridge.connection_lost).
+        calls = getattr(self, "_group_calls", None)
+        if calls is not None:
+            try:
+                calls.connection_lost()
+            except Exception:
+                _TRACE.record("group_call", "connection_lost_failed", "warning")
 
     def is_room(self, peer: str) -> bool:
         return self.canonical_peer(peer) in self._rooms
