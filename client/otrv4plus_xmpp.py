@@ -3089,7 +3089,13 @@ def _parser():
         help="log voice call setup stages and 5-second in-call telemetry "
              "(also toggleable at runtime with /voicedebug)",
     )
-    ap.add_argument("--debug", action="store_true")
+    ap.add_argument(
+        "--debug",
+        action="store_true",
+        help="print every XMPP stanza to the terminal, the sign-in included: "
+             "on a server that offers only SASL PLAIN that shows your "
+             "password (base64). Do not share that output",
+    )
     return ap
 
 
