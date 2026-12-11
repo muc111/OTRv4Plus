@@ -9,6 +9,7 @@ redacted android_bridge.report text, and the device facts name no person.
 """
 import getpass
 import os
+import re
 import socket
 import sys
 
@@ -90,7 +91,12 @@ def test_the_device_facts_name_no_person_or_machine():
         assert user not in flat
     assert os.path.expanduser("~") not in flat
     assert set(info) == {"host", "os", "release", "machine", "python",
-                         "core_version", "app_version", "build_id"}
+                         "core_version", "app_version", "build_id",
+                         # Whether the engine can be written out in a crash
+                         # dump (host._no_core_dumps): a state, never a name.
+                         "core_limit", "dumpable_restriction"}
+    for key in ("core_limit", "dumpable_restriction"):
+        assert re.fullmatch(r"on|off \([^)]*\)|not set", info[key]), info[key]
 
 
 # -- which commit the engine runs from (device report 2026-11-12) ----------
