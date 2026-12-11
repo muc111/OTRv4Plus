@@ -576,13 +576,19 @@ long-term ML-DSA-87 key, which was attributable; v3 has no such signature
 
 OTRv4+ uses the OTRv4 Double Ratchet (OTRv4 §) with one extension: in ratchet v2
 (§5.1), an ML-KEM-1024 brace-key contribution folded into every DH ratchet step.
-The reference engine forces the first DH step at its rekey boundary (100 messages
+The reference engine forces the first DH step at the rekey boundary (100 messages
 in one direction, or 24 hours); until then both parties use the chains the DAKE
-derived, whose root already includes the DAKE's ML-KEM secret. It takes at most
+derived, whose root already includes the DAKE's ML-KEM secret. Only the DAKE
+initiator forces it: when it has sent 100 messages since its last step, when
+the responder's current chain has carried more than 100, or after 24 hours. The
+responder steps only on receiving a new key. Two forced steps crossing in flight
+(each toward the key the other had just replaced) could be followed by neither
+side (docs/SECURITY_ISSUES.md P3). The engine takes at most
 one send step toward each remote key: a second step toward a key the peer has
 not replaced cannot be followed, because the peer's receive step uses the key it
 made after the first. After a step, the next one comes from the peer's reply
-(docs/SECURITY_ISSUES.md P2).
+(docs/SECURITY_ISSUES.md P2). A receiver accepts a new key from either side
+whichever rule its peer follows, so engines that differ here interoperate.
 
 The ratchet combines two mechanisms. The **symmetric-key ratchet** governs
 individual messages: each direction has a 32-byte chain key, and sending or

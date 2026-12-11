@@ -1912,9 +1912,19 @@ class RustBackedDoubleRatchet:
         """Encrypt a message (Spec §4.4.3). Same return signature as Python."""
         with self.lock:
             now = time.time()
-            if (
+            # P3 (SECURITY_ISSUES.md): only the DAKE initiator forces a step.
+            # Two forced steps crossing in flight -- each toward the key the
+            # other had just replaced -- could be followed by neither side:
+            # both receive steps failed, and every later message with them.
+            # The responder steps only in answer to a new key, so a step can
+            # no longer cross one. Its boundary still counts: once its chain
+            # has run PAST the interval (an older responder would have forced
+            # at it, so never gets past), the initiator's next message
+            # carries the step for both.
+            if self.is_initiator and (
                 self.message_counter_send >= self.rekey_interval
                 or now - self.last_rekey_time > self.rekey_timeout
+                or self._next_expected_recv_num > self.rekey_interval
             ):
                 _rekey_target = self.dh_ratchet_remote_pub or self.last_remote_pub
                 # P2 (SECURITY_ISSUES.md): one forced step per remote key. A

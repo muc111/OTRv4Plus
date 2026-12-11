@@ -18,6 +18,19 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **1:1 messages: two key changes at the same moment no longer end the
+  session (2026-12-11; CI's random ratchet test of 2026-12-10).**
+  docs/SECURITY_ISSUES.md P3.
+  - When both sides reached the rekey boundary and sent before either heard
+    the other, each side's message failed to decrypt on the other. So did
+    every later message, both ways. Nothing was decrypted wrongly, but the
+    session was dead.
+  - Now only the side that started the handshake forces a key change. The
+    other changes keys only in reply, so two changes cannot cross.
+  - A talkative other side still gets its key change: once its chain goes
+    past the boundary, the next message from the first side carries it.
+  - No change to the Rust core, the ratchet's maths or the wire format.
+    Older builds still interoperate.
 - **Connection: back by itself after a drop, on every app (2026-12-11; the
   devices' reports of 2026-12-10).**
   - The desktop now reconnects by itself (android_bridge/reconnect.py,
