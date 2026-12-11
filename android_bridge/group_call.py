@@ -52,7 +52,8 @@ What this module decides, and where each guarantee comes from:
     superseded (everyone it had moved to a newer call in the same group,
     whose ring is taken up instead); answered elsewhere (nobody reached it,
     and a call in another group was started or joined: `make_room_for`);
-    nobody admitted for ALONE_SECONDS; or our own connection to the server
+    nobody admitted for ALONE_SECONDS (ALL_LEFT_SECONDS once everyone who
+    was in it has left); or our own connection to the server
     gone for RECONNECT_GRACE with nobody's audio arriving (`connection_lost`;
     until then the call says it is reconnecting, and is joined again when
     its room is: `room_back`). A call nobody reaches is also probed
@@ -127,6 +128,14 @@ RING_SECONDS = 60.0
 #: microphone -- after everyone else had hung up, and so ignored the next
 #: ring for good. Longer than a ring, so a caller waits for answers.
 ALONE_SECONDS = 90.0
+#: Everyone who was in the call has left it, each saying so ("leave", or
+#: moving to a newer call): it ends this long after the last of them -- and
+#: once nobody can still be answering its ring (RING_SECONDS) -- rather than
+#: ALONE_SECONDS later. Device report (2026-12-10): the desktop sat in its
+#: call for ~95 s after both phones had hung up, microphone and media on,
+#: probing its room every 30 s. Short, not zero: a join crossing the last
+#: leave in the room keeps the call.
+ALL_LEFT_SECONDS = 5.0
 #: A call nobody reaches for this long is DEAD (`_dead`): no participant
 #: admitted, or none of those who have not paused sending (each sends
 #: continuously unless paused). A dead call is probed (PROBE_GAP) and gives way
@@ -182,6 +191,9 @@ class _Call:
     #: is). See ALONE_SECONDS.
     joined_at: float = 0.0
     alone_since: float = 0.0
+    #: Nobody is admitted because everyone who was left, each saying so
+    #: (ALL_LEFT_SECONDS); False once anyone is admitted again.
+    emptied: bool = False
     #: The call's label in the diagnostics (`_tag`).
     tag: str = ""
     #: identity -> when their last frame came, or when `_dead` first saw them
@@ -224,6 +236,7 @@ class GroupCalls:
     REKEY_SECONDS = REKEY_SECONDS
     GRACE_SECONDS = GRACE_SECONDS
     ALONE_SECONDS = ALONE_SECONDS
+    ALL_LEFT_SECONDS = ALL_LEFT_SECONDS
     ORPHAN_SILENT = ORPHAN_SILENT
     PROBE_GAP = PROBE_GAP
     RECONNECT_GRACE = RECONNECT_GRACE
@@ -911,6 +924,8 @@ class GroupCalls:
                     self._ended_now(room, call.call_id)
                 elif call.joined and not call.peers and not call.alone_since:
                     call.alone_since = self._clock()
+                if call.joined and was and not call.peers:
+                    call.emptied = True             # the last one left
                 joined, peers = call.joined, len(call.peers)
             if was:
                 _TRACE.record("group_call", "participant_removed", "info", jid=sender,
@@ -940,6 +955,8 @@ class GroupCalls:
             ours.paused_peers.discard(sender)
             if ours.joined and not ours.peers and not ours.alone_since:
                 ours.alone_since = self._clock()
+            if ours.joined and was and not ours.peers:
+                ours.emptied = True                 # the last one moved on
             newer = self._newer.get(room)
             if kind == "ring" and verified:
                 if newer is None or newer["call"] != call_id:
@@ -1070,19 +1087,26 @@ class GroupCalls:
     def _settle_alone(self, room: str) -> bool:
         """Our call has nobody admitted: take up a newer call rung in the
         group by a member we hold verified, or end once ALONE_SECONDS have
-        passed. True if our call ended."""
+        passed -- ALL_LEFT_SECONDS when everyone who was in it left, once its
+        ring can no longer be answered. True if our call ended."""
         with self._lock:
             call = self._calls.get(room)
             if call is None or not call.joined:
                 return False
             if call.peers:
                 call.alone_since = 0.0
+                call.emptied = False
                 return False
             now = self._clock()
             if not call.alone_since:
                 call.alone_since = now
             newer = self._newer.get(room)
-            expired = now - call.alone_since >= self.ALONE_SECONDS
+            if call.emptied and not call.pending:
+                due = max(call.alone_since + self.ALL_LEFT_SECONDS,
+                          call.rang_at + RING_SECONDS)
+            else:
+                due = call.alone_since + self.ALONE_SECONDS
+            expired = now >= due
         if newer is not None and self._take_up(room, call, newer):
             return True
         if expired:

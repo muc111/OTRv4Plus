@@ -418,6 +418,10 @@ class TestThreeDevices:
         assert "call_ended" in _changes(a)
 
     def test_a_device_left_alone_hangs_up_by_itself(self):
+        """Everyone else hung up: the call ends by itself once its ring can no
+        longer be answered, ALL_LEFT_SECONDS after the last leave -- not
+        ALONE_SECONDS later (2026-12-10: test_group_call_quiet)."""
+        from android_bridge.group_call import RING_SECONDS
         w, p, (a, b, c) = _verified_three()
         a.calls.start(ROOM)
         b.calls.join(ROOM)
@@ -426,9 +430,9 @@ class TestThreeDevices:
         b.calls.hangup(ROOM)
         assert _remote(c) == []
         voice = c.calls._calls[ROOM].voice
-        p.clock.advance(ALONE - 1)
+        p.clock.advance(RING_SECONDS - 1)
         c.calls.tick()
-        assert c.calls.active() == ROOM            # not before its time
+        assert c.calls.active() == ROOM            # its ring may still be answered
         p.clock.advance(2)
         c.calls.tick()
         assert c.calls.active() is None, "a device stayed in a call nobody was in"

@@ -61,6 +61,25 @@ RX_SILENT = 20.0
 #: Rebuilds per call, and the least time between them.
 MAX_REOPENS = 2
 REOPEN_GAP = 60.0
+#
+# WHOSE SILENCE (device reports, 2026-12-10). A rebuild replaces OUR side of
+# the path; it can only help when our side is what failed. The two rebuilds
+# that helped came when every participant went silent at once (the Pixel at
+# 18:02:14, the desktop at 18:04:41); the two that could not came when one
+# participant of two went silent while the other was heard -- the phone that
+# had lost its network (desktop and Pixel, 18:03:40-41). So:
+#   * everyone went quiet AT ONCE -- two or more unpaused participants, last
+#     heard within QUIET_WINDOW of each other -- is our side: rebuilt after
+#     RX_ALL_QUIET, sooner than RX_SILENT;
+#   * one going quiet while another is heard is theirs: no rebuild, and none
+#     of MAX_REOPENS spent;
+#   * everyone quiet, one after another: rebuilt once the last of them has
+#     been silent for RX_SILENT (RX_START_GRACE for one never heard).
+#: Two or more participants last heard within this many seconds of each
+#: other went quiet "at once".
+QUIET_WINDOW = 5.0
+#: ...and are rebuilt for after this long.
+RX_ALL_QUIET = 10.0
 #: A session opened when a ring arrives is closed again if nobody joins.
 PREWARM_HOLD = 90.0
 
@@ -315,6 +334,28 @@ class GroupCallBridge:
                 silent.append(who)
         return silent
 
+    def rebuild_due(self, room: str, media: Any, now: float) -> Tuple[int, str]:
+        """(participants lost, why) when our session should be rebuilt, else
+        (0, ""): "at_once" when every unpaused participant (two or more) went
+        quiet within QUIET_WINDOW of the others and has been silent
+        RX_ALL_QUIET; "all_silent" when every one of them is silent by
+        `silent_participants`. One going quiet while another is heard is
+        theirs, not ours: nothing (WHOSE SILENCE, above)."""
+        silent = self.silent_participants(room, media, now)
+        paused = set(self.calls.paused_peers(room))
+        live = [w for w in self.calls.participants(room) if w not in paused]
+        if not live:
+            return 0, ""
+        heard = {w: media.last_heard(w) for w in live}
+        if len(live) >= 2 and all(heard.values()):
+            since = max(max(heard[w], self._seen.get(w, 0.0)) for w in live)
+            if (max(heard.values()) - min(heard.values()) <= QUIET_WINDOW
+                    and now - since >= RX_ALL_QUIET):
+                return len(live), "at_once"
+        if len([w for w in silent if w in heard]) == len(live):
+            return len(live), "all_silent"
+        return 0, ""
+
     def _watch(self, media: Any) -> None:
         room = self.calls.active()
         if room is None:
@@ -331,14 +372,14 @@ class GroupCallBridge:
             # spent until the room is back (`_after_reconnect`).
             return
         now = time.monotonic()
-        silent = self.silent_participants(room, media, now)
-        if not silent or self._reopens >= MAX_REOPENS:
+        lost, why = self.rebuild_due(room, media, now)
+        if not lost or self._reopens >= MAX_REOPENS:
             return
         if self._reopened_at and now - self._reopened_at < REOPEN_GAP:
             return
-        self._rebuild(media, room, stalled=len(silent))
+        self._rebuild(media, room, stalled=lost, why=why)
 
-    def _rebuild(self, media: Any, room: str, stalled: int = 0) -> None:
+    def _rebuild(self, media: Any, room: str, stalled: int = 0, why: str = "") -> None:
         """A new datagram session (new tunnels, new destination) in place of
         [media]'s, announced to the call once up. One at a time. [stalled]:
         how many participants the watchdog found silent -- such a rebuild is
@@ -352,7 +393,7 @@ class GroupCallBridge:
                 self._reopened_at = time.monotonic()
         if stalled:
             _TRACE.record("group_call", "receive_stalled", "warning",
-                          silent=stalled, attempt=self._reopens)
+                          silent=stalled, attempt=self._reopens, why=why or None)
         loop = self._loop
 
         async def rebuild():

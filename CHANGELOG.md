@@ -18,6 +18,25 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: everyone quiet at once, or just one (2026-12-11; the
+  devices' reports of 2026-12-10).** docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - A call everyone else has left (each said so, or moved to a newer call)
+    ends 5 s after the last of them, once its ring can no longer be
+    answered (`ALL_LEFT_SECONDS`). Before, it waited the 90 s alone timeout:
+    the desktop sat in its call for ~95 s after both phones hung up, media
+    on and probing its room every 30 s. A call nobody ever answered still
+    waits 90 s for answers.
+  - The receive watchdog rebuilds the media session only when it is our
+    side that failed:
+    - Every participant (two or more) going quiet within 5 s of the others
+      (`QUIET_WINDOW`): rebuilt after 10 s (`RX_ALL_QUIET`) instead of 20 s.
+    - One going quiet while another is heard: no rebuild, and none of the
+      two rebuilds spent.
+    - Everyone quiet one after another: rebuilt once the last has been
+      silent 20 s, as before.
+  - The two rebuilds that could not help on 2026-12-10 (one participant of
+    two gone offline) are no longer made; the two that helped are made, one
+    of them sooner. One existing test changed: it pinned the 90 s tail.
 - **A group deleted for everyone now ends on every member in its room
   (2026-12-07; the phones' reports of 2026-12-03).** The room's destroy
   (XEP-0045 <destroy/>) never reached the app once the room had been

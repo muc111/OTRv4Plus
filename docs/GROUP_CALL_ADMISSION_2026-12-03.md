@@ -453,7 +453,13 @@ of all three (call 9a06097a, 18:01:48–18:05:19).
     that had lost its network.
   - A watchdog that rebuilds sooner when everyone goes silent at once, and
     spends no rebuild when only one of several does, would match all four.
-    Not changed without the owner's go-ahead.
+    Done 2026-12-11 with the owner's go-ahead: `QUIET_WINDOW` (5 s) and
+    `RX_ALL_QUIET` (10 s) in `group_call_bridge.py`; one participant quiet
+    while another is heard spends nothing. In the same change, a call that
+    everyone else has left ends `ALL_LEFT_SECONDS` (5 s) after the last of
+    them, once its ring is over, rather than after the 90 s alone timeout
+    (the desktop's ~95 s tail on 2026-12-10). Tests:
+    `tests/test_group_call_quiet.py`.
 
 Tests: `tests/test_group_call_admission.py` section 7 (real MLS: away and
 back, history kept or not, a leave while away, the grace; the app's bridge
