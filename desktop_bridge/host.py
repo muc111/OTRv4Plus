@@ -488,6 +488,10 @@ def desktop_device_info(app_version: str = "") -> Dict[str, str]:
     # 2026-11-12 could not tell whether the laptop had pulled the fix it
     # was testing. The phones report the same field (BuildConfig.BUILD_ID).
     info["build_id"] = source_build_id()
+    # Whether this engine can be written out in a crash dump
+    # (`_no_core_dumps`): said either way, so "off" is never silent.
+    info["core_limit"] = DUMP_PROTECTION.get("core_limit", "?")
+    info["dumpable_restriction"] = DUMP_PROTECTION.get("dumpable_restriction", "?")
     return info
 
 
@@ -559,22 +563,68 @@ def _real_controller(app, jid, server, sam_host, sam_port):
     return controller_for(app, jid, server, sam_host, sam_port)
 
 
-def _no_core_dumps() -> bool:
-    """Ask that this process is never written out as a core dump: it holds
-    the keys, and the account password while it reconnects
-    (android_bridge/reconnect.py).
+#: The TEST SWITCH for a non-dumpable engine (the owner, 2026-12-11): set
+#: OTRV4PLUS_NON_DUMPABLE=1 where the desktop is started
+#: (`OTRV4PLUS_NON_DUMPABLE=1 otrv4plus-desktop`); the GUI passes its
+#: environment to the engine. Off by default until desktop calls and voice
+#: notes have been checked with it on; then the default flips.
+NON_DUMPABLE_ENV = "OTRV4PLUS_NON_DUMPABLE"
+PR_GET_DUMPABLE, PR_SET_DUMPABLE = 3, 4
 
-    The kernel then writes no core file, and systemd-coredump keeps none
-    ("the core dump will only be processed when the related resource limits
-    are sufficient"). Ubuntu's apport does NOT honour it for its crash
-    reports; docs/SECURITY_INVARIANTS.md INV-02 says so and what to do.
-    Returns whether the limit is in place; never raises."""
+#: What `_no_core_dumps` achieved, for the diagnostic report
+#: (`desktop_device_info`): stated whichever way it went, never silent.
+DUMP_PROTECTION: Dict[str, str] = {"core_limit": "not set",
+                                   "dumpable_restriction": "not set"}
+
+
+def _prctl_non_dumpable(libc: Any = None) -> str:
+    """prctl(PR_SET_DUMPABLE, 0). The kernel then hands this process's memory
+    to no crash collector -- a core file, systemd-coredump or apport,
+    whatever fs.suid_dumpable says (it checks before it picks one) -- and the
+    user's other processes cannot ptrace it or read /proc/<pid>/mem.
+    Returns "on", or "off (why)" with an error NAME only; never raises."""
+    try:
+        import ctypes
+        import errno
+        if libc is None:
+            libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+            err = ctypes.get_errno()
+            return "off (prctl failed: %s)" % errno.errorcode.get(err, "errno %d" % err)
+        if libc.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0:
+            return "off (prctl did not take)"
+        return "on"
+    except (OSError, AttributeError, TypeError, ValueError) as exc:
+        return "off (prctl failed: %s)" % type(exc).__name__
+
+
+def _no_core_dumps(environ: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Ask that this process is never written out in a crash dump: it holds
+    the keys, and the account password while it reconnects
+    (android_bridge/reconnect.py). Fails soft: whatever does not take is
+    reported (DUMP_PROTECTION, the diagnostic report) and the engine starts.
+
+      * core_limit: RLIMIT_CORE 0. The kernel writes no core file and
+        systemd-coredump keeps none. Ubuntu's apport ignores it.
+      * dumpable_restriction: prctl(PR_SET_DUMPABLE, 0), behind the test
+        switch NON_DUMPABLE_ENV. Stops apport too: the kernel hands it no
+        core at all (docs/SECURITY_INVARIANTS.md INV-02, with what it does
+        not stop)."""
+    environ = os.environ if environ is None else environ
+    state: Dict[str, str] = {}
     try:
         import resource
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        return resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
-    except (ImportError, ValueError, OSError):
-        return False
+        state["core_limit"] = ("on" if resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+                               else "off (the limit did not take)")
+    except (ImportError, ValueError, OSError) as exc:
+        state["core_limit"] = "off (%s)" % type(exc).__name__
+    if str(environ.get(NON_DUMPABLE_ENV, "")).strip() == "1":
+        state["dumpable_restriction"] = _prctl_non_dumpable()
+    else:
+        state["dumpable_restriction"] = "off (test switch %s not set)" % NON_DUMPABLE_ENV
+    DUMP_PROTECTION.update(state)
+    return state
 
 
 def main() -> int:

@@ -73,10 +73,63 @@ engine's memory to disk: its keys, and the password while it reconnects. To
 prevent it, disable apport (`sudo systemctl disable --now apport`), or delete
 `/var/crash/_usr_bin_python3*` after a crash.
 
-`prctl(PR_SET_DUMPABLE, 0)` would stop every collector, apport included. It
-is not set: it also hides the engine's `/proc` entries from the user's other
-processes, which the sound server may consult when it checks a client, so
-desktop audio has to be tested with it first.
+**The non-dumpable engine: a TEST SWITCH for now** (the owner, 2026-12-11).
+Start the desktop with `OTRV4PLUS_NON_DUMPABLE=1 otrv4plus-desktop`; the GUI
+passes its environment to the engine.
+
+How it works:
+
+- At start, before any key or password exists in the process, the engine
+  calls `prctl(PR_SET_DUMPABLE, 0)` (`_no_core_dumps`).
+- It fails soft. If the call is refused, the engine starts anyway, and the
+  diagnostic report's device facts say so: `dumpable_restriction: off
+  (prctl failed: EPERM)`, or `off (test switch ... not set)` when the switch
+  is off. `core_limit` is reported the same way.
+- It is off by default until desktop calls and voice notes have been checked
+  with it on. Then the default flips and this paragraph changes.
+
+What it closes:
+
+- **Every crash collector.** The kernel checks the flag before it picks a
+  collector, so no core goes to a file, systemd-coredump or apport, whatever
+  `fs.suid_dumpable` says.
+  - Shown on 2026-12-11 (kernel 6.18), first with a plain core file: a
+    dumpable crash left a 5.4 MB core, a non-dumpable one none
+    (`test_the_kernel_hands_no_core_of_a_non_dumpable_process`).
+  - Then with a pipe helper standing in for apport, at `fs.suid_dumpable` 0
+    and 2: the helper got the full core of every dumpable crash, including
+    one with the core limit at 0, and was never called for a non-dumpable
+    one.
+- **Other processes of the same user.** They cannot ptrace the engine or
+  read `/proc/<pid>/mem`, `maps` or `environ`.
+
+What it does not close:
+
+- Anything with root or `CAP_SYS_PTRACE`.
+- kdump and other whole-memory kernel crash dumps.
+- Swap and hibernation, which can write any page to disk.
+- **Programs the engine starts.** The kernel makes them dumpable again at
+  `exec`, and a third-party binary cannot be made to call `prctl`. They do
+  inherit the core limit, which apport ignores. Two of them matter:
+  - `secret-tool` receives the key-wrapping key on stdin when it is stored
+    or looked up (`android_bridge/key_custody.py`).
+  - `parec`/`pacat` carry call audio.
+
+The audio caveat: the sound server checks the process that connects to it.
+On the desktop those are the `parec`/`pacat` helpers, which are dumpable
+again, so audio should be unaffected. That is to be shown on a desktop, with
+a group call and a voice note, before the default flips.
+
+To check on Ubuntu with the switch on:
+
+1. The report says `dumpable_restriction: on`.
+2. `cat /proc/sys/kernel/core_pattern` starts with `|/usr/share/apport`,
+   which means apport is live.
+3. `pkill -ABRT -f desktop_bridge.host` leaves nothing new in `/var/crash`
+   (or in `coredumpctl list`).
+
+Do not run step 3 without the switch except on a throwaway account: the
+report it writes contains that engine's keys.
 
 **Limit:** Dropping a Python str releases the reference but cannot overwrite the buffer.  Unfixable while credential handling is Python-side -- slixmpp for XMPP, otrv4+.py for IRC -- and not merely by moving storage into Rust, since getpass returns a str.  See INV-08.  Each reconnect attempt hands the controller a `str` too (slixmpp's SASL needs one), released when the attempt and its transport are done.
 

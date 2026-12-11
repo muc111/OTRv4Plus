@@ -64,7 +64,9 @@ INVARIANTS: Tuple[Invariant, ...] = (
                   "another account, shutdown, a refusal (before it is "
                   "shown) and after 12 failed attempts; never printed, "
                   "serialised or copied.  The engine sets its core limit "
-                  "to 0.",
+                  "to 0, and with the test switch OTRV4PLUS_NON_DUMPABLE=1 "
+                  "makes itself non-dumpable (prctl), which no crash "
+                  "collector gets past.",
         limits="Dropping a Python str releases the reference but cannot "
                "overwrite the buffer.  Unfixable while credential "
                "handling is Python-side -- slixmpp for XMPP, "
@@ -72,8 +74,10 @@ INVARIANTS: Tuple[Invariant, ...] = (
                "into Rust, since getpass returns a str.  See INV-08.  "
                "Each reconnect attempt hands the controller a str too.  "
                "Ubuntu's apport ignores the core limit: where it is "
-               "enabled, an engine crash can write its memory to "
-               "/var/crash.",
+               "enabled and the test switch is off, an engine crash can "
+               "write its memory to /var/crash.  Programs the engine "
+               "starts are dumpable again after exec (secret-tool sees "
+               "the key-wrapping key).",
     ),
     Invariant(
         id="INV-03",

@@ -79,6 +79,11 @@ owner signed off the SMP security wording below on 2026-12-02.
     - The engine asks the system not to write it out in a crash dump. The
       kernel and systemd-coredump honour that; Ubuntu's apport does not
       (docs/SECURITY_INVARIANTS.md INV-02 says what to do).
+    - Test switch: `OTRV4PLUS_NON_DUMPABLE=1 otrv4plus-desktop` makes the
+      engine non-dumpable (`prctl`). No crash collector then gets its
+      memory, apport included, and the user's other processes cannot read
+      it. Off by default until desktop calls and voice notes have been
+      checked with it on. The diagnostic report says which way it went.
   - No change in this release made drops more frequent. Each drop in the
     reports had an outside cause (server restart, Wi-Fi lost, the server
     closing the stream); details in the commit message.

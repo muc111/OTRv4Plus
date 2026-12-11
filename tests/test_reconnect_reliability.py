@@ -42,8 +42,10 @@ import pathlib
 import pickle
 import re
 import secrets
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -976,17 +978,116 @@ class TestThePasswordHeldForReconnect:
         host.call("disconnect", {})
 
 
+def engine_start(after, switch=None):
+    """Run `_no_core_dumps` in a fresh process (it changes the process for
+    good), then `after`; returns what it printed."""
+    env = {k: v for k, v in os.environ.items() if k != H.NON_DUMPABLE_ENV}
+    if switch is not None:
+        env[H.NON_DUMPABLE_ENV] = switch
+    code = ("import ctypes, os, resource, sys; sys.path.insert(0, %r); "
+            "from desktop_bridge import host; " % ROOT) + after
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                         text=True, timeout=120, cwd=ROOT, env=env)
+    assert out.returncode == 0, out.stderr[-500:]
+    return out.stdout.strip()
+
+
+GET_DUMPABLE = "ctypes.CDLL(None).prctl(3, 0, 0, 0, 0)"
+
+
 class TestNoCoreDumps:
-    """The engine asks that it is never written out as a core dump."""
+    """The engine asks that it is never written out in a crash dump."""
 
     def test_the_limit_is_set(self):
-        code = ("import resource, sys; sys.path.insert(0, %r); "
-                "from desktop_bridge import host; ok = host._no_core_dumps(); "
-                "print(ok, resource.getrlimit(resource.RLIMIT_CORE))" % ROOT)
-        out = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                             text=True, timeout=120, cwd=ROOT)
-        assert out.returncode == 0, out.stderr[-500:]
-        assert out.stdout.strip() == "True (0, 0)"
+        said = engine_start("s = host._no_core_dumps(); "
+                            "print(s['core_limit'], resource.getrlimit(resource.RLIMIT_CORE))")
+        assert said == "on (0, 0)"
+
+    def test_by_default_the_engine_stays_dumpable_and_says_so(self):
+        """Until desktop audio has been checked with it (the owner's order,
+        2026-12-11), the restriction is behind the test switch."""
+        said = engine_start("s = host._no_core_dumps(); "
+                            "print(s['dumpable_restriction'], '|', %s)" % GET_DUMPABLE)
+        assert said == "off (test switch OTRV4PLUS_NON_DUMPABLE not set) | 1"
+
+    def test_the_test_switch_makes_it_non_dumpable(self):
+        said = engine_start("s = host._no_core_dumps(); "
+                            "print(s['dumpable_restriction'], '|', %s)" % GET_DUMPABLE,
+                            switch="1")
+        assert said == "on | 0"
+
+    @pytest.mark.parametrize("value", ["0", "", "yes", "true"])
+    def test_only_1_turns_it_on(self, value):
+        said = engine_start("print(host._no_core_dumps()['dumpable_restriction'])",
+                            switch=value)
+        assert said.startswith("off")
+
+    def test_a_failure_is_reported_and_the_engine_starts(self):
+        """Fail soft: the reason (an error NAME) is in the diagnostic report,
+        and nothing stops."""
+        said = engine_start(
+            "host._prctl_non_dumpable = lambda libc=None: 'off (prctl failed: EPERM)'; "
+            "s = host._no_core_dumps(); d = host.desktop_device_info('t'); "
+            "print(s['dumpable_restriction'], '|', d['dumpable_restriction'], '|', "
+            "d['core_limit'])", switch="1")
+        assert said == "off (prctl failed: EPERM) | off (prctl failed: EPERM) | on"
+
+    def test_prctl_failing_three_ways_never_raises(self):
+        import ctypes
+        import errno
+
+        class Refusing:
+            def prctl(self, *args):
+                ctypes.set_errno(errno.EPERM)
+                return -1
+
+        class Missing:
+            def prctl(self, *args):
+                raise OSError("no prctl on this system")
+
+        class NotTaking:
+            def prctl(self, option, *args):
+                return 0 if option == H.PR_SET_DUMPABLE else 1
+        assert H._prctl_non_dumpable(Refusing()) == "off (prctl failed: EPERM)"
+        assert H._prctl_non_dumpable(Missing()) == "off (prctl failed: OSError)"
+        assert H._prctl_non_dumpable(NotTaking()) == "off (prctl did not take)"
+
+    def test_the_report_states_it_either_way(self, monkeypatch):
+        monkeypatch.setitem(H.DUMP_PROTECTION, "core_limit", "on")
+        monkeypatch.setitem(H.DUMP_PROTECTION, "dumpable_restriction",
+                            "off (prctl failed: EPERM)")
+        info = H.desktop_device_info("t")
+        assert info["core_limit"] == "on"
+        assert info["dumpable_restriction"] == "off (prctl failed: EPERM)"
+
+    def test_the_kernel_hands_no_core_of_a_non_dumpable_process(self):
+        """Empirical, where this machine writes plain core files: the same
+        crash leaves a core when dumpable and none when not. (The kernel
+        checks before it picks a collector, so a pipe to apport or
+        systemd-coredump gets nothing either; reproduced by hand with a pipe
+        helper and fs.suid_dumpable=2, 2026-12-11.)"""
+        pattern = pathlib.Path("/proc/sys/kernel/core_pattern").read_text().strip()
+        if pattern.startswith("|") or "/" in pattern:
+            pytest.skip("this machine's crash collector is not a plain core file")
+        code = ("import os, resource, sys; sys.path.insert(0, %r); "
+                "resource.setrlimit(resource.RLIMIT_CORE, "
+                "(resource.RLIM_INFINITY, resource.RLIM_INFINITY)); "
+                "from desktop_bridge import host; "
+                "print(host._prctl_non_dumpable() if sys.argv[1] == 'on' else 'off', "
+                "flush=True); os.abort()" % ROOT)
+        left = {}
+        for mode in ("off", "on"):
+            where = tempfile.mkdtemp()
+            try:
+                out = subprocess.run([sys.executable, "-c", code, mode], cwd=where,
+                                     capture_output=True, text=True, timeout=120)
+                left[mode] = (out.stdout.strip(),
+                              [n for n in os.listdir(where) if n.startswith("core")])
+            finally:
+                shutil.rmtree(where, ignore_errors=True)
+        if not left["off"][1]:
+            pytest.skip("this machine writes no core file even when dumpable")
+        assert left["on"] == ("on", [])
 
     def test_main_sets_it_before_anything_else(self):
         src = inspect.getsource(H.main)
