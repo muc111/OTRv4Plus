@@ -18,6 +18,33 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Connection: back by itself after a drop, on every app (2026-12-11; the
+  devices' reports of 2026-12-10).**
+  - The desktop now reconnects by itself (android_bridge/reconnect.py,
+    wired into desktop_bridge/host.py). Before, any drop left it "Not
+    connected." until signed in by hand: the server restarting
+    (`system-shutdown`), the server closing the stream
+    (`policy-violation`), the I2P stream ending, or the keepalive giving up
+    on a silent stream. The banner says it is reconnecting.
+  - Phones and desktop follow one rule:
+    - A connection that was up a minute or more and dropped is tried again
+      after 5 s (±25%). Before, the phones waited the first backoff of 30 s
+      (24 s and 31 s in the reports).
+    - A connection that drops sooner, or a failed attempt, waits 30 s,
+      doubling to 5 minutes, each wait ±25%. There is no limit on the number
+      of tries.
+    - A success starts over. One attempt runs at a time, one retry is
+      scheduled per drop, and none while connected.
+    - It does not reconnect after Disconnect, or after a refusal only the
+      user can answer: wrong password, ban, signed in elsewhere, signed out
+      or removed by the administrator, or the server's identity changed.
+  - The desktop keeps the password in the engine process only, for the
+    reconnect. The engine already holds it while connected. It is never on
+    disk, on screen or in a log, and is dropped on Disconnect, Wipe,
+    another account or such a refusal.
+  - No change in this release made drops more frequent. Each drop in the
+    reports had an outside cause (server restart, Wi-Fi lost, the server
+    closing the stream); details in the commit message.
 - **Group calls: everyone quiet at once, or just one (2026-12-11; the
   devices' reports of 2026-12-10).** docs/GROUP_CALL_ADMISSION_2026-12-03.md.
   - A call everyone else has left (each said so, or moved to a newer call)

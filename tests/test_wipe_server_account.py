@@ -124,6 +124,7 @@ def test_the_desktop_host_passes_the_choice():
 
     h = Host.__new__(Host)
     h.controller, h.app = Target(), None
+    h._auto = None                       # no automatic reconnect armed
     import threading
     h._stop = threading.Event()
     h.call("wipe", {"delete_account": True})

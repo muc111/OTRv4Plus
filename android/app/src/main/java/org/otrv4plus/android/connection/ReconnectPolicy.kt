@@ -35,11 +35,22 @@ package org.otrv4plus.android.connection
  * tunnel build rather than the sub-second figure a clearnet client would use.
  * The terminal client's IRC reconnect settled on 30/60/90/120s for the same
  * reason; this is that shape, as a capped doubling.
+ *
+ * That is the wait after a FAILED attempt. A connection that worked and then
+ * dropped -- a server restart, a Wi-Fi hand-over, the stream ended by the
+ * server -- has not failed yet, and is tried again after [dropRetryMs]
+ * ([afterDropDelayMs]). Waiting a tunnel build's worth before even trying
+ * left phones off-line for half a minute after every such drop (device logs,
+ * 2026-12-10: retries 24 s and 31 s after the server restarted).
  */
 class ReconnectPolicy(
     private val firstDelayMs: Long = DEFAULT_FIRST_DELAY_MS,
     private val maxDelayMs: Long = DEFAULT_MAX_DELAY_MS,
     private val factor: Double = 2.0,
+    /** The wait after a connection that worked dropped ([afterDropDelayMs]). */
+    private val dropRetryMs: Long = DEFAULT_DROP_RETRY_MS,
+    /** Up this long, a connection "worked"; a shorter one dropping is a failure. */
+    private val stableMs: Long = DEFAULT_STABLE_MS,
     /**
      * Spread each delay by up to this fraction either way (0.25: 75-125%).
      * When a server restarts, every phone drops at the same moment; without
@@ -130,6 +141,25 @@ class ReconnectPolicy(
     }
 
     /**
+     * How long to wait after a connection that was up for [upMs] dropped, or
+     * null for "do not" (the user asked to stay disconnected).
+     *
+     * Up [stableMs] or longer, it worked: [dropRetryMs] spread by the jitter
+     * (a server restart drops every phone at once, and they must not all
+     * come back in the same second), and the backoff starts over -- the drop
+     * is not a failure, so if this attempt fails the next wait is
+     * [firstDelayMs]. Up for less, it counts as a failure ([nextDelayMs]): a
+     * server that lets us in and throws us out at once is not hammered.
+     */
+    fun afterDropDelayMs(upMs: Long): Long? {
+        if (suppressed) return null
+        if (upMs < stableMs) return nextDelayMs()
+        attempts = 0
+        val spread = if (jitter > 0) 1.0 + jitter * (2 * random() - 1) else 1.0
+        return (dropRetryMs * spread).toLong().coerceAtLeast(1L)
+    }
+
+    /**
      * How long to wait before trying again, or null for "do not".
      *
      * Null means exactly that and nothing else: the user asked to stay
@@ -178,5 +208,15 @@ class ReconnectPolicy(
 
         /** Five minutes. Long enough to be quiet, short enough to recover. */
         const val DEFAULT_MAX_DELAY_MS = 300_000L
+
+        /**
+         * After a connection that worked dropped: seconds, not a tunnel
+         * build -- the router's tunnels usually outlive the XMPP stream, and
+         * when they do not, the attempt fails and the usual backoff follows.
+         */
+        const val DEFAULT_DROP_RETRY_MS = 5_000L
+
+        /** Up a minute, a connection worked (android_bridge/reconnect.py: STABLE). */
+        const val DEFAULT_STABLE_MS = 60_000L
     }
 }

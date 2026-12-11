@@ -51,6 +51,19 @@ class LinkPhaseTest {
     }
 
     @Test
+    fun `the desktop waiting to sign in again by itself is reconnecting`() {
+        // Not a controller stage: the desktop host's own word while a retry
+        // is scheduled (android_bridge/reconnect.py). Without it the desktop
+        // said "Not connected." and never came back by itself.
+        assertEquals(LinkPhase.RECONNECTING, LinkPhase.fromStage("reconnecting", false))
+        assertEquals(LinkPhase.RECONNECTING,
+                     LinkPhase.fromStage(LinkPhase.RECONNECTING_STAGE, false))
+        assertTrue(LinkPhase.RECONNECTING.busy)
+        assertFalse(LinkPhase.RECONNECTING.canSend)
+        assertFalse(LinkPhase.RECONNECTING_STAGE in LinkPhase.STAGES)
+    }
+
+    @Test
     fun `an unknown stage is progress, not success and not defeat`() {
         val phase = LinkPhase.fromStage("some_new_stage", false)
         assertEquals(LinkPhase.CONNECTING, phase)

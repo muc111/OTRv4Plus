@@ -225,13 +225,24 @@ class Host:
     Kotlin's Dispatchers.IO runs them on Android."""
 
     def __init__(self, out, app_factory: Optional[Callable[[], Any]] = None,
-                 controller_factory: Optional[Callable[..., Any]] = None):
+                 controller_factory: Optional[Callable[..., Any]] = None,
+                 reconnect_factory: Optional[Callable[..., Any]] = None):
         self._out = out
         self._out_lock = threading.Lock()
         self._app_factory = app_factory or _real_app
         self._controller_factory = controller_factory or _real_controller
+        #: Builds the AutoReconnect (tests: with their own clock).
+        self._reconnect_factory = reconnect_factory
         self.app: Any = None
         self.controller: Any = None
+        #: Brings a dropped connection back by itself (android_bridge.reconnect):
+        #: armed by a successful sign-in, disarmed by Disconnect, Wipe, another
+        #: account or a refusal that needs the user. The phones' equivalent is
+        #: OtrConnectionService; the desktop had none (device reports,
+        #: 2026-12-10: a drop left it "Not connected." until signed in by hand).
+        self._auto: Any = None
+        #: The controller `_auto` watches.
+        self._auto_for: Any = None
         self._stop = threading.Event()
         self._pool = ThreadPoolExecutor(max_workers=WORKERS,
                                         thread_name_prefix="otr-host")
@@ -256,6 +267,12 @@ class Host:
         if ctl is None:
             return {"stage": "idle", "connected": False}
         status = plain(ctl.status())
+        retry = self._auto.retry_in() if self._auto is not None else None
+        if retry is not None and not status.get("connected"):
+            # Waiting to try again by itself: the screen says "reconnecting"
+            # (LinkPhase), not "Not connected.".
+            status["stage"] = "reconnecting"
+            status["retry_in_s"] = int(retry + 0.999)
         if last is not None:
             status["last"] = plain(last)
         try:
@@ -266,6 +283,7 @@ class Host:
 
     def call(self, op: str, args: Dict[str, Any]) -> Any:
         if op == "prepare":
+            self._stop_reconnecting("new_account")
             self.controller = self._controller_factory(
                 self.app, str(args.get("jid", "")), str(args.get("server", "")),
                 str(args.get("sam_host", "")), int(args.get("sam_port", 0) or 0))
@@ -275,8 +293,13 @@ class Host:
         if op == "connect":
             if self.controller is None:
                 raise _Coded("not_prepared")
-            return self._status(self.controller.connect(str(args.get("password", ""))))
+            password = str(args.get("password", ""))
+            outcome = self.controller.connect(password)
+            if isinstance(outcome, dict) and outcome.get("ok"):
+                self._reconnect_with(password)
+            return self._status(outcome)
         if op in ("wipe", "wipe_crypto"):
+            self._stop_reconnecting("wipe")
             target = self.controller if self.controller is not None else self.app
             if op == "wipe":
                 result = plain(target.wipe(delete_account=bool(args.get("delete_account"))))
@@ -290,12 +313,40 @@ class Host:
         if op in CONTROLLER_OPS:
             if self.controller is None:
                 raise _Coded("not_prepared")
-            return plain(getattr(self.controller, op)(
-                *[args[a] for a in CONTROLLER_OPS[op] if a in args]))
+            if op == "disconnect":
+                self._stop_reconnecting("user")    # before: no attempt after it
+            result = getattr(self.controller, op)(
+                *[args[a] for a in CONTROLLER_OPS[op] if a in args])
+            if (op == "change_password" and self._auto is not None
+                    and isinstance(result, dict) and result.get("ok")):
+                self._auto.password_changed(str(args.get("new_password", "")))
+            return plain(result)
         if op in APP_OPS:
             return plain(getattr(self.app, op)(
                 *[args[a] for a in APP_OPS[op] if a in args]))
         raise _Coded("unknown_op")
+
+    def _reconnect_with(self, password: str) -> None:
+        """Signed in: arm the automatic reconnect for this controller."""
+        ctl = self.controller
+        auto = self._auto
+        if auto is None or self._auto_for is not ctl:
+            self._stop_reconnecting("new_account")
+            if self._reconnect_factory is not None:
+                make = self._reconnect_factory
+            else:
+                from android_bridge.reconnect import AutoReconnect as make
+            auto = make(connect=ctl.connect, status=ctl.status,
+                        disconnect=getattr(ctl, "disconnect", None))
+            self._auto, self._auto_for = auto, ctl
+        auto.arm(password)
+        auto.start()
+
+    def _stop_reconnecting(self, why: str) -> None:
+        auto = self._auto
+        if auto is not None:
+            auto.disarm(why)
+            auto.stop()
 
     def diagnostic_report(self, app_version: str = "") -> str:
         """The same redacted report the phones save (android_bridge.report).
@@ -378,6 +429,8 @@ class Host:
             if self._stop.is_set():
                 break
         self._stop.set()
+        # The GUI is gone: no sign-in after it, and the password goes too.
+        self._stop_reconnecting("shutdown")
         self._pool.shutdown(wait=False, cancel_futures=True)
         try:
             if self.app is not None:

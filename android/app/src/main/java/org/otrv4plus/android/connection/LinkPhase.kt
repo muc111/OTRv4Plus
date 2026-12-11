@@ -91,7 +91,15 @@ enum class LinkPhase {
             // Not FAILED either — it succeeded.
             stage == "registered" -> STOPPED
             stage == "failed" -> FAILED
+            // Not a controller stage, so not in STAGES: the desktop host's
+            // word while it waits to sign in again by itself after a drop
+            // (android_bridge/reconnect.py). The phones set RECONNECTING
+            // from their own service loop instead.
+            stage == RECONNECTING_STAGE -> RECONNECTING
             else -> CONNECTING
         }
+
+        /** The desktop host's stage while a retry is scheduled (desktop_bridge/host.py). */
+        const val RECONNECTING_STAGE = "reconnecting"
     }
 }
