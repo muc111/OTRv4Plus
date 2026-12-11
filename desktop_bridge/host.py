@@ -267,14 +267,24 @@ class Host:
         if ctl is None:
             return {"stage": "idle", "connected": False}
         status = plain(ctl.status())
-        retry = self._auto.retry_in() if self._auto is not None else None
+        if last is not None:
+            status["last"] = plain(last)
+        auto = self._auto
+        if auto is not None and not status.get("connected"):
+            # A refusal only the user can answer clears the reconnect's
+            # password BEFORE this status can put the question on screen, so
+            # the answer can never come from a stale copy (the owner's
+            # condition, 2026-12-11; android_bridge/reconnect.py).
+            refused = str((status.get("last") or {}).get("code") or "")
+            from android_bridge.reconnect import NEEDS_THE_USER
+            if refused in NEEDS_THE_USER:
+                auto.disarm(refused)
+        retry = auto.retry_in() if auto is not None else None
         if retry is not None and not status.get("connected"):
             # Waiting to try again by itself: the screen says "reconnecting"
             # (LinkPhase), not "Not connected.".
             status["stage"] = "reconnecting"
             status["retry_in_s"] = int(retry + 0.999)
-        if last is not None:
-            status["last"] = plain(last)
         try:
             status["inputs_text"] = str(ctl.inputs_text())
         except Exception:
@@ -549,7 +559,27 @@ def _real_controller(app, jid, server, sam_host, sam_port):
     return controller_for(app, jid, server, sam_host, sam_port)
 
 
+def _no_core_dumps() -> bool:
+    """Ask that this process is never written out as a core dump: it holds
+    the keys, and the account password while it reconnects
+    (android_bridge/reconnect.py).
+
+    The kernel then writes no core file, and systemd-coredump keeps none
+    ("the core dump will only be processed when the related resource limits
+    are sufficient"). Ubuntu's apport does NOT honour it for its crash
+    reports; docs/SECURITY_INVARIANTS.md INV-02 says so and what to do.
+    Returns whether the limit is in place; never raises."""
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        return resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+    except (ImportError, ValueError, OSError):
+        return False
+
+
 def main() -> int:
+    # First, before any secret exists in this process.
+    _no_core_dumps()
     # Before anything imports the bridge's audio: this is Linux, not Android
     # (android_bridge.android_audio.HOST_ENV).
     os.environ["OTRV4PLUS_HOST"] = "desktop"

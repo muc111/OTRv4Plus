@@ -18,21 +18,35 @@ desktop Host -- with a clock driven by hand:
   b) failed attempts back off, capped and spread; a success resets it;
   c) one retry scheduled at a time, one attempt at a time, none while
      connected, none after the user said stop;
-  d) drop -> "reconnecting" -> connected, through the desktop host.
+  d) drop -> "reconnecting" -> connected, through the desktop host;
+  e) INV-02: the password the desktop keeps for this (the owner's
+     conditions, 2026-12-11) is a buffer overwritten on every way out --
+     Disconnect, Wipe, another account, shutdown, a refusal (before the
+     refusal is shown), giving up after GIVE_UP_AFTER failures -- is never
+     printed, serialised or copied, is not kept alive by an exception, and
+     the engine asks for no core dumps.
 
 The Kotlin half (ReconnectPolicy.afterDropDelayMs, LinkPhase "reconnecting")
 runs on the JVM in ReconnectPolicyTest and LinkPhaseTest; here, that both
 halves use the same numbers and the same list of refusals.
 """
 import asyncio
+import copy
+import gc
+import hashlib
+import inspect
 import io
 import json
 import os
 import pathlib
+import pickle
 import re
+import secrets
+import subprocess
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -396,16 +410,55 @@ class TestBackoff:
                     if i % 7 == 0 else policy.after_failure())
             assert R.DROP_RETRY * 0.75 <= wait <= R.MAX_DELAY * 1.25
 
-    def test_there_is_no_limit_on_the_number_of_tries(self):
-        """The bound is on the wait: a laptop off the network for a day
-        still comes back."""
+    def test_it_gives_up_after_a_bounded_run_of_failures(self):
+        """The owner's bound (2026-12-11): the password is kept between a
+        drop and the reconnect, not for as long as the network is gone.
+        After GIVE_UP_AFTER failed attempts in a row it is overwritten, the
+        controller is disconnected (its transport's copy goes too), and the
+        user signs in again."""
         clock = Clock()
-        server = Scripted([FAIL] * 300)
+        server = Scripted([FAIL] * 100)
+        auto = watcher(server, clock)
+        buf = auto._secret._buf
+        server.drop()
+        for _ in range(R.GIVE_UP_AFTER):
+            next_wait(auto, clock)
+        assert not auto.armed and server.disconnects == 1
+        assert set(buf) <= {0}
+        for _ in range(10):
+            clock.now += R.MAX_DELAY * 2
+            auto.tick()
+        assert len(server.passwords) == R.GIVE_UP_AFTER
+        assert [e["fields"]["reason"] for e in reconnect_events()
+                if e["event"] == "stopped"] == ["gave_up"]
+
+    def test_a_success_starts_the_count_again(self):
+        clock = Clock()
+        server = Scripted([FAIL] * (R.GIVE_UP_AFTER - 1))
         auto = watcher(server, clock)
         server.drop()
-        for _ in range(301):
+        for _ in range(R.GIVE_UP_AFTER):         # 11 failures, then back
             next_wait(auto, clock)
         assert server.up and auto.armed
+        server.answers = [FAIL] * (R.GIVE_UP_AFTER - 1)
+        server.drop()
+        for _ in range(R.GIVE_UP_AFTER - 1):
+            next_wait(auto, clock)
+        assert auto.armed, "the count is of failures IN A ROW"
+
+    def test_signing_in_again_starts_the_count_again(self):
+        clock = Clock()
+        server = Scripted([FAIL] * 100)
+        auto = watcher(server, clock)
+        server.drop()
+        for _ in range(R.GIVE_UP_AFTER - 1):
+            next_wait(auto, clock)
+        server.up = True                         # the user signed in by hand
+        auto.arm(PASSWORD)
+        server.drop()
+        for _ in range(R.GIVE_UP_AFTER - 1):
+            next_wait(auto, clock)
+        assert auto.armed
 
 
 class TestOneAtATime:
@@ -499,12 +552,14 @@ class TestOneAtATime:
         clock = Clock()
         server = Scripted([{"ok": False, "code": "auth_failed"}])
         auto = watcher(server, clock)
+        buf = auto._secret._buf
         server.drop()
         next_wait(auto, clock)
         for _ in range(10):
             clock.now += 400
             auto.tick()
         assert len(server.passwords) == 1 and not auto.armed
+        assert set(buf) <= {0}, "overwritten, not merely dropped"
 
     def test_start_twice_is_one_watch(self, monkeypatch):
         monkeypatch.setattr(R, "POLL", 0.01)
@@ -695,3 +750,246 @@ class TestBothHalvesAgree:
         banner = (pathlib.Path(ROOT) / "desktop/src/main/kotlin/org/otrv4plus/"
                   "desktop/ui/MainScreen.kt").read_text()
         assert "LinkPhase.RECONNECTING ->" in banner
+
+
+# -- e) the password kept for the reconnect (INV-02) ----------------------------
+
+def fresh_password():
+    """Made at run time, not an interned literal: whether anything else
+    still refers to THIS object can be asked of the garbage collector."""
+    return "pw-" + secrets.token_hex(12)
+
+
+def zeroed(buf):
+    return len(buf) > 0 and set(buf) == {0}
+
+
+def copies_kept(text):
+    """Containers anywhere in the process that hold the password: the very
+    object, or an equal copy of it. Frames are left out: the test's own
+    frame holds the original. (No nested scope in here: a generator
+    expression would put `text` in a cell, and the scan would find it.)"""
+    found = []
+    for obj in gc.get_objects():
+        try:
+            if isinstance(obj, dict):
+                values = list(obj.values()) + list(obj.keys())
+            elif isinstance(obj, (list, tuple, set, frozenset)):
+                values = list(obj)
+            elif isinstance(obj, types.CellType):
+                values = [obj.cell_contents]
+            else:
+                continue
+        except Exception:
+            continue
+        for value in values:
+            if isinstance(value, str) and value == text:
+                found.append(type(obj).__name__)
+                break
+    return found
+
+
+class TestThePasswordHeldForReconnect:
+    """The owner's conditions for keeping it (2026-12-11)."""
+
+    class HandDriven(R.AutoReconnect):
+        def start(self):
+            pass
+
+    def _host(self, clock, links, made):
+        def ctl_factory(_app, jid, server, sam_host, sam_port):
+            made.append(controller(links))
+            return made[-1]
+
+        def auto_factory(**kw):
+            return self.HandDriven(policy=steady(), clock=clock, **kw)
+        host = H.Host(io.StringIO(), app_factory=FakeApp,
+                      controller_factory=ctl_factory, reconnect_factory=auto_factory)
+        host.start()
+        host.call("prepare", {"jid": JID})
+        return host
+
+    def _signed_in(self, password):
+        clock, links, made = Clock(), [], []
+        host = self._host(clock, links, made)
+        assert host.call("connect", {"password": password})["connected"]
+        return host, links, made, clock
+
+    def test_held_in_a_buffer_that_is_overwritten(self):
+        pw = fresh_password()
+        auto = R.AutoReconnect(connect=lambda p: {"ok": True},
+                               status=lambda: {"connected": True})
+        auto.arm(pw)
+        buf = auto._secret._buf
+        assert isinstance(buf, bytearray) and bytes(buf) == pw.encode()
+        auto.disarm("user")
+        assert zeroed(buf) and auto._secret is None
+
+    def test_a_new_password_overwrites_the_old_one(self):
+        auto = R.AutoReconnect(connect=lambda p: {"ok": True},
+                               status=lambda: {"connected": True})
+        auto.arm(fresh_password())
+        first = auto._secret._buf
+        auto.password_changed(fresh_password())
+        assert zeroed(first)
+        second = auto._secret._buf
+        auto.arm(fresh_password())                 # signed in again
+        assert zeroed(second) and auto.armed
+
+    @pytest.mark.parametrize("trigger", [
+        "disconnect", "wipe", "another_account", "shutdown", "refusal", "giving_up"])
+    def test_overwritten_on_every_way_out(self, trigger):
+        pw = fresh_password()
+        host, links, made, clock = self._signed_in(pw)
+        auto = host._auto
+        buf = auto._secret._buf
+        assert bytes(buf) == pw.encode()
+        if trigger == "disconnect":
+            host.call("disconnect", {})
+        elif trigger == "wipe":
+            made[-1].wipe = lambda delete_account=False: {"ok": True}
+            host.call("wipe", {})
+        elif trigger == "another_account":
+            host.call("prepare", {"jid": "bob@otrv4plus.i2p"})
+        elif trigger == "shutdown":
+            host.serve(iter(()))
+        elif trigger == "refusal":
+            stream_error("conflict", "Replaced by a newer sign-in")(links[-1])
+            host.call("status", {})
+        else:
+            auto._connect = lambda password: {"ok": False, "code": "timeout"}
+            stream_error("system-shutdown")(links[-1])
+            for _ in range(R.GIVE_UP_AFTER):
+                next_wait(auto, clock)
+            assert host.call("status", {})["connected"] is False
+            assert made[-1].status()["stage"] == "idle", "disconnected"
+        assert zeroed(buf), trigger
+        assert not auto.armed
+
+    def test_a_refusal_clears_it_before_the_screen_can_show_it(self):
+        """The status that carries the refusal to the screen is computed
+        after the buffer is overwritten -- even when the watch has not
+        looked since -- so the prompt can never be answered from it."""
+        host, links, made, clock = self._signed_in(fresh_password())
+        auto = host._auto
+        buf = auto._secret._buf
+        seen = {}
+        original = auto.disarm
+
+        def disarm(why):
+            original(why)
+            seen.setdefault("zeroed_first", zeroed(buf))
+        auto.disarm = disarm
+        stream_error("policy-violation", "You are banned (until=0)")(links[-1])
+        status = host.call("status", {})           # no tick in between
+        assert status["last"]["code"] == "account_banned"
+        assert seen == {"zeroed_first": True}
+        assert zeroed(buf)
+
+    def test_never_printed_serialised_or_copied(self):
+        pw = fresh_password()
+        auto = R.AutoReconnect(connect=lambda p: {"ok": True},
+                               status=lambda: {"connected": True})
+        auto.arm(pw)
+        secret = auto._secret
+        for shown in (repr(secret), str(secret), repr(auto), str(auto),
+                      "%s %r" % (auto, auto)):
+            assert pw not in shown
+        for attempt in (lambda: pickle.dumps(secret), lambda: copy.copy(secret),
+                        lambda: copy.deepcopy(secret), lambda: json.dumps(secret),
+                        lambda: vars(secret)):
+            with pytest.raises(TypeError):
+                attempt()
+        for attempt in (lambda: pickle.dumps(auto), lambda: copy.copy(auto),
+                        lambda: copy.deepcopy(auto)):
+            with pytest.raises(TypeError):
+                attempt()
+
+    def test_nothing_else_keeps_it(self):
+        """No dict, list, tuple or closure anywhere holds the password,
+        whether this object or an equal copy -- after signing in, and after
+        attempts that fail -- apart from the test's own variable."""
+        pw = fresh_password()
+        digest = hashlib.sha256(pw.encode()).hexdigest()
+        tried = []
+
+        def connect(password):
+            tried.append(hashlib.sha256(password.encode()).hexdigest())
+            return {"ok": False, "code": "timeout"}
+        up = {"connected": True}
+        clock = Clock()
+        auto = R.AutoReconnect(connect=connect, status=lambda: dict(up),
+                               policy=steady(), clock=clock)
+        auto.arm(pw)
+        gc.collect()
+        assert copies_kept(pw) == []
+        up["connected"] = False
+        for _ in range(3):
+            next_wait(auto, clock)
+        assert tried == [digest] * 3, "the attempts did use it"
+        gc.collect()
+        assert copies_kept(pw) == []
+        auto.disarm("user")
+
+    def test_an_attempt_that_raises_keeps_nothing(self):
+        """The exception's frames hold the password: the exception must not
+        be kept anywhere, and only its type is recorded."""
+        class Boom(RuntimeError):
+            pass
+        pw = fresh_password()
+        caught = []
+
+        def connect(password):
+            exc = Boom("the tunnel failed")
+            caught.append(__import__("weakref").ref(exc))
+            raise exc
+        clock = Clock()
+        up = {"connected": True}
+        auto = R.AutoReconnect(connect=connect, status=lambda: dict(up),
+                               policy=steady(), clock=clock)
+        auto.arm(pw)
+        up["connected"] = False
+        next_wait(auto, clock)
+        assert len(caught) == 1
+        gc.collect()
+        assert caught[0]() is None, "the exception was kept"
+        assert copies_kept(pw) == []
+        raised = [e for e in reconnect_events() if e["event"] == "attempt_raised"]
+        assert [e["fields"]["error"] for e in raised] == ["Boom"]
+        assert pw not in json.dumps(TRACE.events())
+        auto.disarm("user")
+
+    def test_never_in_a_status_event_trace_or_report(self):
+        pw = fresh_password()
+        host, links, made, clock = self._signed_in(pw)
+        auto = host._auto
+        stream_error("system-shutdown")(links[-1])
+        auto.tick()
+        clock.now += auto.retry_in()
+        auto.tick()
+        report = host.diagnostic_report("test")
+        assert "could not be built" not in report
+        said = "\n".join((host._out.getvalue(), json.dumps(host.call("status", {})),
+                          json.dumps(TRACE.events()), report, repr(auto),
+                          repr(vars(host))))
+        assert pw not in said
+        host.call("disconnect", {})
+
+
+class TestNoCoreDumps:
+    """The engine asks that it is never written out as a core dump."""
+
+    def test_the_limit_is_set(self):
+        code = ("import resource, sys; sys.path.insert(0, %r); "
+                "from desktop_bridge import host; ok = host._no_core_dumps(); "
+                "print(ok, resource.getrlimit(resource.RLIMIT_CORE))" % ROOT)
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True,
+                             text=True, timeout=120, cwd=ROOT)
+        assert out.returncode == 0, out.stderr[-500:]
+        assert out.stdout.strip() == "True (0, 0)"
+
+    def test_main_sets_it_before_anything_else(self):
+        src = inspect.getsource(H.main)
+        body = src[src.index(":") + 1:]
+        assert body.index("_no_core_dumps()") < body.index("Host(")
+        assert body.index("_no_core_dumps()") < body.index("os.environ")

@@ -56,14 +56,24 @@ INVARIANTS: Tuple[Invariant, ...] = (
         id="INV-02",
         statement="Account passwords are never written to disk.",
         status="PARTIAL",
-        tests=("test_secret_at_rest.py",),
+        tests=("test_secret_at_rest.py", "test_reconnect_reliability.py"),
         rationale="Collected with getpass, held only for the connection "
-                  "attempt, dropped afterwards.",
+                  "attempt, dropped afterwards.  The desktop's automatic "
+                  "reconnect keeps one more copy between a drop and the "
+                  "reconnect: a bytearray overwritten on Disconnect, Wipe, "
+                  "another account, shutdown, a refusal (before it is "
+                  "shown) and after 12 failed attempts; never printed, "
+                  "serialised or copied.  The engine sets its core limit "
+                  "to 0.",
         limits="Dropping a Python str releases the reference but cannot "
                "overwrite the buffer.  Unfixable while credential "
                "handling is Python-side -- slixmpp for XMPP, "
                "otrv4+.py for IRC -- and not merely by moving storage "
-               "into Rust, since getpass returns a str.  See INV-08.",
+               "into Rust, since getpass returns a str.  See INV-08.  "
+               "Each reconnect attempt hands the controller a str too.  "
+               "Ubuntu's apport ignores the core limit: where it is "
+               "enabled, an engine crash can write its memory to "
+               "/var/crash.",
     ),
     Invariant(
         id="INV-03",

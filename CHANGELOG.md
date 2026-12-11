@@ -44,17 +44,29 @@ owner signed off the SMP security wording below on 2026-12-02.
       after 5 s (±25%). Before, the phones waited the first backoff of 30 s
       (24 s and 31 s in the reports).
     - A connection that drops sooner, or a failed attempt, waits 30 s,
-      doubling to 5 minutes, each wait ±25%. There is no limit on the number
-      of tries.
+      doubling to 5 minutes, each wait ±25%. The phones keep trying as long
+      as it takes. The desktop stops after 12 failed attempts in a row
+      (about 45 minutes): it clears the password and asks you to sign in
+      again.
     - A success starts over. One attempt runs at a time, one retry is
       scheduled per drop, and none while connected.
     - It does not reconnect after Disconnect, or after a refusal only the
       user can answer: wrong password, ban, signed in elsewhere, signed out
       or removed by the administrator, or the server's identity changed.
   - The desktop keeps the password in the engine process only, for the
-    reconnect. The engine already holds it while connected. It is never on
-    disk, on screen or in a log, and is dropped on Disconnect, Wipe,
-    another account or such a refusal.
+    reconnect (kept on the owner's conditions, 2026-12-11). The engine
+    already holds it while connected.
+    - It is held in a buffer that is overwritten with zeros, not just
+      dropped: on Disconnect, Wipe, another account, closing the app, a
+      refusal only you can answer, and giving up.
+    - A refusal clears it before the refusal reaches the screen, so the
+      prompt can never be answered from an old copy.
+    - It cannot be printed, serialised or copied. No status, event, log
+      line or report carries it. An attempt that fails with an error
+      records only the error's type and keeps nothing.
+    - The engine asks the system not to write it out in a crash dump. The
+      kernel and systemd-coredump honour that; Ubuntu's apport does not
+      (docs/SECURITY_INVARIANTS.md INV-02 says what to do).
   - No change in this release made drops more frequent. Each drop in the
     reports had an outside cause (server restart, Wi-Fi lost, the server
     closing the stream); details in the commit message.

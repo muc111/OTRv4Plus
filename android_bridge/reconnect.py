@@ -19,9 +19,12 @@ The phones' rules (ReconnectPolicy.kt), the same numbers:
     once is not hammered.
   * After a failed attempt: FIRST_DELAY, doubling, capped at MAX_DELAY, each
     spread by JITTER -- a server restart drops everyone at the same moment,
-    and spread they do not all come back in the same second. The bound is on
-    the delay, never on the number of tries: a laptop off the network for an
-    hour still reconnects when it is back.
+    and spread they do not all come back in the same second.
+  * After GIVE_UP_AFTER failed attempts in a row (about 45 minutes) it stops,
+    lets go of the password and waits for the user to sign in again. The
+    phones have no such limit (they keep the account sealed in the Keystore
+    by design); the desktop's bound is the owner's condition for holding
+    the password at all.
   * A success starts the next drop from the beginning.
   * One attempt at a time, exactly one retry scheduled per drop, and nothing
     scheduled while connected.
@@ -29,12 +32,33 @@ The phones' rules (ReconnectPolicy.kt), the same numbers:
     can answer (NEEDS_THE_USER, the phones' ConnectProblem.NEEDS_YOU: a wrong
     password, a ban, signed in elsewhere, the server's identity changed).
 
-THE PASSWORD. Signing in again needs it. The engine already holds it for the
-whole of a connection (XmppTransport: "SASL needs it again on every
-reconnect"); this holds the same string across the gap between a drop and the
-reconnect -- in this process only: never in the GUI, never on disk, never in a
-report, an event or a repr -- and lets go of it on Disconnect, Wipe, another
-account, or a refusal that needs the user.
+THE PASSWORD (kept by the owner's decision of 2026-12-11, on these terms).
+Signing in again needs it. The engine already holds it for the whole of a
+connection (the transport and slixmpp keep it for SASL); this keeps one copy
+across the gap between a drop and the reconnect, and nowhere else:
+
+  * In a mutable buffer (`_Secret`), overwritten with zeros -- not merely
+    dropped -- on Disconnect, Wipe, another account, shutdown, a refusal only
+    the user can answer, and giving up. The refusal clears it BEFORE the
+    refusal can reach the screen (desktop_bridge/host.py `_status`), so the
+    prompt can never be answered from a stale copy.
+  * Bounded: after GIVE_UP_AFTER failed attempts in a row it is cleared, the
+    controller is disconnected (which releases the transport's and slixmpp's
+    copies too) and the user signs in again. "Between a drop and the
+    reconnect" never becomes "for as long as the network is gone".
+  * Never printed or serialised: no repr, str, pickle, copy or JSON of it;
+    no event, status, trace or report carries it; an attempt that raises is
+    recorded by exception type only, and the exception is not kept.
+  * Not in a core dump: the engine sets its core limit to 0
+    (desktop_bridge/host.py `_no_core_dumps`; docs/SECURITY_INVARIANTS.md
+    INV-02 says which crash collectors honour that).
+
+What CPython does not allow: each attempt hands the controller a `str`
+(slixmpp's SASL requires one), and a `str` -- like the one the request was
+parsed into -- cannot be overwritten, only released; the transport holds its
+`str` while connected, as it always has. None of those is retained by this
+module. Do not "tidy" `_Secret` into a plain attribute: the zeroing, the
+bound and the refusal-first clearing are the conditions it is kept on.
 """
 from __future__ import annotations
 
@@ -46,7 +70,8 @@ from typing import Any, Callable, Dict, Optional
 from .trace import TRACE as _TRACE
 
 __all__ = ["AutoReconnect", "ReconnectPolicy", "NEEDS_THE_USER",
-           "DROP_RETRY", "STABLE", "FIRST_DELAY", "MAX_DELAY", "JITTER"]
+           "DROP_RETRY", "STABLE", "FIRST_DELAY", "MAX_DELAY", "JITTER",
+           "GIVE_UP_AFTER"]
 
 #: The first wait after a connection that worked dropped (the phones'
 #: ReconnectPolicy.DEFAULT_DROP_RETRY_MS).
@@ -62,6 +87,10 @@ MAX_DELAY = 300.0
 JITTER = 0.25
 #: How often the connection is looked at.
 POLL = 2.0
+#: Failed attempts in a row before giving up and letting go of the password
+#: (the owner's bound, 2026-12-11). With the backoff above that is about
+#: 45 minutes of trying, more when each attempt is slow.
+GIVE_UP_AFTER = 12
 
 #: Refusals a retry would only repeat: ConnectProblem.NEEDS_YOU (Kotlin),
 #: kept equal by tests/test_reconnect_reliability.py.
@@ -114,6 +143,38 @@ class ReconnectPolicy:
         self.attempts = 0
 
 
+class _Secret:
+    """The password between a drop and the reconnect: a mutable buffer that
+    `clear` overwrites with zeros. Never printed, never serialised, never
+    copied (see the module docstring)."""
+
+    __slots__ = ("_buf",)
+
+    def __init__(self, text: str):
+        self._buf = bytearray(text.encode("utf-8"))
+
+    def reveal(self) -> str:
+        """The password for ONE attempt. The caller passes it straight to
+        `connect` and keeps no name for it."""
+        return self._buf.decode("utf-8")
+
+    def clear(self) -> None:
+        """Overwrite every byte, then let go of the buffer."""
+        buf = self._buf
+        for i in range(len(buf)):
+            buf[i] = 0
+        self._buf = bytearray()
+
+    def __repr__(self) -> str:
+        return "<password withheld>"
+
+    __str__ = __repr__
+
+    def __reduce_ex__(self, protocol):
+        # pickle, copy and deepcopy all come through here.
+        raise TypeError("the reconnect password is not serialised or copied")
+
+
 class AutoReconnect:
     """Watches one connection and brings it back after a drop.
 
@@ -133,8 +194,11 @@ class AutoReconnect:
         self._policy = policy or ReconnectPolicy()
         self._clock = clock
         self._lock = threading.Lock()
-        #: Held only while armed (see the module docstring).
-        self._password: Optional[str] = None
+        #: The password, only while armed: a `_Secret`, zeroed on every way
+        #: out (module docstring, THE PASSWORD).
+        self._secret: Optional[_Secret] = None
+        #: Failed attempts in a row; GIVE_UP_AFTER of them ends it.
+        self._failures = 0
         #: When the connection last came up; 0 while it is not up.
         self._up_since = 0.0
         #: When the next attempt is due; None while none is scheduled.
@@ -149,37 +213,51 @@ class AutoReconnect:
     def __repr__(self) -> str:
         return "AutoReconnect(armed=%s, waiting=%s)" % (self.armed, self._due is not None)
 
+    def __reduce_ex__(self, protocol):
+        # It holds the password: never serialised, and never copied (a copy
+        # would share the buffer under a second owner). pickle, copy and
+        # deepcopy all come through here.
+        raise TypeError("AutoReconnect holds the password; not serialised or copied")
+
     @property
     def armed(self) -> bool:
-        return self._password is not None
+        return self._secret is not None
 
     # -- what the user does -----------------------------------------------------
 
     def arm(self, password: str) -> None:
         """Signed in: from now on a drop is brought back, with [password]."""
         with self._lock:
-            self._password = password
+            old, self._secret = self._secret, _Secret(password)
             self._up_since = self._clock()
             self._due = None
+            self._failures = 0
             self._policy.connected()
+        if old is not None:
+            old.clear()
 
     def disarm(self, why: str) -> None:
         """No more attempts until the next sign-in (Disconnect, Wipe, another
-        account, a refusal that needs the user). Lets go of the password."""
+        account, shutdown, a refusal that needs the user, giving up). The
+        password is overwritten here."""
         with self._lock:
-            was = self._password is not None
-            self._password = None
+            old, self._secret = self._secret, None
             self._due = None
             self._up_since = 0.0
-        if was:
+            self._failures = 0
+        if old is not None:
+            old.clear()
             _TRACE.record("reconnect", "stopped", "info", reason=why)
 
     def password_changed(self, password: str) -> None:
         """The account's password was changed while signed in: the next
-        attempt signs in with the new one (only while armed)."""
+        attempt signs in with the new one (only while armed). The old one is
+        overwritten."""
         with self._lock:
-            if self._password is not None:
-                self._password = password
+            if self._secret is None:
+                return
+            old, self._secret = self._secret, _Secret(password)
+        old.clear()
 
     def retry_in(self) -> Optional[float]:
         """Seconds until the next attempt; None when none is scheduled."""
@@ -194,7 +272,7 @@ class AutoReconnect:
         """Look once: schedule a retry after a drop or a failure, or make the
         attempt that is due. Exactly one retry is scheduled per drop."""
         with self._lock:
-            if self._password is None:
+            if self._secret is None:
                 return
         try:
             status = self._status() or {}
@@ -221,7 +299,7 @@ class AutoReconnect:
             self.disarm(code)
             return
         with self._lock:
-            if self._password is None or self._in_flight:
+            if self._secret is None or self._in_flight:
                 return
             if self._due is None:
                 if self._up_since:
@@ -237,44 +315,65 @@ class AutoReconnect:
             else:
                 self._due = None
                 self._in_flight = True
-                password = self._password
+                secret = self._secret
                 wait = None
         if wait is not None:
             _TRACE.record("reconnect", "retry_scheduled", "info",
                           in_ms=int(wait * 1000), after=after, failures=attempts)
             return
-        self._attempt(password)
+        self._attempt(secret)
 
-    def _attempt(self, password: str) -> None:
+    def _attempt(self, secret: _Secret) -> None:
         self.attempted += 1
         try:
-            result = self._connect(password) or {}
+            # Revealed inside the call: no name in this frame holds it.
+            result = self._connect(secret.reveal()) or {}
         except Exception as e:
             # `connect` returns a result and never raises; if it ever does,
-            # this is a failed attempt like any other, and the next tick
-            # schedules the next one.
+            # this is a failed attempt like any other. The TYPE only, and the
+            # exception (whose frames hold the password) is not kept.
             _TRACE.record("reconnect", "attempt_raised", "warning",
                           error=type(e).__name__)
             result = {"ok": False, "code": "unexpected_error"}
+        del secret
         ok = bool(result.get("ok"))
         code = str(result.get("code") or "")
         with self._lock:
             self._in_flight = False
-            stopped = self._password is None
+            stopped = self._secret is None
             if ok and not stopped:
                 self._up_since = self._clock()
+                self._failures = 0
                 self._policy.connected()
+            elif not ok and not stopped:
+                self._failures += 1
+            failures = self._failures
         if ok and stopped and self._disconnect is not None:
             # The user said stop while this attempt was on its way.
-            try:
-                self._disconnect()
-            except Exception:
-                pass
+            self._undo()
             return
         if ok:
             _TRACE.record("reconnect", "reconnected", "info")
         elif code in NEEDS_THE_USER:
             self.disarm(code)
+        elif failures >= GIVE_UP_AFTER:
+            self._give_up(failures)
+
+    def _give_up(self, failures: int) -> None:
+        """Bounded retention: clear the password, disconnect (the transport's
+        and slixmpp's copies go with the transport), and wait for the user."""
+        _TRACE.record("reconnect", "gave_up", "warning", failures=failures)
+        self.disarm("gave_up")
+        self._undo()
+
+    def _undo(self) -> None:
+        if self._disconnect is None:
+            return
+        try:
+            self._disconnect()
+        except Exception as e:
+            _TRACE.record("reconnect", "disconnect_failed", "warning",
+                          error=type(e).__name__)
 
     def start(self) -> None:
         """Watch on a thread until `stop`. Idempotent while watching.
