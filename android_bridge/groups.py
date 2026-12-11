@@ -1632,15 +1632,20 @@ class SecureGroups:
             held = client is not None and client.has_group(room.encode())
         if held:
             if peer != self.coordinator(room):
+                _TRACE.record("groups", "deleted_notice_refused", "warning",
+                              reason="not_the_creator")
                 raise GroupError("not_the_creator")
+            _TRACE.record("groups", "deleted_by_notice", "info")
             self.on_room_destroyed(room)            # emits "deleted"
             return
         if self._removed_by.get(room) == peer:
             # Removed already (the commit came through); the room goes
             # from the list too.
+            _TRACE.record("groups", "deleted_by_notice", "info", removed=True)
             self._removed_by.pop(room, None)
             self._emit(GroupChanged(peer=room, change="deleted"))
             return
+        _TRACE.record("groups", "deleted_notice_refused", "warning", reason="not_a_group")
         raise GroupError("not_a_group")
 
     def _on_key_package(self, peer: str, arg: str, verified: bool) -> None:
@@ -2230,16 +2235,25 @@ class SecureGroups:
         """The creator is about to delete [room]: say so in the group
         (GROUP_DELETED_MARK), before the removal, so every member in the room
         ends its copy at once. Creator only. Whether it went."""
+        # Every way this does not go is said (device reports, 2026-12-03: no
+        # member recorded the word, and nothing showed whether it was sent).
         if not self.is_creator(room):
+            _TRACE.record("groups", "deleted_announce_skipped", "warning",
+                          reason="not_creator")
             return False
         with self._lock:
             client = self._client
             if client is None or self._wiped or not client.has_group(room.encode()):
-                return False
-            try:
-                wire = bytes(client.encrypt(room.encode(), GROUP_DELETED_MARK.encode()))
-            except ValueError:
-                return False                       # a commit of ours is pending
+                skipped = "no_group"
+            else:
+                try:
+                    wire = bytes(client.encrypt(room.encode(), GROUP_DELETED_MARK.encode()))
+                    skipped = ""
+                except ValueError:
+                    skipped = "commit_pending"     # a commit of ours is pending
+        if skipped:
+            _TRACE.record("groups", "deleted_announce_skipped", "warning", reason=skipped)
+            return False
         self._post(room, wire)
         _TRACE.record("groups", "deleted_announced", "info")
         return True

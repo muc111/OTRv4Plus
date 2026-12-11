@@ -336,12 +336,26 @@ on the desktop, the Pixel 7 and the 25028RN03Y:
 Each touches group chat or voice, so each waited for the owner (owner's go-ahead,
 2026-12-07):
 
-1. **Deletion not reaching members** (above). Investigated: the room's
-   destroy presence never reaches the transport once a room has been joined
-   through slixmpp's MUC plugin (it marks the room `ignore_updates`, and the
-   core presence events, which the transport listens on, then skip every
-   later presence from that room). The fix is held for the owner's review
-   before it is committed. Deletion behaviour itself is not changed.
+1. **Deletion not reaching members** (above). Done. The room's destroy
+   presence never reached the transport once a room had been joined
+   through slixmpp's MUC plugin. The plugin marks the room
+   `ignore_updates`, and the core presence events, the only ones the
+   transport listened on, then skip every later presence from that room.
+   Reproduced through slixmpp's own dispatch: the destroy reached nobody.
+   The transport (Android, desktop) and the terminal client now also listen
+   on the plugin's `groupchat_presence` event, and report a destroy there
+   once, only when the core events skipped it. Which notices were sent and
+   received is now recorded on both sides (`deleted_announced` /
+   `deleted_announce_skipped`, `delete_room_only`, `deleted_by_notice` /
+   `deleted_notice_refused`). The deletion flow is unchanged. Why the
+   creator's word in the group, the removal and the OTRv4+ notice did not
+   reach the phones either is still not known without the desktop's report
+   for the same minutes. The code points to two likely causes. Either the
+   desktop was not the group's creator (the member at its first leaf), and
+   its Delete then destroys the room only, by design. Or the desktop's
+   Delete was refused (an earlier commit unconfirmed) and the room was
+   removed another way. The next device test's reports will say which: each
+   notice is now recorded, sent or not.
 2. **A call held up by a deleted group.** Done. A call nobody reaches is
    probed: no participant admitted, or none of those who have not paused
    heard for `ORPHAN_SILENT` (20 s). It then sends one "here" into its room

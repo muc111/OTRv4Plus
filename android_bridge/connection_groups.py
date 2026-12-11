@@ -317,9 +317,17 @@ class GroupsControlMixin:
         if groups is None:
             return None
         try:
-            if not groups.is_secure(room) or not groups.is_creator(room):
-                return None
+            secure = bool(groups.is_secure(room))
+            creator = secure and bool(groups.is_creator(room))
         except Exception:
+            secure = creator = False
+        if not creator:
+            # Only the creator says it in the group, removes everyone and
+            # tells each member over OTRv4+. Anyone else's Delete destroys the
+            # room only, and the members learn it from the room's destroy.
+            # Said, so a report shows which ran (device reports, 2026-12-03).
+            _TRACE.record("groups", "delete_room_only", "info",
+                          reason="not_creator" if secure else "not_a_group")
             return None
 
         def confirmed():

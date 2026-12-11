@@ -2386,6 +2386,9 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                                  lambda p: self._presence(p, True))
         client.add_event_handler("presence_unavailable",
                                  lambda p: self._presence(p, False))
+        # A joined room's later presences -- its destroy among them -- come
+        # through the MUC plugin's event only (`_on_groupchat_presence`).
+        client.add_event_handler("groupchat_presence", self._on_groupchat_presence)
         client.add_event_handler("disconnected", self._on_disconnected)
         client.add_event_handler("stream_error", self._on_live_stream_error)
 
@@ -2775,23 +2778,47 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             is_self = True
         self._welcome.occupant(nick, real, online, is_self=is_self)
 
+    def _report_destroy(self, stanza) -> None:
+        """An unavailable room presence carrying muc#user <destroy/>
+        (XEP-0045 10.9): the room's owner, or a server admin, destroyed it."""
+        try:
+            gone = stanza.xml.find("{%s}x/{%s}destroy" % (
+                self.MUC_USER_NS, self.MUC_USER_NS)) is not None
+        except Exception:
+            gone = False
+        hook = self.room_destroyed
+        if gone and hook is not None:
+            try:
+                hook(str(stanza["from"]).split("/", 1)[0].lower())
+            except Exception:
+                _log.warning("the room-destroyed handler raised")
+
+    def _on_groupchat_presence(self, stanza) -> None:
+        """A presence from a room, as slixmpp's MUC plugin hands it on.
+
+        Device reports, 2026-12-03: a group deleted on the desktop stayed on
+        both phones. The plugin marks a room it joined `ignore_updates` once
+        its first presence is in, and from then on the core presence events
+        -- the only ones `_presence` listens on -- skip every presence from
+        that room, the owner's <destroy/> included. What they skipped is
+        handled here; what they did not was handled by `_presence` already
+        (the core handler runs first), so a destroy is reported once."""
+        try:
+            if stanza["type"] != "unavailable":
+                return
+            if not self._client.roster[stanza["from"]].ignore_updates:
+                return
+        except Exception:
+            return
+        self._report_destroy(stanza)
+
     def _presence(self, stanza, online: bool) -> None:
         try:
             self._note_own_session(stanza, online)
         except Exception:
             _log.warning("could not track our own sessions")
         if not online and self._is_room_presence(stanza):
-            try:
-                gone = stanza.xml.find("{%s}x/{%s}destroy" % (
-                    self.MUC_USER_NS, self.MUC_USER_NS)) is not None
-            except Exception:
-                gone = False
-            hook = self.room_destroyed
-            if gone and hook is not None:
-                try:
-                    hook(str(stanza["from"]).split("/", 1)[0].lower())
-                except Exception:
-                    _log.warning("the room-destroyed handler raised")
+            self._report_destroy(stanza)
         if self._is_room_presence(stanza):
             try:
                 self._room_presence(stanza, online)

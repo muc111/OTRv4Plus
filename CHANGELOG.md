@@ -18,6 +18,20 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **A group deleted for everyone now ends on every member in its room
+  (2026-12-07; the phones' reports of 2026-12-03).** The room's destroy
+  (XEP-0045 <destroy/>) never reached the app once the room had been
+  joined. slixmpp's MUC plugin marks a joined room `ignore_updates`, and the
+  core presence events, the only ones the transport listened on, then skip
+  every later presence from that room. The transport now also listens on
+  the plugin's own event and reports the destroy once. This applies to
+  Android, the desktop and the terminal client.
+  - Each deletion notice is now recorded on both sides, sent or not: the
+    creator's word in the group (`deleted_announced`, or
+    `deleted_announce_skipped` with the reason), a Delete by someone other
+    than the creator (`delete_room_only`), and the OTRv4+ notice
+    (`deleted_by_notice` / `deleted_notice_refused`). The deletion flow
+    itself is unchanged.
 - **Group calls: a device whose own connection drops says so, and rejoins
   when it is back (2026-12-10; three devices' reports).**
   docs/GROUP_CALL_ADMISSION_2026-12-03.md.

@@ -1117,6 +1117,9 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         self.add_event_handler("presence_subscribed",  self._on_subscribed)
         self.add_event_handler("presence_available",   self._on_presence_available)
         self.add_event_handler("presence_unavailable", self._on_presence_unavailable)
+        # A joined room's later presences (its destroy among them) come
+        # through the MUC plugin's event only.
+        self.add_event_handler("groupchat_presence", self._on_groupchat_presence)
         self.add_event_handler("receipt_received",   self._on_delivery_receipt)
 
         # --- XEP plugins ---
