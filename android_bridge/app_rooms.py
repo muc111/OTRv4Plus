@@ -173,6 +173,19 @@ class RoomChatMixin:
         """The stream went; so did every room membership it carried."""
         self._rooms.clear()
         self._handshake_seen.clear()
+        # Secure groups wait for their rooms as well: until each is joined
+        # again and its history applied (the rejoin marks them the same way),
+        # a group file's next piece is "not now" (SecureGroups.send_bulk) and
+        # a typed message is held -- instead of going into a stream that is
+        # gone. Phone log, 2026-12-10: a file kept offering its pieces to the
+        # dead stream, each failed ("group_send_failed" every 2.2 s, the
+        # room's slow rate) and each was lost to the receivers.
+        mark = getattr(getattr(self, "groups", None), "mark_syncing", None)
+        if mark is not None:
+            try:
+                mark()
+            except Exception:
+                _TRACE.record("groups", "mark_syncing_failed", "warning")
         # A group call goes on -- its audio does not pass through the server
         # -- but cannot speak in its room until the room is joined again: it
         # says it is reconnecting (GroupCallBridge.connection_lost).

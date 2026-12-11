@@ -18,6 +18,18 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group files wait while the connection is down (2026-12-11; a phone's
+  log of 2026-12-10).**
+  - Before: when the stream dropped mid-file, the file kept offering its
+    pieces to the dead stream. Each piece failed ("a group message could not
+    be sent", every 2.2 s, the room's slow rate) and was lost to the
+    receivers until they asked for it again.
+  - Now a dropped stream marks the secure groups as syncing, as the rejoin
+    after a reconnect already did. The file waits on its next piece and
+    typed messages are held. Both carry on once the room is joined again
+    and its history applied.
+  - What was already queued when the stream went fails once, and is
+    reported once.
 - **1:1 messages: two key changes at the same moment no longer end the
   session (2026-12-11; CI's random ratchet test of 2026-12-10).**
   docs/SECURITY_ISSUES.md P3.
