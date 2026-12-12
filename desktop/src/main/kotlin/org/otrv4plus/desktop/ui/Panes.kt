@@ -43,6 +43,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import org.otrv4plus.android.bridge.OtrEvent
+import org.otrv4plus.android.chat.AskPager
 import org.otrv4plus.android.chat.Presence
 import org.otrv4plus.android.theme.ThemeTokens
 import org.otrv4plus.desktop.AppModel
@@ -71,7 +73,13 @@ fun PeoplePane(model: AppModel) {
             Spacer(Modifier.width(8.dp))
             Button(onClick = { adding = true }) { Text("Add contact") }
         }
-        for (req in model.chat.pendingSubscriptions) {
+        // Contact requests ONE AT A TIME with a counter (owner, 2026-12-12;
+        // AskPager): the counter says how many are waiting.
+        val requests = model.chat.pendingSubscriptions
+        if (requests.isNotEmpty()) {
+            var shownRequest by remember { mutableStateOf(0) }
+            val at = AskPager.at(shownRequest, requests.size)
+            val req = requests[at]
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("${req.peer} wants to add you as a contact.", Modifier.weight(1f))
@@ -79,6 +87,7 @@ fun PeoplePane(model: AppModel) {
                     Button(onClick = { model.answerSubscription(req.peer, true) }) { Text("Accept") }
                 }
             }
+            AskPagerRow(at, requests.size) { shownRequest = it }
         }
         ScrollLazyColumn(Modifier.fillMaxSize()) {
             items(model.chat.directory(), key = { it.jid }) { e ->
@@ -108,6 +117,66 @@ fun PeoplePane(model: AppModel) {
 // -- Rooms -------------------------------------------------------------------------
 
 @Composable
+private fun GroupInviteCard(model: AppModel, invite: OtrEvent.GroupInvited) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("${invite.peer} invites you to an encrypted group")
+                Text(invite.room + if (invite.verified) " \u00b7 from a verified contact" else " \u00b7 sender NOT verified",
+                     style = MaterialTheme.typography.bodySmall,
+                     color = if (invite.verified) VerifiedBlue else MaterialTheme.colorScheme.error)
+            }
+            TextButton(onClick = { model.declineGroupInvite(invite.room) }) { Text("Decline") }
+            Button(onClick = { model.acceptGroupInvite(invite.room) }) { Text("Join") }
+        }
+    }
+}
+
+// "X asks to join" (owner, 2026-10-17): Invite sends the usual OTRv4+
+// invitation to the address they gave.
+@Composable
+private fun EntryRequestCard(model: AppModel, request: OtrEvent.GroupEntryRequested) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(org.otrv4plus.android.chat.GroupText.entryRequest(
+                    request.requester, request.room))
+                Text(org.otrv4plus.android.chat.GroupText.ENTRY_REQUEST_NOTE,
+                     style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = {
+                model.laterEntryRequest(request.room, request.requester)
+            }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_LATER) }
+            TextButton(onClick = {
+                model.answerEntryRequest(request.room, request.requester, false)
+            }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_DENY) }
+            Button(onClick = {
+                model.answerEntryRequest(request.room, request.requester, true)
+            }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_ACCEPT) }
+        }
+    }
+}
+
+/** Under the one question shown: "2/10" and the way to the others; nothing
+ *  when only one is waiting. */
+@Composable
+private fun AskPagerRow(at: Int, size: Int, onShow: (Int) -> Unit) {
+    if (size <= 1) return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End) {
+        TextButton(onClick = { onShow(AskPager.previous(at, size)) }, enabled = at > 0) {
+            Text("\u2039 Previous")
+        }
+        Text(AskPager.label(at, size), style = MaterialTheme.typography.labelMedium,
+             color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextButton(onClick = { onShow(AskPager.next(at, size)) }, enabled = at < size - 1) {
+            Text("Next \u203a")
+        }
+    }
+}
+
+@Composable
 fun RoomsPane(model: AppModel) {
     @Suppress("UNUSED_VARIABLE") val r = model.revision
     var joining by remember { mutableStateOf(false) }
@@ -125,42 +194,18 @@ fun RoomsPane(model: AppModel) {
             Spacer(Modifier.width(8.dp))
             Button(onClick = { creating = true }) { Text("New encrypted group") }
         }
-        for (invite in model.chat.pendingGroupInvites) {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("${invite.peer} invites you to an encrypted group")
-                        Text(invite.room + if (invite.verified) " · from a verified contact" else " · sender NOT verified",
-                             style = MaterialTheme.typography.bodySmall,
-                             color = if (invite.verified) VerifiedBlue else MaterialTheme.colorScheme.error)
-                    }
-                    TextButton(onClick = { model.declineGroupInvite(invite.room) }) { Text("Decline") }
-                    Button(onClick = { model.acceptGroupInvite(invite.room) }) { Text("Join") }
-                }
+        // Invitations and requests to join ONE AT A TIME with a counter
+        // (owner, 2026-12-12; AskPager): the counter says how many are waiting.
+        val asks: List<OtrEvent> = model.chat.pendingGroupInvites + model.entryRequests()
+        if (asks.isNotEmpty()) {
+            var shownAsk by remember { mutableStateOf(0) }
+            val at = AskPager.at(shownAsk, asks.size)
+            when (val ask = asks[at]) {
+                is OtrEvent.GroupInvited -> GroupInviteCard(model, ask)
+                is OtrEvent.GroupEntryRequested -> EntryRequestCard(model, ask)
+                else -> Unit
             }
-        }
-        // "X asks to join" (owner, 2026-10-17): Invite sends the usual
-        // OTRv4+ invitation to the address they gave.
-        for (request in model.entryRequests()) {
-            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-                Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(org.otrv4plus.android.chat.GroupText.entryRequest(
-                            request.requester, request.room))
-                        Text(org.otrv4plus.android.chat.GroupText.ENTRY_REQUEST_NOTE,
-                             style = MaterialTheme.typography.bodySmall)
-                    }
-                    TextButton(onClick = {
-                        model.laterEntryRequest(request.room, request.requester)
-                    }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_LATER) }
-                    TextButton(onClick = {
-                        model.answerEntryRequest(request.room, request.requester, false)
-                    }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_DENY) }
-                    Button(onClick = {
-                        model.answerEntryRequest(request.room, request.requester, true)
-                    }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_ACCEPT) }
-                }
-            }
+            AskPagerRow(at, asks.size) { shownAsk = it }
         }
         if (showServer) ServerRoomsCard(model, onDelete = { deletingRoom = it })
         model.groupPasswordFor?.let { room -> GroupRoomPasswordDialog(model, room) }

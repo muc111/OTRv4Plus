@@ -48,6 +48,7 @@ val sharedFromAndroid = listOf(
     "org/otrv4plus/android/chat/AccountScope.kt",
     "org/otrv4plus/android/chat/Attention.kt",
     "org/otrv4plus/android/chat/AccountSessions.kt",
+    "org/otrv4plus/android/chat/AskPager.kt",
     "org/otrv4plus/android/chat/AvatarPixels.kt",
     "org/otrv4plus/android/chat/ChatDeletion.kt",
     "org/otrv4plus/android/chat/ChatKinds.kt",

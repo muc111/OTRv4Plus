@@ -18,6 +18,12 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **One waiting question at a time (2026-12-12; owner's request).**
+  - Contact requests, group invitations and requests to join a room were
+    drawn one card each, stacked down the screen. Now one shows at a time
+    with a counter ("2/10") and Previous/Next; answering one brings up the
+    next. Nothing is accepted without the user, and status banners
+    (connection, other sessions) stay separate. Android and desktop.
 - **The group description names its cipher (2026-12-12; owner's
   question).** It named the hybrid key agreement (X448 + ML-KEM-1024,
   Ed448 + ML-DSA-87) but not the cipher that encrypts the messages with
