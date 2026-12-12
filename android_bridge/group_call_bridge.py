@@ -58,9 +58,31 @@ OPEN_TIMEOUT = 240.0
 RX_START_GRACE = 60.0
 #: Silence from an unpaused participant we HAVE heard: the path died.
 RX_SILENT = 20.0
-#: Rebuilds per call, and the least time between them.
+#: Rebuilds in any REOPEN_WINDOW, and the least time between two. A rolling
+#: budget, not one per call (owner, 2026-12-12: spread the attempts across
+#: the call rather than spend them in its first two minutes), and still a
+#: bound: a tunnel build costs 30-120 s, and an unbounded retry is a storm.
 MAX_REOPENS = 2
+REOPEN_WINDOW = 300.0
 REOPEN_GAP = 60.0
+#
+# A BAD LINE, NOT ONLY A DEAD ONE (device report, 2026-12-12). A line that
+# delivered one frame in five never went silent, so the watchdog above never
+# saw it. The line reports (GroupCalls, LINE GAP) say how much of each
+# direction arrives, and `line_due` repairs the side that failed:
+#   * not heard -- everyone who reports hears too little of us, in their
+#     last LINE_POOR_WINDOWS reports: our sending side; we rebuild;
+#   * hard to hear -- we receive too little from everyone for
+#     LINE_POOR_WINDOWS windows: our receiving side; we rebuild. Except when
+#     they all say they hear US well: then their sending side is the likelier
+#     fault, and they rebuild first (their reports of us tell them so); we
+#     wait LINE_HOLD_WINDOWS before rebuilding ours;
+#   * lost -- a participant whose reports stopped as well as their audio is
+#     off the server: theirs to repair, and no rebuild is spent on them.
+#: Consecutive poor windows before a line is repaired.
+LINE_POOR_WINDOWS = 2
+#: ...when the others hear us well, and so repair first.
+LINE_HOLD_WINDOWS = 4
 #
 # WHOSE SILENCE (device reports, 2026-12-10). A rebuild replaces OUR side of
 # the path; it can only help when our side is what failed. The two rebuilds
@@ -82,6 +104,17 @@ QUIET_WINDOW = 5.0
 RX_ALL_QUIET = 10.0
 #: A session opened when a ring arrives is closed again if nobody joins.
 PREWARM_HOLD = 90.0
+
+
+def _frame_ms() -> int:
+    """Our Opus frame length (otrv4plus_audio.FRAME_MS), for the line
+    reports; the default where the audio module is not available."""
+    try:
+        import otrv4plus_audio
+        return int(otrv4plus_audio.FRAME_MS)
+    except Exception:
+        from .group_call import FRAME_MS
+        return FRAME_MS
 
 
 class GroupCallBridge:
@@ -128,7 +161,7 @@ class GroupCallBridge:
             local_destination=lambda: self._media.destination if self._media else "",
             on_audio=lambda room, who, frame: (
                 self._media.on_audio(room, who, frame) if self._media else None),
-            emit=self._emit, clock=clock)
+            emit=self._emit, clock=clock, frame_ms=_frame_ms())
 
     # -- what the user does ---------------------------------------------------
 
@@ -194,6 +227,9 @@ class GroupCallBridge:
             if room is not None:
                 tag = getattr(self.calls, "call_tag", None)
                 self._media_call = (room, tag(room) if tag is not None else None)
+                summary = getattr(self.calls, "line_summary", None)
+                if summary is not None:
+                    info.update(summary(room))
             info["room"], info["call"] = self._media_call
             if reason:
                 info["reason"] = reason
@@ -313,7 +349,53 @@ class GroupCallBridge:
         self._seen = {}
         self._reopens = 0
         self._reopened_at = 0.0
+        self._reopen_times = []
         self._reopening = False
+
+    def _budget(self, now: float) -> bool:
+        """Whether a rebuild may start now: fewer than MAX_REOPENS in the
+        last REOPEN_WINDOW, and REOPEN_GAP since the last."""
+        times = [t for t in getattr(self, "_reopen_times", []) if now - t < REOPEN_WINDOW]
+        self._reopen_times = times
+        if len(times) >= MAX_REOPENS:
+            return False
+        return not (self._reopened_at and now - self._reopened_at < REOPEN_GAP)
+
+    def _line(self, room: str) -> Dict[str, Any]:
+        state = getattr(self.calls, "line_state", None)
+        try:
+            return state(room) if state is not None else {}
+        except Exception:
+            return {}
+
+    def line_due(self, room: str) -> Tuple[int, str]:
+        """(participants, why) when the line reports say our side should be
+        rebuilt, else (0, ""): "not_heard" or "poor_rx" (A BAD LINE, above)."""
+        from .group_call import GOOD_PCT, POOR_PCT
+        state = self._line(room)
+        if not state:
+            return 0, ""
+        paused = set(self.calls.paused_peers(room))
+        lost = set(state.get("lost", ()))
+        live = [w for w in self.calls.participants(room) if w not in paused and w not in lost]
+        if not live:
+            return 0, ""
+        heard_me = state.get("heard_me", {})
+        hear = state.get("hear_them", {})
+        n = LINE_POOR_WINDOWS
+
+        def poor(history, windows):
+            return len(history) >= windows and max(history[-windows:]) < POOR_PCT
+
+        reporters = [w for w in live if heard_me.get(w)]
+        if reporters and all(poor(heard_me[w], n) for w in reporters):
+            return len(reporters), "not_heard"
+        if all(poor(hear.get(w, []), n) for w in live):
+            they_hear_us = (len(reporters) == len(live)
+                            and all(heard_me[w][-1] >= GOOD_PCT for w in live))
+            if not they_hear_us or all(poor(hear[w], LINE_HOLD_WINDOWS) for w in live):
+                return len(live), "poor_rx"
+        return 0, ""
 
     def silent_participants(self, room: str, media: Any, now: float) -> list:
         """Unpaused participants whose audio is not arriving (RX_* above)."""
@@ -343,7 +425,12 @@ class GroupCallBridge:
         theirs, not ours: nothing (WHOSE SILENCE, above)."""
         silent = self.silent_participants(room, media, now)
         paused = set(self.calls.paused_peers(room))
-        live = [w for w in self.calls.participants(room) if w not in paused]
+        # A participant whose line reports stopped as well as their audio is
+        # off the server: theirs to repair, and no rebuild of ours is spent
+        # on them (device report, 2026-12-12: the phone that kept its network
+        # spent both its rebuilds on the one that had lost it).
+        lost = set(self._line(room).get("lost", ()))
+        live = [w for w in self.calls.participants(room) if w not in paused and w not in lost]
         if not live:
             return 0, ""
         heard = {w: media.last_heard(w) for w in live}
@@ -373,9 +460,9 @@ class GroupCallBridge:
             return
         now = time.monotonic()
         lost, why = self.rebuild_due(room, media, now)
-        if not lost or self._reopens >= MAX_REOPENS:
-            return
-        if self._reopened_at and now - self._reopened_at < REOPEN_GAP:
+        if not lost:
+            lost, why = self.line_due(room)
+        if not lost or not self._budget(now):
             return
         self._rebuild(media, room, stalled=lost, why=why)
 
@@ -391,9 +478,12 @@ class GroupCallBridge:
             if stalled:
                 self._reopens += 1
                 self._reopened_at = time.monotonic()
+                self._reopen_times = getattr(self, "_reopen_times", []) + [self._reopened_at]
         if stalled:
-            _TRACE.record("group_call", "receive_stalled", "warning",
-                          silent=stalled, attempt=self._reopens, why=why or None)
+            line = why in ("not_heard", "poor_rx")
+            _TRACE.record("group_call", "line_poor" if line else "receive_stalled", "warning",
+                          silent=None if line else stalled, poor=stalled if line else None,
+                          attempt=self._reopens, why=why or None)
         loop = self._loop
 
         async def rebuild():
@@ -437,6 +527,7 @@ class GroupCallBridge:
         with self._lock:
             self._reopens = 0
             self._reopened_at = 0.0
+            self._reopen_times = []
             for who in list(self._seen):
                 self._seen[who] = now
         paused = set(self.calls.paused_peers(room))

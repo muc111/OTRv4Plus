@@ -18,6 +18,24 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: a bad line is found, and the side that failed repairs it
+  (2026-12-12; two phones' logs of 2026-12-12).**
+  - In a two-phone MLS+ group call one phone's I2P router was failing. The
+    other phone heard it not at all for 3½ minutes, then about one frame in
+    eight; the failing phone heard the healthy one one frame in five, then
+    nothing. Each phone saw only what reached it. The repair reacted to
+    total silence only, and in a call of two a phone cannot tell whose side
+    failed, so the healthy phone spent both its rebuilds on the other's
+    problem.
+  - Now every 10 s each participant tells the others, inside the encrypted
+    group, how much of their audio reached it. A phone that is not heard
+    rebuilds its own path. One that hears too little rebuilds its side,
+    after giving the other side the first chance when that side hears it
+    fine. A participant whose reports and audio both stopped has lost their
+    connection: nobody spends a rebuild on them.
+  - Rebuilds are spread over the call: at most 2 in any 5 minutes, 60 s
+    apart (before: 2 per call).
+  - Phones on older versions send no reports and are treated as before.
 - **Calls: a dead server connection is found within about 45 s (2026-12-12;
   a phone's log of 2026-12-12).**
   - The phone's connection to the server went quiet 25 s into a group call

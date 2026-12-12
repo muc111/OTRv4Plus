@@ -314,7 +314,8 @@ specification, on Android and Termux:
   member who started the call forces a self-update every 120 s while it
   is up, and the commit landing is the confirmation.
 - who: only members we hold an SMP-verified binding for; control messages
-  (ring / join / here / leave, with each member's I2P datagram destination)
+  (ring / join / here / pause / line / leave, with each member's I2P datagram
+  destination)
   are MLS application messages, never shown as chat; an unverified joiner
   is refused and reported, gets nothing and is not heard.
   Since 2026-12-03 (docs/GROUP_CALL_ADMISSION_2026-12-03.md) this holds in
@@ -334,6 +335,16 @@ specification, on Android and Termux:
   same group (that ring is then offered); two calls rung at once settle on
   the lower call id everywhere. The app releases microphone, speaker and
   I2P session on every one of these (`GroupCallBridge`).
+- line reports (2026-12-12): every 10 s each participant says, as a call
+  control message ("line"), how many frames of each other participant
+  reached it in the last window. Like the other control messages they are
+  MLS application messages, counted only from verified participants and
+  refused whole if out of shape; they carry frame counts and member
+  identities, nothing the group does not already know. From them a
+  participant learns whether it is heard, and the side whose path failed
+  rebuilds its destination (`GroupCalls.LINE_GAP`,
+  `GroupCallBridge.line_due`); a participant whose reports and audio both
+  stopped is off the server, and nobody spends a rebuild on it.
 - transport: one SAM DATAGRAM session per call (TRANSIENT destination,
   the 1:1 tunnel options), full mesh, at most 5 participants
   (`android_bridge/group_call.py`, `otrv4plus_groupcall.py`); Opus frames

@@ -155,6 +155,33 @@ PROBE_GAP = 30.0
 #: that drops us does not by itself end a call that still carries it. 120 s
 #: is the media path's budget elsewhere (1:1 call setup).
 RECONNECT_GRACE = 120.0
+# LINE REPORTS (device report, 2026-12-12). Two phones in a call each heard
+# the other in fragments or not at all, and each could see only what reached
+# it: in a call of two a phone cannot tell its own side's failure from the
+# other's, so both rebuilt their side, the healthy one too, and a line that
+# delivered one frame in five was not noticed at all. Every LINE_GAP each
+# participant now says, inside the group, how many frames of each other
+# participant reached it ("line"). Everyone then knows how well they are
+# heard, not only what they hear, and the side whose path failed is the one
+# that repairs it (GroupCallBridge.line_due). An older client ignores the
+# unknown "t" and sends none; it is treated as before.
+#: How often a participant reports, and the window it reports on.
+LINE_GAP = 10.0
+#: A participant whose last report is older than this, and who is not heard
+#: either, is not reaching the room at all: their connection to the server is
+#: down, theirs to repair, not ours (`line_state` "lost").
+LINE_STALE = 25.0
+#: Below this share of frames arriving, a line is poor (gaps you hear); at or
+#: above GOOD_PCT it is good.
+POOR_PCT = 60
+GOOD_PCT = 85
+#: Windows kept per direction.
+LINE_HISTORY = 4
+#: A frame's length when a sender's report does not say (otrv4plus_audio,
+#: OTRV4PLUS_OPUS_FRAME_MS); each report carries its sender's own.
+FRAME_MS = 60
+LINE_FRAME_MS = (10, 20, 40, 60)
+MAX_ID_LEN = 512
 MAX_DEST_LEN = 1024
 MAX_CONTROL_LEN = 2048
 
@@ -204,6 +231,24 @@ class _Call:
     #: When our stream to the server dropped during this call, 0 while
     #: connected (RECONNECT_GRACE).
     offline_since: float = 0.0
+    #: LINE REPORTS (LINE_GAP): frames accepted from each participant since
+    #: `line_since` (0 until the first window opens).
+    got: Dict[str, int] = field(default_factory=dict)
+    line_since: float = 0.0
+    #: identity -> share (%) of THEIR frames that reached us, oldest first.
+    hear_them: Dict[str, List[int]] = field(default_factory=dict)
+    #: identity -> share (%) of OUR frames that reached them, from their
+    #: reports, oldest first.
+    heard_me: Dict[str, List[int]] = field(default_factory=dict)
+    #: identity -> when their last report came, and the frame length it gave.
+    line_at: Dict[str, float] = field(default_factory=dict)
+    line_frame: Dict[str, int] = field(default_factory=dict)
+    #: identity -> when they were admitted, or moved to a new destination: a
+    #: window they were not in from its start is not judged.
+    placed_at: Dict[str, float] = field(default_factory=dict)
+    #: When our own destination last moved (`announce`): their reports on a
+    #: window that began before it are about our old path.
+    moved_at: float = 0.0
 
 
 def mix(frames: List[bytes]) -> bytes:
@@ -240,14 +285,23 @@ class GroupCalls:
     ORPHAN_SILENT = ORPHAN_SILENT
     PROBE_GAP = PROBE_GAP
     RECONNECT_GRACE = RECONNECT_GRACE
+    LINE_GAP = LINE_GAP
+    LINE_STALE = LINE_STALE
 
     def __init__(self, groups: Any, *,
                  send_datagram: Callable[[str, bytes], None],
                  local_destination: Callable[[], str],
                  on_audio: Callable[[str, str, bytes], None],
                  emit: Callable[[Any], None],
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time,
+                 frame_ms: int = FRAME_MS):
         self._groups = groups
+        #: Our frames' length (ms): what our line reports say, so the others
+        #: judge how much of our audio reached them (LINE_GAP).
+        self._frame_ms = frame_ms if frame_ms in LINE_FRAME_MS else FRAME_MS
+        #: When we last resumed sending after a pause: a report on a window
+        #: that began while we were paused is no measure of our line.
+        self._resumed_at = 0.0
         self._send_datagram = send_datagram
         self._local_destination = local_destination
         self._on_audio = on_audio
@@ -475,6 +529,8 @@ class GroupCalls:
                 raise ValueError("no_call")
             self._paused = (not self._paused) if on is None else bool(on)
             paused = self._paused
+            if not paused:
+                self._resumed_at = self._clock()
             call = self._calls.get(room)
         # Said to the others, so their watchdog does not take our silence
         # for a dead path (an older client ignores an unknown "t").
@@ -503,8 +559,58 @@ class GroupCalls:
             if call is None or not call.joined:
                 return
             call_id = call.call_id
+            # Our path is new both ways: what reaches us, and what of ours
+            # reaches them, is measured afresh (LINE REPORTS).
+            now = self._clock()
+            call.moved_at = now
+            call.hear_them.clear()
+            call.heard_me.clear()
+            call.got.clear()
+            call.line_since = now
         self._control(room, {"t": "here", "call": call_id,
                              "dest": self._local_destination()})
+
+    def line_state(self, room: str) -> Dict[str, Any]:
+        """How the lines of [room]'s call are (LINE REPORTS), for the repair
+        (GroupCallBridge.line_due) and the screens. Identities as in
+        `participants`:
+          hear_them  identity -> share (%) of their frames reaching us,
+                     oldest first;
+          heard_me   identity -> share (%) of ours reaching them, from their
+                     reports no older than LINE_STALE;
+          reporting  who has sent a line report in this call (an older
+                     client never does);
+          lost       who reports, but whose last report and last frame are
+                     both older than LINE_STALE: their connection is down.
+        Empty when we are in no call there."""
+        with self._lock:
+            call = self._calls.get(room)
+            if call is None or not call.joined:
+                return {"hear_them": {}, "heard_me": {}, "reporting": [], "lost": []}
+            now = self._clock()
+            fresh = {w for w, at in call.line_at.items() if now - at <= self.LINE_STALE}
+            return {
+                "hear_them": {w: list(h) for w, h in call.hear_them.items()
+                              if w in call.peers and h},
+                "heard_me": {w: list(h) for w, h in call.heard_me.items()
+                             if w in call.peers and w in fresh and h},
+                "reporting": sorted(w for w in call.line_at if w in call.peers),
+                "lost": sorted(w for w, at in call.line_at.items()
+                               if w in call.peers and now - at > self.LINE_STALE
+                               and now - call.heard.get(w, 0.0) > self.LINE_STALE),
+            }
+
+    def line_summary(self, room: str) -> Dict[str, Any]:
+        """The worst of each direction now, for the diagnostics: the share
+        of the worst-heard participant's frames reaching us (line_rx), of
+        ours reaching the participant who hears us worst (line_tx), and how
+        many have lost their connection (line_lost). No identities."""
+        state = self.line_state(room)
+        rx = [h[-1] for h in state["hear_them"].values()]
+        tx = [h[-1] for h in state["heard_me"].values()]
+        return {"line_rx": min(rx) if rx else None,
+                "line_tx": min(tx) if tx else None,
+                "line_lost": len(state["lost"])}
 
     def connection_lost(self) -> None:
         """Our stream to the server dropped (the front-end says so; every room
@@ -649,6 +755,7 @@ class GroupCalls:
             if who not in call.peers:
                 return False                 # not a verified participant
             call.heard[who] = self._clock()
+            call.got[who] = call.got.get(who, 0) + 1
         self._on_audio(room, who, bytes(frame))
         return True
 
@@ -703,6 +810,11 @@ class GroupCalls:
                      and now - call.probed_at >= self.PROBE_GAP)
             if probe:
                 call.probed_at = now
+            # Away, nothing can be said in the room: no report, and the
+            # window starts again when we are back.
+            line = None if away else self._close_line_window(call, now)
+            if away:
+                call.line_since, call.got = 0.0, {}
             call_id, tag, peers = call.call_id, call.tag, len(call.peers)
         if lost:
             self._emit(GroupChanged(peer=room, change="call_connection_lost"))
@@ -727,6 +839,104 @@ class GroupCalls:
             except Exception as exc:
                 _TRACE.record("group_call", "call_probe_not_sent", "warning",
                               call=tag, error=type(exc).__name__)
+        if line is not None:
+            self._send_line(room, line, tag)
+
+    # -- line reports (LINE_GAP) ------------------------------------------------
+
+    def _close_line_window(self, call: "_Call", now: float) -> Optional[Dict[str, Any]]:
+        """Lock held. Every LINE_GAP while in a call with anyone: what reached
+        us from each participant in the window now closing -- kept
+        (`hear_them`) and returned as our report. None until a window is
+        full. A participant paused, or placed after the window began, is
+        reported but not judged."""
+        if not call.joined or not call.peers:
+            call.line_since, call.got = 0.0, {}
+            return None
+        if not call.line_since:
+            call.line_since, call.got = now, {}
+            return None
+        window = now - call.line_since
+        if window < self.LINE_GAP:
+            return None
+        got = {who: call.got.get(who, 0) for who in call.peers}
+        for who in call.peers:
+            if who in call.paused_peers or call.placed_at.get(who, 0.0) > call.line_since:
+                continue
+            frames = window * 1000.0 / call.line_frame.get(who, FRAME_MS)
+            pct = min(100, int(round(100.0 * got[who] / frames)))
+            hist = call.hear_them.setdefault(who, [])
+            hist.append(pct)
+            del hist[:-LINE_HISTORY]
+        call.line_since, call.got = now, {}
+        return {"t": "line", "call": call.call_id, "w": round(window, 1),
+                "f": self._frame_ms, "got": got}
+
+    def _send_line(self, room: str, msg: Dict[str, Any], tag: str) -> None:
+        body = json.dumps(msg, separators=(",", ":"))
+        if len(CALL_PREFIX) + len(body) > MAX_CONTROL_LEN:
+            # Identities too long to say in one message: none is sent, and
+            # the others treat us as a client that does not report.
+            return
+        try:
+            self._control(room, msg)
+        except Exception as exc:
+            _TRACE.record("group_call", "line_not_sent", "warning", call=tag,
+                          error=type(exc).__name__)
+
+    def _take_line(self, room: str, call: "_Call", sender: str, msg: Dict[str, Any]) -> None:
+        """A participant's line report: how many frames of each participant
+        reached them in their last window. Kept for the repair and the
+        screens; refused whole if any part is out of shape."""
+        got, window, frame = msg.get("got"), msg.get("w"), msg.get("f", FRAME_MS)
+        if not isinstance(got, dict) or len(got) > MAX_PARTICIPANTS:
+            return
+        if (isinstance(window, bool) or not isinstance(window, (int, float))
+                or not 1.0 <= float(window) <= 120.0):
+            return
+        if isinstance(frame, bool) or not isinstance(frame, int) or frame not in LINE_FRAME_MS:
+            return
+        for who, n in got.items():
+            if (not isinstance(who, str) or not who or len(who) > MAX_ID_LEN
+                    or isinstance(n, bool) or not isinstance(n, int)
+                    or not 0 <= n <= 100_000):
+                return
+        mine = got.get(self._me())
+        now = self._clock()
+        with self._lock:
+            if self._calls.get(room) is not call or sender not in call.peers:
+                return
+            call.line_at[sender] = now
+            call.line_frame[sender] = frame
+            began = now - float(window)
+            # Nothing to judge about our line: we sent nothing on purpose
+            # (paused), or a path changed after the window began (we resumed,
+            # we moved, or they did).
+            if (mine is None or self._paused or began < self._resumed_at
+                    or began < call.moved_at or began < call.placed_at.get(sender, 0.0)):
+                return
+            frames = float(window) * 1000.0 / self._frame_ms
+            pct = min(100, int(round(100.0 * mine / frames)))
+            hist = call.heard_me.setdefault(sender, [])
+            hist.append(pct)
+            del hist[:-LINE_HISTORY]
+
+    def _place(self, call: "_Call", who: str, dest: str) -> None:
+        """Lock held. [who] is admitted at [dest]: newly, or moved there (a
+        rebuilt destination). A new path is measured afresh."""
+        old = call.peers.get(who)
+        call.peers[who] = dest
+        if old != dest:
+            call.placed_at[who] = self._clock()
+            call.hear_them.pop(who, None)
+            call.heard_me.pop(who, None)
+
+    @staticmethod
+    def _forget_line(call: "_Call", who: str) -> None:
+        """Lock held. [who] left the call: their line goes with them."""
+        for table in (call.got, call.hear_them, call.heard_me, call.line_at,
+                      call.line_frame, call.placed_at):
+            table.pop(who, None)
 
     # -- from the group ---------------------------------------------------------
 
@@ -871,7 +1081,7 @@ class GroupCalls:
                 if sender not in call.peers and len(call.peers) + 1 >= self.MAX_PARTICIPANTS:
                     full = True
                 else:
-                    call.peers[sender] = dest
+                    self._place(call, sender, dest)
                     call.pending.pop(sender, None)
                     call.alone_since = 0.0
                     full = False
@@ -898,12 +1108,15 @@ class GroupCalls:
             with self._lock:
                 added = sender not in call.peers and len(call.peers) + 1 < self.MAX_PARTICIPANTS
                 if sender in call.peers or added:
-                    call.peers[sender] = dest
+                    self._place(call, sender, dest)
                     call.pending.pop(sender, None)
                     call.alone_since = 0.0
             if added:
                 _TRACE.record("group_call", "participant_added", "info",
                               jid=sender, via="here", peers=len(call.peers), call=call.tag)
+        elif kind == "line":
+            if verified:
+                self._take_line(room, call, sender, msg)
         elif kind == "pause":
             if verified:
                 with self._lock:
@@ -917,6 +1130,7 @@ class GroupCalls:
                 call.peers.pop(sender, None)
                 call.pending.pop(sender, None)
                 call.paused_peers.discard(sender)
+                self._forget_line(call, sender)
                 # The caller hung up before we answered: stop ringing.
                 if not call.joined and sender == call.starter:
                     if self._calls.get(room) is call:
@@ -1011,6 +1225,7 @@ class GroupCalls:
                 continue
             dest = call.peers.pop(who)
             call.paused_peers.discard(who)
+            self._forget_line(call, who)
             if standing is None:
                 call.pending[who] = dest        # re-admitted once readable again
                 removed.append((who, "unreadable"))
@@ -1198,7 +1413,7 @@ class GroupCalls:
                     continue
                 if who not in call.peers and len(call.peers) + 1 >= self.MAX_PARTICIPANTS:
                     break
-                call.peers[who] = call.pending.pop(who)
+                self._place(call, who, call.pending.pop(who))
                 admitted.append(who)
             if admitted:
                 call.alone_since = 0.0
