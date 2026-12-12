@@ -18,6 +18,16 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Calls: a dead server connection is found within about 45 s (2026-12-12;
+  a phone's log of 2026-12-12).**
+  - The phone's connection to the server went quiet 25 s into a group call
+    and was found dead only 104 s later, when I2P gave up on it. The app's
+    own check would have asked the server only after 3 minutes of quiet.
+    The call stayed silent all that time.
+  - Now, while a call is up (group or 1:1), the server is asked after 20 s
+    of quiet and must answer within 25 s. One unanswered check drops the
+    connection, which reconnects through fresh tunnels; the call rejoins.
+    Outside calls nothing changes.
 - **Diagnostic report: a re-handshake over a live 1:1 session is no longer
   logged as refused (2026-12-12; a phone's log of 2026-12-12).**
   - After a dropped connection, the other phone started a new handshake

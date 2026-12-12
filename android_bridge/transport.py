@@ -165,6 +165,28 @@ KEEPALIVE_PING_FAILS = 2
 #: never reached the probe at all.
 KEEPALIVE_QUIET_S = 180
 
+# While a call is up (`set_in_call`), the stream is checked sooner.
+#
+# Device report, 2026-12-12: a phone's stream went quiet 25 s into a group
+# call and was found dead 104 s later -- when I2P streaming itself gave up,
+# not the keepalive, whose first probe would have come after
+# KEEPALIVE_QUIET_S. The call was silent all that time: nothing could be
+# said in its room, and the reconnect that rebuilt the phone's tunnels came
+# late. In a call with anyone in it a working stream is never quiet this
+# long: the others' line reports reach us through the server every 10 s
+# (GroupCalls.LINE_GAP).
+#
+#: How quiet the stream may be, in a call, before the server is asked.
+CALL_QUIET_S = 20
+#: How long the server has to answer, in a call. An I2P round trip is
+#: seconds; this is several of them.
+CALL_PING_TIMEOUT_S = 25
+#: Unanswered probes, in a call, before the stream is declared dead. One:
+#: quiet for CALL_QUIET_S and no answer for CALL_PING_TIMEOUT_S is a dead
+#: stream, and the call loses nothing by the reconnect -- its audio does not
+#: pass through the server, and it is joined again when its room is.
+CALL_PING_FAILS = 1
+
 #: The two unrelated CancelledError classes, as a tuple to catch on. They are
 #: genuinely different types -- `asyncio.CancelledError is
 #: concurrent.futures.CancelledError` is False on 3.12 -- and only one of them
@@ -663,6 +685,22 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         self._reassembler = _fragment.Reassembler()
         #: The keepalive task, so a reconnect cannot leave two running.
         self._keepalive_task: Any = None
+        #: Whether a call is up on this device (`set_in_call`): the
+        #: keepalive checks the stream sooner while one is (CALL_*).
+        self._in_call: Callable[[], bool] = lambda: False
+
+    def set_in_call(self, probe: Callable[[], bool]) -> None:
+        """[probe]() says whether a call (1:1 or group) is up. While one is,
+        the keepalive asks the server after CALL_QUIET_S of quiet and takes
+        a stream that does not answer down after one probe (CALL_*)."""
+        self._in_call = probe
+
+    def _call_up(self) -> bool:
+        """`set_in_call`'s answer; a probe that fails counts as no call."""
+        try:
+            return bool(self._in_call())
+        except Exception:
+            return False
 
     # -- what this object says about itself -----------------------------------
 
@@ -1303,9 +1341,13 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         answered).
 
         Silent while it is working.
+
+        **Sooner while a call is up** (`set_in_call`): the server is asked once
+        the stream has been quiet CALL_QUIET_S, it has CALL_PING_TIMEOUT_S to
+        answer, and one unanswered probe takes the stream down (CALL_*).
         """
         failures = 0
-        next_probe = asyncio.get_event_loop().time() + KEEPALIVE_PING_S
+        last_probe = asyncio.get_event_loop().time()
         try:
             while True:
                 await asyncio.sleep(KEEPALIVE_WHITESPACE_S)
@@ -1328,45 +1370,50 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                 # worth probing. This gate is the terminal client's and was
                 # missing here -- which is why the broken ping killed Android
                 # sessions and never Termux ones.
-                if self._stream_quiet_for() < KEEPALIVE_QUIET_S:
+                in_call = self._call_up()
+                quiet_limit = CALL_QUIET_S if in_call else KEEPALIVE_QUIET_S
+                if self._stream_quiet_for() < quiet_limit:
                     if failures:
                         _log.info("keepalive: the stream is delivering again")
                     failures = 0
                     continue
 
                 now = asyncio.get_event_loop().time()
-                if now < next_probe:
+                if now - last_probe < (CALL_QUIET_S if in_call else KEEPALIVE_PING_S):
                     continue
-                next_probe = now + KEEPALIVE_PING_S
+                last_probe = now
 
-                if await self._probe_stream():
+                timeout = CALL_PING_TIMEOUT_S if in_call else KEEPALIVE_PING_TIMEOUT_S
+                if await self._probe_stream(timeout):
                     if failures:
                         _log.info("keepalive: the stream answered again")
                     failures = 0
                     continue
-                if self._stream_quiet_for() < KEEPALIVE_QUIET_S:
+                if self._stream_quiet_for() < quiet_limit:
                     # The reply never came, but something else arrived while
                     # we waited. The path works and the ping was merely slow,
                     # which over three I2P hops is ordinary, not a fault.
                     failures = 0
                     continue
                 failures += 1
-                _log.info("keepalive: no answer (%d/%d)",
-                          failures, KEEPALIVE_PING_FAILS)
+                needed = CALL_PING_FAILS if in_call else KEEPALIVE_PING_FAILS
+                _log.info("keepalive: no answer (%d/%d)", failures, needed)
                 _TRACE.record("keepalive", "probe_unanswered", "warning",
                               failures=failures,
-                              threshold=KEEPALIVE_PING_FAILS,
+                              threshold=needed,
+                              in_call=in_call,
                               quiet_for=round(self._stream_quiet_for()))
-                if failures >= KEEPALIVE_PING_FAILS:
-                    await self._declare_stream_dead()
+                if failures >= needed:
+                    await self._declare_stream_dead(failures, in_call)
                     return
         except asyncio.CancelledError:
             raise
         except Exception:
             _log.warning("the keepalive loop stopped unexpectedly")
 
-    async def _probe_stream(self) -> bool:
-        """Round-trip liveness against our own server. True if it answered.
+    async def _probe_stream(self, timeout: float = KEEPALIVE_PING_TIMEOUT_S) -> bool:
+        """Round-trip liveness against our own server. True if it answered
+        within [timeout] seconds.
 
         Uses `otrv4plus_ping.round_trip`, shared with the terminal client. Three
         outcomes, kept distinct:
@@ -1387,8 +1434,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             # disconnect out of a missing plugin.
             return True
         try:
-            return await _ping.round_trip(
-                ping, client.boundjid.host, KEEPALIVE_PING_TIMEOUT_S)
+            return await _ping.round_trip(ping, client.boundjid.host, timeout)
         except _ping.PingUnsupported:
             _log.warning("no usable XEP-0199 ping; "
                          "treating the stream as alive")
@@ -1396,7 +1442,8 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         except _CANCELLED:
             raise
 
-    async def _declare_stream_dead(self) -> None:
+    async def _declare_stream_dead(self, failures: int = KEEPALIVE_PING_FAILS,
+                                   in_call: bool = False) -> None:
         """Take a dead stream down so the app stops believing it is connected.
 
         Uses `_abandon`, which ends slixmpp's retry loop (`abort()`) and gives back
@@ -1409,7 +1456,8 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         # action, and until now nothing on the device could tell them apart.
         _TRACE.record("keepalive", "stream_declared_dead", "error",
                       quiet_for=round(self._stream_quiet_for()),
-                      consecutive_failures=KEEPALIVE_PING_FAILS,
+                      consecutive_failures=failures,
+                      in_call=in_call,
                       server=self._profile.effective_server)
         await self._abandon()
         self._emit_state("disconnected")

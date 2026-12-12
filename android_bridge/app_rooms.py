@@ -448,6 +448,23 @@ class RoomChatMixin:
             raise GroupError("group_calls_unavailable")
         return self._group_calls
 
+    def call_up(self) -> bool:
+        """Whether a call is up on this device, group or 1:1: the transport
+        checks the server sooner while one is (transport.CALL_*). Asked from
+        the network loop; never raises, and a part that cannot say counts as
+        no call."""
+        try:
+            group = self._group_calls
+            if group is not None and group.calls.active() is not None:
+                return True
+        except Exception:
+            pass
+        try:
+            calls = getattr(self, "_calls_bridge", None)
+            return bool(calls is not None and calls.any_active())
+        except Exception:
+            return False
+
     def _send_room_body(self, room: str, body: str) -> None:
         sender = getattr(self._transport, "send_room_message", None)
         if sender is None:

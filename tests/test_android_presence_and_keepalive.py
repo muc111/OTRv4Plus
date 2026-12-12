@@ -539,3 +539,134 @@ def _settle(predicate, timeout=5.0):
             pass
         time.sleep(0.02)
     return False
+
+
+class TestSoonerInACall:
+    """Device report, 2026-12-12: a phone's stream went quiet 25 s into a
+    group call and was found dead 104 s later -- by I2P streaming giving up,
+    not by the keepalive, whose first probe was still minutes away. While a
+    call is up the stream is now asked after CALL_QUIET_S of quiet, and one
+    unanswered probe takes it down (transport.CALL_*)."""
+
+    def test_in_a_call_one_unanswered_probe_takes_the_stream_down(self, monkeypatch):
+        monkeypatch.setattr(transport_module, "KEEPALIVE_WHITESPACE_S", 0.01)
+        monkeypatch.setattr(transport_module, "CALL_QUIET_S", 0.0)
+        # KEEPALIVE_QUIET_S and KEEPALIVE_PING_S stay real: outside a call
+        # this stream would not be asked for minutes.
+        ping = FakePing(answer="timeout")
+        transport, made = build(ping=ping)
+        transport.set_in_call(lambda: True)
+        assert _settle(lambda: made["client"].stopped), (
+            "in a call, a quiet stream that does not answer was kept")
+        assert len(ping.calls) == 1, "one unanswered probe is enough in a call"
+        assert ping.calls[0][1] == transport_module.CALL_PING_TIMEOUT_S
+        assert not transport.is_connected
+        transport.close()
+
+    def test_outside_a_call_the_same_stream_is_not_asked_yet(self, monkeypatch):
+        monkeypatch.setattr(transport_module, "KEEPALIVE_WHITESPACE_S", 0.01)
+        monkeypatch.setattr(transport_module, "CALL_QUIET_S", 0.0)
+        ping = FakePing(answer="timeout")
+        transport, made = build(ping=ping)
+        time.sleep(0.3)
+        assert not ping.calls
+        assert not made["client"].stopped
+        transport.close()
+
+    def test_in_a_call_a_stream_that_answers_is_kept(self, monkeypatch):
+        monkeypatch.setattr(transport_module, "KEEPALIVE_WHITESPACE_S", 0.01)
+        monkeypatch.setattr(transport_module, "CALL_QUIET_S", 0.0)
+        ping = FakePing(answer=True)
+        transport, made = build(ping=ping)
+        transport.set_in_call(lambda: True)
+        assert _settle(lambda: ping.calls)
+        time.sleep(0.1)
+        assert not made["client"].stopped
+        transport.close()
+
+    def test_in_a_call_a_delivering_stream_is_not_asked(self, monkeypatch):
+        monkeypatch.setattr(transport_module, "KEEPALIVE_WHITESPACE_S", 0.01)
+        # CALL_QUIET_S real: the stream just delivered, so it is not quiet.
+        ping = FakePing(answer="timeout")
+        transport, made = build(ping=ping)
+        transport.set_in_call(lambda: True)
+        time.sleep(0.3)
+        assert not ping.calls
+        assert not made["client"].stopped
+        transport.close()
+
+    def test_a_call_probe_that_fails_counts_as_no_call(self):
+        transport, _made = build()
+
+        def broken():
+            raise RuntimeError("the call bridge is gone")
+
+        transport.set_in_call(broken)
+        assert transport._call_up() is False
+        transport.close()
+
+    def test_the_numbers(self):
+        T = transport_module
+        # Found within a minute of going quiet; the device report took 104 s.
+        assert T.CALL_QUIET_S + T.CALL_PING_TIMEOUT_S <= 60
+        assert T.CALL_QUIET_S < T.KEEPALIVE_QUIET_S
+        assert T.CALL_PING_FAILS == 1
+        # The others' line reports reach a working stream every 10 s in a
+        # call (GroupCalls.LINE_GAP): quiet must outlast one of those.
+        assert T.CALL_QUIET_S > 10
+
+    def test_the_controller_tells_each_transport_about_calls(self):
+        import pathlib
+        source = (pathlib.Path(transport_module.__file__).parent / "connection.py").read_text()
+        assert '("set_in_call", "call_up")' in source
+
+
+class TestTheAppSaysWhenACallIsUp:
+
+    def _app(self):
+        from android_bridge.app import OtrApp
+        app = OtrApp.__new__(OtrApp)
+        app._group_calls = None
+        app._calls_bridge = None
+        return app
+
+    def test_no_call(self):
+        assert self._app().call_up() is False
+
+    def test_a_group_call(self):
+        app = self._app()
+
+        class _Calls:
+            def active(self):
+                return "room@conference.test"
+
+        class _Bridge:
+            calls = _Calls()
+
+        app._group_calls = _Bridge()
+        assert app.call_up() is True
+
+    def test_a_one_to_one_call(self):
+        app = self._app()
+
+        class _Voice:
+            def any_active(self):
+                return True
+
+        app._calls_bridge = _Voice()
+        assert app.call_up() is True
+
+    def test_a_part_that_cannot_say_counts_as_no_call(self):
+        app = self._app()
+
+        class _Broken:
+            @property
+            def calls(self):
+                raise RuntimeError("closed")
+
+            def any_active(self):
+                raise RuntimeError("closed")
+
+        app._group_calls = _Broken()
+        app._calls_bridge = _Broken()
+        assert app.call_up() is False
