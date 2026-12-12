@@ -269,7 +269,11 @@ class GroupCallBridge:
         if room is None:
             return out
         from .group_call import POOR_PCT
+        # A rebuild is shown whatever started it: silence needs no reports.
+        out["repairing"] = bool(self._reopening)
         state = self._line(room)
+        if not state:
+            return out
         paused = set(self.calls.paused_peers(room))
         lost = set(state.get("lost", ()))
         out["connection_lost"] = sorted(lost)
@@ -279,7 +283,6 @@ class GroupCallBridge:
         out["hard_to_hear"] = sorted(
             w for w, h in state.get("hear_them", {}).items()
             if w not in lost and w not in paused and h and h[-1] < POOR_PCT)
-        out["repairing"] = bool(self._reopening)
         return out
 
     def _offline(self, room: str) -> bool:
