@@ -18,6 +18,18 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Security: a new key over a live 1:1 chat is caught (2026-12-12; found
+  reading two phones' logs).** docs/SECURITY_ISSUES.md P1.
+  - The contact's pinned key was checked only when a chat went from
+    plaintext to encrypted (the terminal client: only the first time). A
+    handshake made over a live chat -- by anyone able to send as the
+    contact, a hostile server included -- replaced the key with no warning.
+    A pinned chat stayed "encrypted"; an SMP-verified one dropped to
+    "encrypted". Calls and files stayed refused, but text went on to the
+    new key.
+  - Now such a handshake is checked like a first one: a changed key shows
+    the key-changed warning, the pin is kept and nothing queued is sent.
+    The same contact handshaking again with the same key is unaffected.
 - **One waiting question at a time (2026-12-12; owner's request).**
   - Contact requests, group invitations and requests to join a room were
     drawn one card each, stacked down the screen. Now one shows at a time

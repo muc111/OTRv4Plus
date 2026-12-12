@@ -1503,7 +1503,17 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         and authenticated. Its level can read the same as before, so
         "unchanged" is no sign of a refusal here: device report 2026-12-12, a
         phone back from a dropped connection logged dake3_not_accepted for a
-        re-handshake that had worked."""
+        re-handshake that had worked.
+
+        `receive_message` asks this of every handshake step before it looks
+        at the step's result: on the initiator's side the new session comes
+        with the DAKE2, whose result is a DAKE3 to send, not None. Such a
+        session's key is checked against the contact's pin, as a first
+        session's is (P1, docs/SECURITY_ISSUES.md). It used to be checked
+        only when a chat went from plaintext to encrypted, so a handshake
+        made over a live session -- by anyone able to send as this contact,
+        a hostile server included -- replaced the key with no warning, and
+        an SMP-verified chat only dropped to "encrypted"."""
         if not kind or before is SecurityState.PLAINTEXT:
             return False
         if self._session_mark(peer) in (None, mark):
@@ -1585,12 +1595,16 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         # L1: a session this frame ended (the peer's DISCONNECTED, an error)
         # publishes what it retired.
         self._send_final_revelations()
+        # P1: a session installed over a live one has its key checked against
+        # the contact's pin, as a first one's is (see _session_renewed).
+        renewed = self._session_renewed(peer, kind, before, mark)
+        if renewed:
+            self._check_contact_pin(peer)
 
         if result is None:
             self._report_refusal(peer)
             # Protocol frame (DAKE/SMP), not user text: surface any state change.
             after = self.security_state(peer)
-            renewed = self._session_renewed(peer, kind, before, mark)
             if kind and after == before and not renewed:
                 # The engine refuses a bad handshake step by returning
                 # nothing (it logs only to its own tracer): the report says so.

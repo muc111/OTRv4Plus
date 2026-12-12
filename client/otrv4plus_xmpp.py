@@ -890,6 +890,9 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         # unresolved. Presence in this map refuses voice for that peer.
         self._fingerprint_changed = {}
         self._encrypted = set()    # peers whose DAKE has completed
+        # peer -> which engine session `_check_dake_complete` last checked
+        # (`_session_mark`): a handshake over a live session is checked too.
+        self._encrypted_marks = {}
         # THE OUTBOX: lines typed before a conversation was ready, sent when
         # it is (encrypted), or in the clear only to a contact seen online
         # without OTRv4+. The engine keeps no copy of a line it could not
@@ -1872,24 +1875,44 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         self._encrypted.discard(peer)
         self.start_otr(peer)
 
+    def _session_mark(self, peer):
+        """Which session the engine holds for [peer] now, as an opaque mark
+        that changes when a handshake installs a new one (the engine swaps
+        the session object, with its new session id, in only once the
+        handshake is complete). None when it holds none. In memory only."""
+        try:
+            session = self.otr.get_session(peer)
+        except Exception:
+            return None
+        if session is None:
+            return None
+        return id(session), getattr(session, "session_id", None)
+
     def _check_dake_complete(self, peer):
-        """When a peer's session first becomes encrypted, show fingerprints
-        and prompt for trust - identical to the IRC client."""
+        """When a peer's session becomes encrypted -- the first time, and
+        again whenever a handshake installs a new session over a live one --
+        show fingerprints and check the key against the pin. A new session
+        over a live one used to pass unchecked: a handshake from anyone able
+        to send as this contact (a hostile server included) replaced the key
+        with no warning."""
         try:
             if not self.otr.has_encrypted_session(peer):
                 return
         except Exception:
             return
-        if peer in self._encrypted:
+        mark = self._session_mark(peer)
+        if peer in self._encrypted and self._encrypted_marks.get(peer) == mark:
             return
+        renewed = peer in self._encrypted
         self._encrypted.add(peer)
+        self._encrypted_marks[peer] = mark
 
         local_fp = self._local_fp(peer)   # pass peer so session path is tried first
         remote_fp = self._remote_fp(peer)
 
         print("\n" + "-" * 60)
         print(
-            f"[secure] OTR session with {peer} is ENCRYPTED "
+            f"[secure] {'NEW ' if renewed else ''}OTR session with {peer} is ENCRYPTED "
             "(X448 + ML-KEM-1024, deniable handshake)."
         )
         print(f"  Your fingerprint  : {_colorize(_fmt_fp(local_fp), 'green')}")
