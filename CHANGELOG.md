@@ -18,6 +18,16 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Diagnostic report: a re-handshake over a live 1:1 session is no longer
+  logged as refused (2026-12-12; a phone's log of 2026-12-12).**
+  - After a dropped connection, the other phone started a new handshake
+    while this one still held the old encrypted session. The new session
+    worked, but the report said `dake3_not_accepted`: it judged by the
+    security level, which reads "encrypted" before and after.
+  - Now the report checks whether a new session was installed. Such a
+    handshake is logged as `session_reestablished`; a refused one is still
+    `dakeN_not_accepted`.
+  - Diagnostics only: what the handshake does is unchanged.
 - **Group files wait while the connection is down (2026-12-11; a phone's
   log of 2026-12-10).**
   - Before: when the stream dropped mid-file, the file kept offering its
