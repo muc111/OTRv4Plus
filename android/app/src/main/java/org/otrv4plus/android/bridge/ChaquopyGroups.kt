@@ -78,16 +78,20 @@ internal class ChaquopyGroups(private val handles: BridgeHandles) : SecureGroups
     override fun groupCallState(room: String): GroupCallState {
         val result = call("group_call_state", room) ?: return GroupCallState()
         val value = listValue(result) ?: return GroupCallState()
-        val people = runCatching {
-            value.callAttr("get", "participants")?.asList()?.map { it.toString() }
+        fun names(key: String): List<String> = runCatching {
+            value.callAttr("get", key)?.asList()?.map { it.toString() }
         }.getOrNull() ?: emptyList()
         return GroupCallState(
             inCall = flag(value, "in_call"),
             paused = flag(value, "paused"),
-            participants = people,
+            participants = names("participants"),
             ringingFrom = entry(value, "ringing_from"),
             micSilent = flag(value, "mic_silent"),
             reconnecting = flag(value, "reconnecting"),
+            notHeardBy = names("not_heard_by"),
+            hardToHear = names("hard_to_hear"),
+            connectionLost = names("connection_lost"),
+            repairing = flag(value, "repairing"),
         )
     }
 

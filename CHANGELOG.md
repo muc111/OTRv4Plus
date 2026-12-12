@@ -18,6 +18,12 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: the call screen says who can't hear whom (2026-12-12;
+  owner's request).**
+  - From the line reports: "Poor line: X can't hear you well.", "Poor
+    line: you can hear X only in part.", "X: connection lost, waiting for
+    them to come back." and "Repairing the call's connection…". Nothing
+    when the line is good. Android and desktop.
 - **Group calls: a bad line is found, and the side that failed repairs it
   (2026-12-12; two phones' logs of 2026-12-12).**
   - In a two-phone MLS+ group call one phone's I2P router was failing. The

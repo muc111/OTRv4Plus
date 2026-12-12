@@ -254,7 +254,33 @@ class GroupCallBridge:
             # Our connection to the server is gone and the call waits for it
             # (GroupCalls.connection_lost): the screens say so.
             "reconnecting": active == room and self._offline(room),
+            # The line, from the line reports (owner, 2026-12-12: say who
+            # cannot hear whom, and that it is being repaired).
+            **self._line_status(room if active == room else None),
         }
+
+    def _line_status(self, room) -> Dict[str, Any]:
+        """For the screens: who hears too little of us (not_heard_by), whom
+        we hear too little of (hard_to_hear), whose connection is down
+        (connection_lost), and whether our side is being rebuilt
+        (repairing). Empty lists and False outside a call."""
+        out = {"not_heard_by": [], "hard_to_hear": [], "connection_lost": [],
+               "repairing": False}
+        if room is None:
+            return out
+        from .group_call import POOR_PCT
+        state = self._line(room)
+        paused = set(self.calls.paused_peers(room))
+        lost = set(state.get("lost", ()))
+        out["connection_lost"] = sorted(lost)
+        out["not_heard_by"] = sorted(
+            w for w, h in state.get("heard_me", {}).items()
+            if w not in lost and h and h[-1] < POOR_PCT and not self.calls.paused)
+        out["hard_to_hear"] = sorted(
+            w for w, h in state.get("hear_them", {}).items()
+            if w not in lost and w not in paused and h and h[-1] < POOR_PCT)
+        out["repairing"] = bool(self._reopening)
+        return out
 
     def _offline(self, room: str) -> bool:
         offline = getattr(self.calls, "offline", None)

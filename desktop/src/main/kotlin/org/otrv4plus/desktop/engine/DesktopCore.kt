@@ -475,6 +475,10 @@ class DesktopCore(private val engine: Engine) : OtrCore {
             ringingFrom = v.str("ringing_from"),
             micSilent = v["mic_silent"].flag(),
             reconnecting = v["reconnecting"].flag(),
+            notHeardBy = (v["not_heard_by"] as? JsonArray).orEmpty().map { it.asStr() },
+            hardToHear = (v["hard_to_hear"] as? JsonArray).orEmpty().map { it.asStr() },
+            connectionLost = (v["connection_lost"] as? JsonArray).orEmpty().map { it.asStr() },
+            repairing = v["repairing"].flag(),
         )
     }
 

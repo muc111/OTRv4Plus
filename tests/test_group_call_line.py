@@ -313,3 +313,57 @@ def test_the_diagnostics_name_no_one():
         if e.get("component") == "group_call":
             for value in (e.get("fields") or {}).values():
                 assert a.jid not in str(value) and b.jid not in str(value)
+
+
+# -- the screens (C4: say who cannot hear whom, and that it is repaired) -------------
+
+def _status(m):
+    bridge = _bridge(m)
+    bridge._media = None
+    return bridge, bridge.status(ROOM)
+
+
+def test_the_status_says_who_cannot_hear_whom():
+    _w, p, a, b = _two()
+    Lossy(p).set(a, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    _bridge_a, sa = _status(a)
+    _bridge_b, sb = _status(b)
+    assert sa["not_heard_by"] == [b.jid] and sa["hard_to_hear"] == []
+    assert sb["hard_to_hear"] == [a.jid] and sb["not_heard_by"] == []
+    assert sa["connection_lost"] == [] and sa["repairing"] is False
+
+
+def test_the_status_says_a_repair_is_under_way():
+    _w, p, a, b = _two()
+    bridge, _s = _status(a)
+    bridge._reopening = True
+    assert bridge.status(ROOM)["repairing"] is True
+
+
+def test_the_status_of_a_good_line_or_no_call_is_quiet():
+    _w, p, a, b = _two()
+    _run(p, 2 * WINDOW + 1, (a, b))
+    _bridge_a, s = _status(a)
+    assert (s["not_heard_by"], s["hard_to_hear"], s["connection_lost"], s["repairing"]) == \
+        ([], [], [], False)
+    a.calls.hangup(ROOM)
+    _bridge_a, s = _status(a)
+    assert (s["not_heard_by"], s["hard_to_hear"], s["connection_lost"]) == ([], [], [])
+
+
+def test_both_apps_read_the_line_and_show_it():
+    root = os.path.dirname(HERE)
+
+    def read(*parts):
+        with open(os.path.join(root, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    kt = ("android", "app", "src", "main", "java", "org", "otrv4plus", "android")
+    desk = ("desktop", "src", "main", "kotlin", "org", "otrv4plus", "desktop")
+    for source in (read(*kt, "bridge", "ChaquopyGroups.kt"),
+                   read(*desk, "engine", "DesktopCore.kt")):
+        for key in ("not_heard_by", "hard_to_hear", "connection_lost", "repairing"):
+            assert '"%s"' % key in source, key
+    for screen in (read(*kt, "ui", "ConversationGroupUi.kt"), read(*desk, "ui", "GroupPane.kt")):
+        assert "callLineText(" in screen
