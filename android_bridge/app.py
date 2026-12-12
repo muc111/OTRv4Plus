@@ -1493,6 +1493,24 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             return None
         return id(session), getattr(session, "session_id", None)
 
+    def _session_renewed(self, peer: str, kind: Optional[str], before: Any,
+                         mark: Optional[Tuple[int, Any]]) -> bool:
+        """True when the handshake step just handled installed a new session
+        over one that was up ([mark] is `_session_mark` from before the step);
+        the diagnostic report says so.
+
+        The engine swaps a new session in only once its handshake is complete
+        and authenticated. Its level can read the same as before, so
+        "unchanged" is no sign of a refusal here: device report 2026-12-12, a
+        phone back from a dropped connection logged dake3_not_accepted for a
+        re-handshake that had worked."""
+        if not kind or before is SecurityState.PLAINTEXT:
+            return False
+        if self._session_mark(peer) in (None, mark):
+            return False
+        _TRACE.record("otr", "session_reestablished", "info", jid=peer)
+        return True
+
     def _refuse_plaintext_signal(self, peer: str, payload: Any) -> bool:
         """Refuse a call, file or group signal that did not arrive inside
         the OTR channel; True if refused. `receive_message` asks this of
@@ -1572,17 +1590,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             self._report_refusal(peer)
             # Protocol frame (DAKE/SMP), not user text: surface any state change.
             after = self.security_state(peer)
-            renewed = (kind is not None and before is not SecurityState.PLAINTEXT
-                       and self._session_mark(peer) not in (None, mark))
-            if renewed:
-                # A handshake over a session that was up installed a new one
-                # (the engine swaps it in only once it is complete and
-                # authenticated). Its level can read the same as before, so
-                # "unchanged" is no sign of a refusal here: device report
-                # 2026-12-12, a phone back from a dropped connection logged
-                # dake3_not_accepted for a re-handshake that had worked.
-                _TRACE.record("otr", "session_reestablished", "info", jid=peer)
-            elif kind and after == before:
+            renewed = self._session_renewed(peer, kind, before, mark)
+            if kind and after == before and not renewed:
                 # The engine refuses a bad handshake step by returning
                 # nothing (it logs only to its own tracer): the report says so.
                 _TRACE.record("otr", kind + "_not_accepted", "warning", jid=peer)
