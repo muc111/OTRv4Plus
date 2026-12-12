@@ -18,6 +18,10 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **The group description names its cipher (2026-12-12; owner's
+  question).** It named the hybrid key agreement (X448 + ML-KEM-1024,
+  Ed448 + ML-DSA-87) but not the cipher that encrypts the messages with
+  those keys: it now adds "messages in AES-256-GCM". Android and desktop.
 - **Group calls: the call screen says who can't hear whom (2026-12-12;
   owner's request).**
   - From the line reports: "Poor line: X can't hear you well.", "Poor

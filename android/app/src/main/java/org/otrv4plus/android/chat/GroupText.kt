@@ -15,10 +15,10 @@ object GroupText {
 
     const val SECURE_HEADER =
         "End-to-end encrypted group (MLS+, hybrid X448 + ML-KEM-1024 and " +
-            "Ed448 + ML-DSA-87). The room and its server carry only " +
-            "ciphertext; they still see who is in the room and when. Each " +
-            "message is signed by its sender, so unlike a one-to-one chat " +
-            "it is not deniable."
+            "Ed448 + ML-DSA-87, messages in AES-256-GCM). The room and its " +
+            "server carry only ciphertext; they still see who is in the room " +
+            "and when. Each message is signed by its sender, so unlike a " +
+            "one-to-one chat it is not deniable."
 
     const val PLAIN_HEADER =
         "Room — not end-to-end encrypted. Everyone in the room and the " +
