@@ -18,6 +18,27 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). **Not for `main` until the device test passes.** The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Desktop calls: an echo canceller that gives only silence no longer
+  silences the call (2026-12-12; the desktop's log of 2026-12-12).**
+  - In a three-way group call the desktop's microphone sent 154 s of
+    digital silence. The phones received every frame and the microphone
+    worked. The desktop records through PulseAudio/PipeWire's echo
+    canceller whenever one is loaded, and that canceller gave nothing. The
+    red "microphone sends only silence" notice was right but could not
+    help. The dump-protection switch, on in that run, was not the cause:
+    the same capture code behaves the same with it on and off, under
+    PulseAudio and PipeWire.
+  - Now, after 5 s of silence from the echo-cancelled microphone, the
+    plain microphone is listened to beside it. Once that one carries a
+    voice for about half a second, the call records from it for the rest
+    of the call. Others may hear some echo from laptop speakers, but they
+    hear you. 1:1 and group calls.
+  - Never past a mute: a canceller or microphone the system has muted
+    stays muted, a device named with OTRV4PLUS_PULSE_SOURCE is left alone,
+    and a canceller that has carried a voice is kept.
+  - The group call's lines in the diagnostic report say where the
+    microphone came from (mic_route) and whether the system had it muted
+    (mic_muted, ec_muted). No device names.
 - **Security: a new key over a live 1:1 chat is caught (2026-12-12; found
   reading two phones' logs).** docs/SECURITY_ISSUES.md P1.
   - The contact's pinned key was checked only when a chat went from

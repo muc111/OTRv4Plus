@@ -270,6 +270,18 @@ class GroupCallMedia:
         out["capture"] = getattr(self._capture, "name", "") or ""
         out["usage"] = getattr(self._playback, "usage", "")
         out["mic_silent_s"] = int(self.mic_silent_seconds())
+        # Where a desktop microphone comes from, and whether the system had
+        # it muted: a report of 154 s of silence (2026-12-12) could say
+        # neither. No device names.
+        try:
+            mic = self._capture.diagnostics() if self._capture is not None else {}
+        except Exception:
+            mic = {}
+        if isinstance(mic, dict) and mic.get("route"):
+            yes_no = {True: "yes", False: "no"}
+            out["mic_route"] = mic["route"]
+            out["mic_muted"] = yes_no.get(mic.get("plain_muted"), "-")
+            out["ec_muted"] = yes_no.get(mic.get("ec_muted"), "-")
         return out
 
     def mic_silent_seconds(self, now: Optional[float] = None) -> float:

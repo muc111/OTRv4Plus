@@ -1880,20 +1880,180 @@ import atexit as _atexit                                 # noqa: E402
 _atexit.register(_release_echo_cancel_at_exit)
 
 
+# -- an echo canceller that gives silence -------------------------------------
+#
+# The desktop records through module-echo-cancel's source whenever one is
+# loaded (pulse_device). On the owner's desktop that source gave a whole group
+# call of digital silence while the microphone worked (2026-12-12: 154 s of
+# frames no louder than SILENT_PEAK, the phones' microphones fine, every
+# frame delivered). A call nobody can hear is worse than one with echo -- the
+# rule ensure_echo_cancel already follows when the canceller cannot be loaded.
+# So while the echo-cancelled source gives only silence, the plain microphone
+# is listened to beside it, and once that one carries a voice the call moves
+# to it. Never past a mute: a canceller or microphone the system has muted is
+# left as it is (the tray's mute may be on the canceller, when the session
+# made it the default).
+
+#: A frame whose loudest sample is at or below this is silence (about
+#: -66 dBFS). otrv4plus_groupcall.MIC_SILENT_PEAK draws the same line for the
+#: call's "microphone sends only silence" warning.
+SILENT_PEAK = 16
+#: A frame whose loudest sample reaches this (about -36 dBFS) has a voice in
+#: it: far above a room's noise, well below anyone speaking.
+SPEECH_PEAK = 500
+#: Seconds of silence from the echo-cancelled source before the plain
+#: microphone is listened to (MIC_SILENT_WARN in the calls).
+ECHO_CANCEL_SILENT_S = 5.0
+#: Frames with a voice (about half a second) the plain microphone must give,
+#: while the echo-cancelled source stays silent, before the call moves to it.
+SPEECH_FRAMES_TO_SWITCH = 8
+
+
+def frame_peak(raw) -> int:
+    """The largest absolute 16-bit sample in little-endian PCM [raw]."""
+    import array
+    import sys
+    samples = array.array("h")
+    samples.frombytes(bytes(raw[: len(raw) // 2 * 2]))
+    if sys.byteorder == "big":                               # pragma: no cover
+        samples.byteswap()
+    if not samples:
+        return 0
+    return max(max(samples), -min(samples))
+
+
+def _pactl_text(args, which=None, env=None, runner=None):
+    """stdout of `pactl <args>`, or None when pactl is missing or fails."""
+    import subprocess
+    which = which or _default_which
+    pactl = which("pactl")
+    if pactl is None:
+        return None
+    argv = [pactl] + list(args)
+    if runner is not None:
+        text = runner(argv)
+        return None if text is None else str(text)
+    try:
+        out = subprocess.run(argv, capture_output=True, text=True, timeout=2,
+                             env=env or dict(os.environ))
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def source_muted(name: str, which=None, env=None, runner=None):
+    """Whether the system has the source [name] muted ("" for the default):
+    True or False, or None when pactl cannot say."""
+    text = _pactl_text(["get-source-mute", name or "@DEFAULT_SOURCE@"],
+                       which, env, runner)
+    if text is None:
+        return None
+    word = text.strip().lower().rsplit(":", 1)[-1].strip()
+    return {"yes": True, "no": False}.get(word)
+
+
+def plain_source(which=None, env=None, runner=None):
+    """The microphone itself, not a canceller or a monitor: "" for the
+    default when the default is one, else the first source that is; None
+    when there is none or pactl cannot say."""
+    default = _pactl_text(["get-default-source"], which, env, runner)
+    if default is None:                  # before PulseAudio 15: `pactl info`
+        info = _pactl_text(["info"], which, env, runner)
+        if info is None:
+            return None
+        default = next((line.split(":", 1)[1] for line in info.splitlines()
+                        if line.startswith("Default Source:")), "")
+    default = default.strip()
+    if default and "echo-cancel" not in default and not default.endswith(".monitor"):
+        return ""
+    listing = _pactl_text(["list", "short", "sources"], which, env, runner)
+    for line in (listing or "").splitlines():
+        fields = line.split("\t")
+        name = fields[1] if len(fields) > 1 else ""
+        if name and "echo-cancel" not in name and not name.endswith(".monitor"):
+            return name
+    return None
+
+
+def _parec_argv(parec: str, device: str) -> list:
+    return ([parec, "--client-name=otrv4plus-mic", "--channels=%d" % CHANNELS,
+             "--rate=%d" % SAMPLE_RATE, "--format=s16le",
+             "--latency-msec=%d" % FRAME_MS]
+            + (["--device=%s" % device] if device else []))
+
+
+def _read_pipe_frame(stream):
+    """One whole frame from a parec pipe, or None at its end."""
+    buf = b""
+    while len(buf) < FRAME_BYTES:
+        chunk = stream.read(FRAME_BYTES - len(buf))
+        if not chunk:
+            return None
+        buf += chunk
+    return buf
+
+
+class _PlainMicProbe:
+    """parec on the plain microphone, read on a thread of its own while the
+    call goes on reading the echo-cancelled source. Counts frames with a
+    voice in them; hands its stream over at a frame boundary."""
+
+    def __init__(self, parec: str, device: str, env=None):
+        import subprocess
+        self.device = device
+        self.speech_frames = 0
+        self._stop = threading.Event()
+        self._proc = subprocess.Popen(
+            _parec_argv(parec, device), stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, bufsize=0,
+            env=env or dict(os.environ))
+        self._thread = threading.Thread(target=self._listen, daemon=True,
+                                        name="otrv4plus-mic-check")
+        self._thread.start()
+
+    def _listen(self) -> None:
+        while not self._stop.is_set():
+            try:
+                frame = _read_pipe_frame(self._proc.stdout)
+            except (OSError, ValueError):
+                return
+            if frame is None:
+                return
+            if frame_peak(frame) >= SPEECH_PEAK:
+                self.speech_frames += 1
+
+    def hand_over(self):
+        """Stop listening and give the running parec to the caller; None if
+        the listener did not stop (then close() it)."""
+        self._stop.set()
+        self._thread.join(timeout=1.0)
+        if self._thread.is_alive() or self._proc.poll() is not None:
+            return None
+        return self._proc
+
+    def close(self) -> None:
+        self._stop.set()
+        _terminate(self._proc)
+        self._thread.join(timeout=1.0)
+
+
 class PulseCapture(AudioStream):
     """parec -> pipe.  The legacy path, kept as an explicit opt-in."""
 
     name = "pulseaudio"
     direction = "input"
 
-    def __init__(self, which=None, read_exact=None, env=None):
+    def __init__(self, which=None, read_exact=None, env=None, clock=None):
         import subprocess
         which = which or _default_which
         parec = which("parec")
         if parec is None:
             raise AudioError(AUDIO_BACKEND_UNAVAILABLE, "parec not found")
+        self._which, self._env, self._parec = which, env, parec
+        self._clock = clock or time.monotonic
         self._read_exact = read_exact
         self._closed = False
+        self._lock = threading.Lock()
         # Make echo cancellation exist before choosing the source: on a laptop
         # with nothing loaded this is what stops the far end hearing itself.
         # A reference on the shared canceller (acquire_echo_cancel), released
@@ -1903,12 +2063,29 @@ class PulseCapture(AudioStream):
         #: The echo-cancelled source when one is loaded (see pulse_device).
         self.device = pulse_device("source", which, env)
         self.echo_cancelled = "echo-cancel" in self.device
+        #: Where the microphone comes from, for the diagnostic report:
+        #: "pinned" (OTRV4PLUS_PULSE_SOURCE), "echo_cancel_ours" (loaded for
+        #: this call), "echo_cancel_existing" (found loaded), "default", or
+        #: "plain_after_silent_echo_cancel" once the call moved off a silent
+        #: canceller.
+        if os.environ.get("OTRV4PLUS_PULSE_SOURCE", "").strip():
+            self.route = "pinned"
+        elif self.echo_cancelled:
+            self.route = ("echo_cancel_ours" if _EC["index"] is not None
+                          else "echo_cancel_existing")
+        else:
+            self.route = "default"
+        #: Whether the system had the canceller / the plain microphone muted,
+        #: asked once the canceller had been silent (None: not asked, or
+        #: pactl could not say).
+        self.ec_muted = None
+        self.plain_muted = None
+        self._quiet_since = self._clock()
+        self._ec_heard_voice = False
+        self._probe = None
         try:
             self._proc = subprocess.Popen(
-                [parec, "--client-name=otrv4plus-mic", "--channels=%d" % CHANNELS,
-                 "--rate=%d" % SAMPLE_RATE, "--format=s16le",
-                 "--latency-msec=%d" % FRAME_MS]
-                + (["--device=%s" % self.device] if self.device else []),
+                _parec_argv(parec, self.device),
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                 stdin=subprocess.DEVNULL, bufsize=0, env=env or dict(os.environ))
         except BaseException:
@@ -1927,20 +2104,100 @@ class PulseCapture(AudioStream):
         if self._closed or self._proc.stdout is None:
             return None
         if self._read_exact is not None:
-            return self._read_exact(self._proc.stdout, FRAME_BYTES,
-                                    lambda: not self._closed)
-        buf = b""
-        while len(buf) < FRAME_BYTES:
-            chunk = self._proc.stdout.read(FRAME_BYTES - len(buf))
-            if not chunk:
-                return None
-            buf += chunk
-        return buf
+            frame = self._read_exact(self._proc.stdout, FRAME_BYTES,
+                                     lambda: not self._closed)
+        else:
+            frame = _read_pipe_frame(self._proc.stdout)
+        if frame is not None and self.route in ("echo_cancel_ours",
+                                                "echo_cancel_existing"):
+            self._watch_canceller(frame)
+        return frame
+
+    # -- a canceller that gives silence (see SILENT_PEAK) ---------------------
+
+    def _watch_canceller(self, frame) -> None:
+        """Called with every frame while the call records through a
+        canceller this code chose. Once it has carried a voice it is trusted
+        for the rest of the stream; until then, a stretch of silence starts
+        listening to the plain microphone beside it."""
+        if self._ec_heard_voice:
+            return
+        peak = frame_peak(frame)
+        now = self._clock()
+        if peak > SILENT_PEAK:
+            self._ec_heard_voice = peak >= SPEECH_PEAK
+            self._quiet_since = now
+            self._close_probe()
+            return
+        if self._probe is None:
+            if now - self._quiet_since >= ECHO_CANCEL_SILENT_S:
+                # Asked again after as long again: a microphone unmuted later,
+                # or a voice that starts later, still moves the call.
+                self._quiet_since = now
+                self._start_probe()
+            return
+        if self._probe.speech_frames >= SPEECH_FRAMES_TO_SWITCH:
+            self._move_to_plain()
+
+    def _start_probe(self) -> None:
+        """Listen to the plain microphone -- unless the system has the
+        canceller or the microphone muted (then the silence is the user's),
+        or there is no plain microphone to listen to."""
+        self.ec_muted = source_muted(self.device, self._which, self._env)
+        plain = plain_source(self._which, self._env)
+        if plain is not None:
+            self.plain_muted = source_muted(plain, self._which, self._env)
+        if self.ec_muted is not False or plain is None or self.plain_muted is not False:
+            return
+        try:
+            probe = _PlainMicProbe(self._parec, plain, self._env)
+        except (OSError, ValueError):
+            return
+        with self._lock:
+            if self._closed:
+                probe.close()
+                return
+            self._probe = probe
+
+    def _move_to_plain(self) -> None:
+        """The plain microphone carries a voice and the canceller still gives
+        silence: the call records from the plain microphone from now on.
+        Asked again first: a canceller muted meanwhile stays muted."""
+        self.ec_muted = source_muted(self.device, self._which, self._env)
+        if self.ec_muted is not False:
+            self._close_probe()
+            return
+        with self._lock:
+            probe, self._probe = self._probe, None
+            if probe is None or self._closed:
+                if probe is not None:
+                    probe.close()
+                return
+            proc = probe.hand_over()
+            if proc is None:
+                probe.close()
+                return
+            old, self._proc = self._proc, proc
+            self.device = probe.device
+            self.echo_cancelled = False
+            self.route = "plain_after_silent_echo_cancel"
+        _terminate(old)
+        self._release_ec()
+
+    def _close_probe(self) -> None:
+        with self._lock:
+            probe, self._probe = self._probe, None
+        if probe is not None:
+            probe.close()
 
     def stop(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            probe, self._probe = self._probe, None
+        if probe is not None:
+            probe.close()
         _terminate(self._proc)
         self._release_ec()
 
@@ -1957,6 +2214,9 @@ class PulseCapture(AudioStream):
                 # Linux has no system echo cancellation for a plain parec, so a
                 # report has to say whether module-echo-cancel was in the path.
                 "echo_cancelled": bool(self.echo_cancelled),
+                "route": self.route,
+                "ec_muted": self.ec_muted,
+                "plain_muted": self.plain_muted,
                 "alive": self._proc.poll() is None}
 
 
