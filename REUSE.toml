@@ -49,6 +49,7 @@ path = [
     "docs/AUDIO_BACKEND_REPORT.md",
     "docs/AUDIT_HANDOFF.md",
     "CHANGELOG.md",
+    "docs/HISTORY.md",
     "docs/CHANGES.md",
     "docs/CAPTCHA_GATE_HANDOVER.md",
     "tests/README.md",

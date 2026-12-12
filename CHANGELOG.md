@@ -1,6 +1,6 @@
 # Changelog
 
-OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Each version live-tested between two I2P peers before commit.
+OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designed, debugged and tested by the author, written with AI models (Claude, ChatGPT, Grok and DeepSeek; Claude Code since August 2026); see [docs/HISTORY.md](docs/HISTORY.md). Each version live-tested between two I2P peers before commit.
 
 ---
 
