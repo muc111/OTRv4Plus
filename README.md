@@ -10,33 +10,36 @@
 <code>v10.33.1 · Rust core 0.16.0 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.17.1 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
 </p>
 
-OTRv4+ is an open-source, end-to-end encrypted messenger built on XMPP and the I2P network. Anyone can run the server: an ordinary Prosody XMPP server behind i2pd. The app ships pointing at a public test server (`otrv4plus.i2p`) so you can try it straight away. That is a default, not a lock-in: change one field and it talks to your own. Tor and TLS also work for chat. The name behind it, muc111, is binary for 7: [MUC7, seven design goals](docs/MUC7.md).
+OTRv4+ is an open-source messenger with end-to-end encryption, built on XMPP and the I2P network. The server is an ordinary Prosody XMPP server behind i2pd, so anyone can run one. The app comes set up for a public test server (`otrv4plus.i2p`) so you can try it straight away, and switching to your own server means changing one field. Chat also works over Tor and TLS.
 
-**Production release, not yet independently audited.** Extensively tested and hardened through developer-led and AI-assisted analysis, which is not the same as an independent audit: [Security assessment and audit status](#security-assessment-and-audit-status) says what it covers and what it does not.
+I started OTRv4+ in March 2025 and it is still a one-person project. I design it, make the security decisions, debug it and test releases on real devices. The code is written with AI models; [docs/HISTORY.md](docs/HISTORY.md) explains how. The 111 in my handle, muc111, is 7 in binary. Hence MUC7: Multi-User Chat with [seven design goals](docs/MUC7.md).
 
-### Why another messenger?
+**Production release, not yet independently audited.** I've tested and hardened it a lot, through my own review and AI-assisted analysis, and that is not the same as an independent audit. [Security assessment and audit status](#security-assessment-and-audit-status) says what has been checked and what hasn't.
 
-- **Your server, your rules.** Plain XMPP (Prosody) behind I2P: no company in the middle, no phone number, no account tied to who you are. The free [Prosody modules](prosody/) add sign-up limits, bans and one session per account.
-- **I2P built in.** The Android app carries its own I2P router, so there is nothing else to install. The server's location stays hidden, and so do the users'.
-- **Post-quantum by default.** 1:1 chat, encrypted groups (MLS), identity verification and voice all pair classic X448 with ML-KEM-1024; groups and identity verification add ML-DSA-87.
-- **Verify the person, not just the key.** Built-in SMP: two people confirm each other with a secret they agreed in person. Groups are verified the same way, by their creator.
-- **Mask your voice in calls, lock the app.** One button: your words stay clear, your voice does not sound like you (pitch and formants moved together, a new random disguise every call, done on your device); it stops recognition by ear, not a determined analyst ([docs/VOICE_MASK_CALLS.md](docs/VOICE_MASK_CALLS.md)). On Android a passphrase, with the phone's secure hardware, unlocks everything the app stores; locking signs you out and clears memory.
-- **Leaves as little behind as it can.** A 1:1 chat's handshake carries no long-term signature, so it is no proof that you talked; its messages' authentication keys can be published afterwards (End chat & publish keys). Group chats are signed and offer neither. Wipe & Exit destroys keys and checks the files are gone. On desktop, where a system key store is available, it deletes the master key there, so leftover files cannot be opened.
-- **Same protocol everywhere.** The Android app, the Linux desktop app and the terminal clients for Termux and Linux all talk to each other.
+### What it does
+
+- **You can run the server.** It's plain XMPP (Prosody) behind I2P. There is no company in the middle, no phone number, and no account tied to who you are. The free [Prosody modules](prosody/) add sign-up limits, bans and one session per account.
+- **I2P is built in.** The Android app carries its own I2P router, so there is nothing else to install. It hides where the server is, and where its users are.
+- **Post-quantum keys throughout.** 1:1 chat, encrypted groups (MLS+), identity checks and voice calls all pair classic X448 with ML-KEM-1024. Groups and identity checks add ML-DSA-87.
+- **You can check who you're talking to.** SMP is built in: two people confirm each other with a secret they agreed in person. A group is checked the same way, by whoever created it.
+- **Voice masking in calls.** One button and your words stay clear, but your voice no longer sounds like you. It moves pitch and formants together, picks a new random disguise for every call, and runs on your device. That stops someone recognising you by ear. It won't fool a determined analyst ([docs/VOICE_MASK_CALLS.md](docs/VOICE_MASK_CALLS.md)).
+- **App lock.** On Android, a passphrase together with the phone's secure hardware unlocks everything the app stores. Locking signs you out and clears memory.
+- **It tries to leave little behind.** A 1:1 chat's handshake has no long-term signature, so it is no proof that you talked, and afterwards you can publish the keys that authenticated its messages (End chat & publish keys). Group chats are different: every group message is signed, so a group chat is not deniable. Wipe & Exit destroys the keys and checks that the files are gone. On the desktop, if the system has a key store, it also deletes the master key there, so leftover files can't be opened.
+- **All the clients talk to each other.** The Android app, the Linux desktop app and the terminal clients for Termux and Linux speak the same protocol.
 
 ### Try it
 
-1. **Android:** install the APK from the [Releases page](https://github.com/muc111/OTRv4Plus/releases) and create an account on the default server. The first start takes a few minutes while it joins I2P.
-2. **Linux desktop:** one line, see [Desktop app](#desktop-app-ubuntu-debian-qubes-os).
-3. Add a friend, press **Verify** together, and chat, call or send a file.
+1. **Android:** install the APK from the [Releases page](https://github.com/muc111/OTRv4Plus/releases) and create an account on the default server. The first start takes a few minutes while the app joins I2P.
+2. **Linux desktop:** it's one command, see [Desktop app](#desktop-app-ubuntu-debian-qubes-os).
+3. Add a friend, press **Verify** together, then chat, call or send a file.
 
 ### Run your own server
 
-Prosody, an i2pd server tunnel in front of it, and the free [modules and limits script](prosody/): four steps in [docs/RUN_A_SERVER.md](docs/RUN_A_SERVER.md). One 2015 ThinkPad carried 1,600 users online ([stress test](docs/STRESS_TEST.md)). Then change the server on the app's sign-in screen, or pass `--server <address>.b32.i2p` to the terminal client.
+You need Prosody, an i2pd server tunnel in front of it, and the free [modules and limits script](prosody/). [docs/RUN_A_SERVER.md](docs/RUN_A_SERVER.md) goes through it in four steps. In a [stress test](docs/STRESS_TEST.md), one 2015 ThinkPad carried 1,600 users online. Once it's running, change the server on the app's sign-in screen, or pass `--server <address>.b32.i2p` to the terminal client.
 
-**Why host it yourself.** A big provider holds everyone's data in one place, is the obvious target for legal demands, and at scale may be required to monitor; a server for you and people you know holds little. It cannot read your chats, groups, files or calls (end-to-end encrypted), and over I2P it never sees an IP address; it does hold account names, contact lists, room membership and online times. Where it runs also decides which law applies: the country of the machine, of your host and of you. Switzerland, the UK and Ireland (EU) differ on data protection, surveillance orders and message scanning. Running a server does not put you outside the law: [docs/RUN_A_SERVER.md](docs/RUN_A_SERVER.md#why-host-it-yourself-and-where) (general information, not legal advice).
+**Why host it yourself?** A big provider keeps everyone's data in one place. That makes it the obvious target for legal demands, and at scale it may be required to monitor. A server for you and the people you know holds very little. It can't read your chats, groups, files or calls, because they are end-to-end encrypted, and over I2P it never sees an IP address. It does know account names, contact lists, who is in which room, and when people are online. Where the server runs also decides which law applies: the country the machine is in, your host's and your own. Switzerland, the UK and Ireland (EU) treat data protection, surveillance orders and message scanning differently. Running a server doesn't put you outside the law. There's more in [docs/RUN_A_SERVER.md](docs/RUN_A_SERVER.md#why-host-it-yourself-and-where) (general information, not legal advice).
 
-**XMPP Guard (commercial, sold separately).** A real-time security dashboard and tripwire for the server, running entirely on the box at `127.0.0.1:7071`. It shows attacks, uptime and I2P health, hashes usernames, and alerts on file tampering, IP leaks and takeovers, with a hardening audit and sandboxing. It is not in this repository. Features: [docs/XMPP_GUARD.md](docs/XMPP_GUARD.md).
+**XMPP Guard (commercial, sold separately).** A real-time security dashboard and tripwire for the server. It runs entirely on the box, at `127.0.0.1:7071`, and shows attacks, uptime and I2P health. It hashes usernames, alerts on file tampering, IP leaks and takeovers, and comes with a hardening audit and sandboxing. It isn't in this repository; [docs/XMPP_GUARD.md](docs/XMPP_GUARD.md) lists what it does.
 
 ## Screenshots
 
@@ -48,18 +51,14 @@ Prosody, an i2pd server tunnel in front of it, and the free [modules and limits 
 
 ## Android app
 
-**Download:** open the
-[Releases page](https://github.com/muc111/OTRv4Plus/releases). Only the
-newest Android build is kept there, so the one you see is the one to install.
+**Download:** go to the [Releases page](https://github.com/muc111/OTRv4Plus/releases). Only the newest Android build is kept there, so whatever you see is the one to install.
 
-1. Under **Assets**, tap `otrv4plus-<commit>-release.apk` (the `-debug.apk`
-   is for diagnostics); optionally check its `release sha256`.
-2. Open it and allow installs when Android asks. If Android refuses an
-   update, uninstall the old build first (builds use a CI signing key).
+1. Under **Assets**, tap `otrv4plus-<commit>-release.apk`. The `-debug.apk` is for diagnostics. If you like, check the file against its `release sha256`.
+2. Open it and allow installs when Android asks. If Android refuses an update, uninstall the old build first (builds are signed with a CI key).
 
-**No separate I2P app is needed.** The app has an I2P router built in (i2pd, SAM bridge on loopback only, relaying nothing for others). It uses an I2P app already running on the phone when one answers, and its own router otherwise. The first start takes a few minutes (it joins I2P), later ones a minute or two. Android 8+.
+**You don't need a separate I2P app.** The app has an I2P router built in: i2pd, with its SAM bridge on loopback only, relaying nothing for others. If an I2P app is already running on the phone and answers, it uses that one instead. The first start takes a few minutes while it joins I2P, later ones a minute or two. Android 8 or newer.
 
-**Tested on phones and a laptop (rc.194, 2026-11-10):** sign-in and account creation (CAPTCHA included), contacts, 1:1 chat, rooms, OTRv4+ encryption, SMP verification, encrypted files, voice notes, 1:1 calls (app, desktop and Termux), encrypted group chat, group calls with three people (two phones and the desktop), Mask my voice, the app lock, desktop echo cancellation, and a clearnet server (yax.im over TLS, certificate verified). **Not yet tested:** a group call with all five members (the maximum). What changed in each build is in [CHANGELOG.md](CHANGELOG.md); the step-by-step test list is [docs/ANDROID_CALL_AND_FILE_DEVICE_TEST.md](docs/ANDROID_CALL_AND_FILE_DEVICE_TEST.md).
+**What I tested on phones and a laptop (rc.194, 2026-11-10):** sign-in and account creation (CAPTCHA included), contacts, 1:1 chat, rooms, OTRv4+ encryption, SMP verification, encrypted files, voice notes, 1:1 calls (app, desktop and Termux), encrypted group chat, group calls with three people (two phones and the desktop), Mask my voice, the app lock, desktop echo cancellation, and a clearnet server (yax.im over TLS, certificate verified). **Not tested yet:** a group call with all five members, which is the maximum. [CHANGELOG.md](CHANGELOG.md) says what changed in each build, and [docs/ANDROID_CALL_AND_FILE_DEVICE_TEST.md](docs/ANDROID_CALL_AND_FILE_DEVICE_TEST.md) is my step-by-step test list.
 
 ## Project status
 
@@ -67,35 +66,22 @@ newest Android build is kept there, so the one you see is the one to install.
 |---|---|
 | Chat over I2P, TLS | Working, tested live between two peers |
 | Chat over Tor | Implemented, not yet tested against a real hidden service |
-| Hybrid PQC handshake, ratchet and SMP | Working, not externally reviewed |
+| Hybrid PQC handshake, ratchet and SMP | Working, not reviewed externally |
 | File transfer | Working (XMPP) |
-| Voice over I2P | Working: 1:1 calls between phones, the desktop and Termux; group calls with three people (two phones and the desktop); optional voice masking. Five-person group calls not yet tested |
+| Voice over I2P | Working: 1:1 calls between phones, the desktop and Termux, and group calls with three people (two phones and the desktop). Voice masking is optional. Five-person group calls not tested yet |
 | Android app | Chat, OTRv4+, SMP, files, calls, voice masking and the app lock tested on phones (rc.194) |
-| Encrypted group chat (MLS) | Working: four clients (two Android, two Termux) on two phones send and read each other's messages, on the hybrid post-quantum suite. Group voice calls tested on phones (rc.89). Ordinary rooms (and the Welcome room) are plain XMPP rooms that the server can read. See [Encrypted group chat](#encrypted-group-chat-mls) |
-| Security review | Extensive developer-led and AI-assisted review, fuzzing, and known-answer and cross-implementation testing; **no paid independent audit yet**. See below, [docs/CRYPTO_AUDIT_2026-09.md](docs/CRYPTO_AUDIT_2026-09.md) and [docs/SECURITY_AUDIT_2026-10-11.md](docs/SECURITY_AUDIT_2026-10-11.md) |
+| Encrypted group chat (MLS) | Working: four clients (two Android, two Termux) on two phones send and read each other's messages, on the hybrid post-quantum suite. Group voice calls tested on phones (rc.89). Ordinary rooms, the Welcome room included, are plain XMPP rooms that the server can read. See [Encrypted group chat](#encrypted-group-chat-mls) |
+| Security review | A lot of review led by me, with AI help, plus fuzzing and known-answer and cross-implementation tests. **No paid independent audit yet.** See below, [docs/CRYPTO_AUDIT_2026-09.md](docs/CRYPTO_AUDIT_2026-09.md) and [docs/SECURITY_AUDIT_2026-10-11.md](docs/SECURITY_AUDIT_2026-10-11.md) |
 
 ## Security assessment and audit status
 
-OTRv4+ has had extensive developer-led security review and hardening: Rust unit and
-integration tests, ML-KEM-1024 known-answer tests and a cross-check against Go's
-`crypto/mlkem`, X448/Ed448 differential tests, cargo-fuzz on every Rust parser of
-untrusted input, attack and property tests, Python and Kotlin suites, `cargo audit`
-in CI, threat-model and Rust-authority reviews, AI-assisted review, and physical tests
-on Android. Findings were fixed, each with a regression test.
+OTRv4+ has had a lot of security review and hardening, led by me: Rust unit and integration tests, ML-KEM-1024 known-answer tests and a cross-check against Go's `crypto/mlkem`, X448/Ed448 differential tests, cargo-fuzz on every Rust parser of untrusted input, attack and property tests, Python and Kotlin suites, `cargo audit` in CI, threat-model and Rust-authority reviews, AI-assisted review, and physical tests on Android. Findings were fixed, each with a regression test.
 
-It has **not** had a paid independent third-party audit or a formal external
-cryptographic assessment, and that work is not equivalent to one. Known limitations:
-[docs/SECURITY_ISSUES.md](docs/SECURITY_ISSUES.md) (A1 is addressed by the v2 ratchet; since protocol v3, which both peers must run,
-the 1:1 handshake has no long-term signature and its authentication is classical, as Signal's PQXDH: SPEC §4.3, §10.1; 1:1 chats can publish the keys that authenticated their messages, a mechanism not yet independently reviewed: SPEC §5.8). The evidence, layer by layer: [SECURITY.md](SECURITY.md#security-assessment-and-audit-status); the latest claim-by-claim audit: [docs/AUDIT_CLAIM_MATRIX.md](docs/AUDIT_CLAIM_MATRIX.md).
+It has **not** had a paid, independent third-party audit or a formal external cryptographic assessment, and none of the above replaces one. The known limitations are in [docs/SECURITY_ISSUES.md](docs/SECURITY_ISSUES.md). Two are worth knowing up front. Since protocol v3, which both peers must run, the 1:1 handshake has no long-term signature and its authentication is classical, as in Signal's PQXDH (SPEC §4.3, §10.1). And 1:1 chats can publish the keys that authenticated their messages, a mechanism nobody independent has reviewed yet (SPEC §5.8). Issue A1 on that list is addressed by the v2 ratchet. The evidence, layer by layer, is in [SECURITY.md](SECURITY.md#security-assessment-and-audit-status), and the latest claim-by-claim audit is [docs/AUDIT_CLAIM_MATRIX.md](docs/AUDIT_CLAIM_MATRIX.md).
 
 ## Cryptography
 
-Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key
-agreement, keying established AES-256-GCM for the message itself. The
-handshake (protocol v3) has no long-term signature, so a copy proves nothing
-to anyone else; its authentication is classical, so breaking Ed448 or X448
-*during* it allows impersonation, while ML-KEM-1024 still protects recordings
-([SPEC §4.3, §10.1](docs/SPEC.md)).
+Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key agreement. The keys established that way are used for keying AES-256-GCM, which encrypts the message itself. The handshake (protocol v3) has no long-term signature, so a copy of it proves nothing to anyone else. Its authentication is classical, though: breaking Ed448 or X448 *during* a handshake would allow impersonation, while ML-KEM-1024 still protects recordings ([SPEC §4.3, §10.1](docs/SPEC.md)).
 
 What actually encrypts a message, top to bottom:
 
@@ -114,39 +100,44 @@ What actually encrypts a message, top to bottom:
        encrypted OTR message
 ```
 
-All of this runs in the Rust core (`otrv4_core`). Python handles networking
-and Kotlin handles the Android screens; neither holds session keys. SMP
-(identity verification) is also hybrid post-quantum and runs in Rust.
+All of it runs in the Rust core (`otrv4_core`). Python does the networking and Kotlin draws the Android screens, and neither of them holds session keys. SMP, the identity check, is hybrid post-quantum too and also runs in Rust.
 
-Details, design notes and caveats are in [docs/TECHNICAL.md](docs/TECHNICAL.md) and
-[docs/SPEC.md](docs/SPEC.md).
+The details, design notes and caveats are in [docs/TECHNICAL.md](docs/TECHNICAL.md) and [docs/SPEC.md](docs/SPEC.md).
 
 ## Encrypted group chat (MLS)
 
 > **MLS+** — MLS (RFC 9420) on a hybrid post-quantum ciphersuite (`0xF0A1`, X448 + ML-KEM-1024 / Ed448 + ML-DSA-87). Not interoperable with standard MLS.
 
-Secure groups use **MLS+** through OpenMLS, with every primitive from the same Rust core: hybrid KEM **X448 + ML-KEM-1024**, composite signature **Ed448 + ML-DSA-87** (both must verify), AES-256-GCM, HKDF-SHA-512 (ciphersuite 0xF0A1; its code-point name keeps the historical `SHA384` token but the suite is bound to SHA-512). Standard MLS suites have no post-quantum protection; these groups resist "record now, decrypt later". The XMPP room carries only `?OTRv4MLS1:` ciphertext. Invitations and Welcomes travel inside 1:1 OTRv4+ sessions; keys move on at every membership change and on a timer; a removed member reads nothing after the removal; messages typed while a group resyncs wait instead of being lost. The server still sees the room, its members and message timing. 0xF0A1 is in the IANA private-use range (0xF000–0xFFFF), which is the correct place for a suite that isn't registered; the hybrid constructions are this project's own, not independently audited. Details: [docs/TECHNICAL.md](docs/TECHNICAL.md#encrypted-group-chat-mls), [docs/MLS_SECURITY_HARDENING.md](docs/MLS_SECURITY_HARDENING.md).
+Secure groups use **MLS+** through OpenMLS, and every primitive comes from the same Rust core:
+
+- Hybrid KEM: **X448 + ML-KEM-1024**
+- Composite signature: **Ed448 + ML-DSA-87** (both halves must verify)
+- AES-256-GCM and HKDF-SHA-512, as ciphersuite 0xF0A1. Its code-point name still has the old `SHA384` token in it, but the suite is bound to SHA-512.
+
+Standard MLS suites have no post-quantum protection. These groups resist "record now, decrypt later". The XMPP room only ever carries `?OTRv4MLS1:` ciphertext, and invitations and Welcomes travel inside 1:1 OTRv4+ sessions. Keys move on whenever the membership changes, and on a timer. A removed member can't read anything sent after the removal. Messages typed while a group resyncs wait instead of getting lost. The server still sees the room, its members and when messages are sent.
+
+0xF0A1 is in the IANA private-use range (0xF000–0xFFFF), which is where a suite that isn't registered belongs. The hybrid constructions are this project's own and haven't been independently audited. More in [docs/TECHNICAL.md](docs/TECHNICAL.md#encrypted-group-chat-mls) and [docs/MLS_SECURITY_HARDENING.md](docs/MLS_SECURITY_HARDENING.md).
 
 **Known limits**
-- **Groups made before rc.194 do not work after updating; recreate them.** rc.194 changed the group suite's hash (SHA-384 to SHA-512) under the same code point and stopped serving the earlier PQ-only suite ([docs/MIGRATION.md](docs/MIGRATION.md)).
-- **Group messages are signed, so they are non-repudiable.** Each carries its sender's Ed448 + ML-DSA-87 signature, and anyone shown a group message can check that the holder of that group key signed it. Unlike a 1:1 chat, a group chat is not deniable. Group deniability is planned: [docs/MLS_SECURITY_HARDENING.md §9](docs/MLS_SECURITY_HARDENING.md) is a proposal, not yet built.
+- **Groups made before rc.194 don't work after updating; recreate them.** In rc.194 the group suite's hash changed from SHA-384 to SHA-512 under the same code point, and the older PQ-only suite stopped being served ([docs/MIGRATION.md](docs/MIGRATION.md)).
+- **Group messages are signed, so they are non-repudiable.** Each one carries its sender's Ed448 + ML-DSA-87 signature, and anyone shown a group message can check that the holder of that group key signed it. Unlike a 1:1 chat, a group chat is not deniable. I plan to add group deniability; [docs/MLS_SECURITY_HARDENING.md §9](docs/MLS_SECURITY_HARDENING.md) is a proposal, not built yet.
 - **MLS+ is not standard MLS.** Groups use an unregistered ciphersuite (`0xF0A1`, in the IANA private-use range) and cannot be joined by Wire, Element, or any other RFC 9420 implementation.
-- **About 100 members per group.** A Welcome carries the whole ratchet tree (~9.4 KB per member) and the core refuses MLS+ messages over 1 MiB, so joins stop near 100 members ([docs/STRESS_TEST.md](docs/STRESS_TEST.md)).
+- **About 100 members per group.** A Welcome carries the whole ratchet tree (about 9.4 KB per member) and the core refuses MLS+ messages over 1 MiB, so joins stop at around 100 members ([docs/STRESS_TEST.md](docs/STRESS_TEST.md)).
 
 ## Quick start
 
-**Pick a branch; every command below names one.** Both ends of a conversation need the same one.
+**Pick a branch first; every command below names one.** Both people in a conversation need to be on the same one.
 
 | Branch | What it is |
 |---|---|
-| `dev` | Newest. The Android test APK on the Releases page is built from it. |
-| `main` | Stable: `dev` once tested on devices, merged now and then, so it can be behind. Has protocol v2 since 2026-10-25; a `main` clone older than that is refused by the current APK. |
+| `dev` | The newest code. The Android test APK on the Releases page is built from it. |
+| `main` | Stable: `dev` once it has been tested on devices, merged now and then, so it can be behind. It has had protocol v2 since 2026-10-25, and the current APK refuses a `main` clone older than that. |
 
-`git pull` stays on your branch. Switch a clone: `git fetch origin dev && git checkout dev` (or `git checkout main`), then build again.
+`git pull` keeps you on your branch. To switch a clone, run `git fetch origin dev && git checkout dev` (or `git checkout main`), then build again.
 
 ### Desktop app (Ubuntu, Debian, Qubes OS)
 
-Built from source on your machine. **Ubuntu 24.04+ / Debian 13+**, one line (re-run to update):
+It builds from source on your machine. On **Ubuntu 24.04+ / Debian 13+** it's one line, and running the same line again updates it:
 
 ```bash
 # dev (matches the current APK):
@@ -154,16 +145,16 @@ sudo apt install -y git && git clone -b dev https://github.com/muc111/OTRv4Plus.
 # main (stable):
 sudo apt install -y git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
 ```
-- **Run it:** your applications menu → **OTRv4+**, or `otrv4plus-desktop` in a terminal (in `~/.local/bin`; log out and in once if the command is not found). The installer starts it the first time; the window title shows the desktop version.
-- **Update:** **Desktop needs only `desktop/install.sh`.** Run it again: it pulls (no separate `git pull`), installs apt packages and Rust if missing, runs `Rust/build.sh` for you and refreshes the menu entry. `Rust/build.sh` alone builds only the core for the terminal clients below. Details: [desktop/README.md](desktop/README.md#install-on-ubuntu-or-debian). Qubes OS 4.2: [qubes/README.md](qubes/README.md).
+- **Run it:** open **OTRv4+** from your applications menu, or type `otrv4plus-desktop` in a terminal. It lives in `~/.local/bin`; if the command isn't found, log out and back in once. The installer starts it the first time, and the window title shows the desktop version.
+- **Update:** **Desktop needs only `desktop/install.sh`.** Run it again and it pulls the new code (no separate `git pull`), installs apt packages and Rust if they're missing, runs `Rust/build.sh` for you and refreshes the menu entry. `Rust/build.sh` on its own only builds the core for the terminal clients below. More in [desktop/README.md](desktop/README.md#install-on-ubuntu-or-debian); for Qubes OS 4.2 see [qubes/README.md](qubes/README.md).
 
 ### Termux, Ubuntu and other Linux (terminal clients)
 
-**1. Install the tools.** Python 3.12 or newer is required.
+**1. Install the tools.** You need Python 3.12 or newer.
 
 On **Termux**: `pkg install python rust openssl clang git`
 
-On **Ubuntu 24.04+ / Debian 13+** (Rust from rustup; the distribution's rustc is too old):
+On **Ubuntu 24.04+ / Debian 13+**, get Rust from rustup, because the distribution's rustc is too old:
 
 ```bash
 sudo apt install git python3 python3-venv build-essential curl libopus0 pulseaudio-utils
@@ -171,9 +162,9 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 . "$HOME/.cargo/env"     # puts Rust on this terminal's PATH (new terminals have it)
 ```
 
-Do not `pip install` anything: `build.sh` uses the project's own `.venv`. For calls on Termux: `pkg install libopus termux-api`.
+Don't `pip install` anything: `build.sh` uses the project's own `.venv`. For calls on Termux, also run `pkg install libopus termux-api`.
 
-**2. Download and build the Rust core** (slower the first time on a phone):
+**2. Download and build the Rust core.** The first build is slow on a phone.
 
 ```bash
 git clone -b dev https://github.com/muc111/OTRv4Plus.git    # or -b main (see Pick a branch)
@@ -182,11 +173,11 @@ bash build.sh
 cd ..
 ```
 
-It ends with `BUILD OK`; keep Termux open while it runs ([details](docs/TECHNICAL.md#buildsh-in-detail)).
+It ends with `BUILD OK`. On Termux, keep the app open while it runs ([details](docs/TECHNICAL.md#buildsh-in-detail)).
 
 **3. Update later:** `git pull`, then `cd Rust && bash build.sh` again. Keys and settings live in `~/.otrv4plus` and survive updates.
 
-**4. Networks.** I2P: a router with SAM on port 7656 (the I2P app with "Use SAM bridge" on, or `sudo apt install i2pd`). Tor: Orbot or `tor`, SOCKS on 9050.
+**4. Networks.** For I2P you need a router with SAM on port 7656: the I2P app with "Use SAM bridge" turned on, or `sudo apt install i2pd`. For Tor, Orbot or `tor` with SOCKS on 9050.
 
 **5. Run it.**
 
@@ -196,9 +187,9 @@ XMPP over I2P (chat, files and voice):
 PYTHONMALLOC=malloc .venv/bin/python otrv4plus_xmpp.py \
   --jid you@yourserver.i2p --peer friend@yourserver.i2p
 ```
-Add `--server <address>.b32.i2p` if the server name does not resolve; `--voice-debug` for call stats.
+Add `--server <address>.b32.i2p` if the server name doesn't resolve, and `--voice-debug` for call stats.
 
-IRC (defaults to `irc.postman.i2p` over I2P; `-s irc.libera.chat` for TLS):
+IRC (`irc.postman.i2p` over I2P by default, or `-s irc.libera.chat` for TLS):
 `PYTHONMALLOC=malloc .venv/bin/python otrv4+.py`
 
 **6. First commands** (XMPP; IRC uses the same `/otr` and `/smp`):
@@ -212,21 +203,17 @@ IRC (defaults to `irc.postman.i2p` over I2P; `-s irc.libera.chat` for TLS):
 /help             every command
 ```
 
-Encrypted group chat (XMPP): `/group create mls3`, `/group invite mls3 bob`,
-`y` to join, then just type; the creator's `/group verify mls3` sets the
-passphrase and checks every member, then `/group call mls3` or `/sendfile`.
-App: Rooms, "Create encrypted group"; the creator presses Verify group in its chat.
-Building on musl (Alpine), every option and all commands: [docs/TECHNICAL.md](docs/TECHNICAL.md).
+For an encrypted group over XMPP: `/group create mls3`, then `/group invite mls3 bob`. Bob answers `y` to join, and from then on you just type. The creator's `/group verify mls3` sets the passphrase and checks every member; then use `/group call mls3` or `/sendfile`. In the app it's Rooms, "Create encrypted group", and the creator presses Verify group in the group's chat. Building on musl (Alpine), every option and all the commands are in [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 ## Documentation
 
-[docs/TECHNICAL.md](docs/TECHNICAL.md) (full reference) · [docs/SPEC.md](docs/SPEC.md) (wire protocol) · [SECURITY.md](SECURITY.md) (threat model, known issues) · [CHANGELOG.md](CHANGELOG.md) · [docs/HISTORY.md](docs/HISTORY.md) (how it was built) · [docs/MLS_SECURITY_HARDENING.md](docs/MLS_SECURITY_HARDENING.md) (group chat design) · [docs/OTRV4PLUS_CAPABILITY.md](docs/OTRV4PLUS_CAPABILITY.md) (who can receive OTRv4+) · [docs/PROSODY_USER_DISCOVERY.md](docs/PROSODY_USER_DISCOVERY.md) (People list, Welcome room) · [CONTRIBUTING.md](CONTRIBUTING.md) · [all documents](docs/README.md)
+The full reference is [docs/TECHNICAL.md](docs/TECHNICAL.md), and [docs/SPEC.md](docs/SPEC.md) describes the wire protocol. Also: [SECURITY.md](SECURITY.md) (threat model, known issues), [CHANGELOG.md](CHANGELOG.md), [docs/HISTORY.md](docs/HISTORY.md) (how it was built), [docs/MLS_SECURITY_HARDENING.md](docs/MLS_SECURITY_HARDENING.md) (group chat design), [docs/OTRV4PLUS_CAPABILITY.md](docs/OTRV4PLUS_CAPABILITY.md) (who can receive OTRv4+), [docs/PROSODY_USER_DISCOVERY.md](docs/PROSODY_USER_DISCOVERY.md) (People list, Welcome room), [CONTRIBUTING.md](CONTRIBUTING.md), and the [list of all documents](docs/README.md).
 
-Running a server: [docs/STRESS_TEST.md](docs/STRESS_TEST.md) · [docs/SERVER_HARDENING.md](docs/SERVER_HARDENING.md) (limits, one-command install) · [docs/XMPP_GUARD.md](docs/XMPP_GUARD.md) (commercial security dashboard) · [docs/SECURITY_SESSIONS.md](docs/SECURITY_SESSIONS.md) (one session per account)
+For running a server: [docs/STRESS_TEST.md](docs/STRESS_TEST.md), [docs/SERVER_HARDENING.md](docs/SERVER_HARDENING.md) (limits, one-command install), [docs/XMPP_GUARD.md](docs/XMPP_GUARD.md) (commercial security dashboard) and [docs/SECURITY_SESSIONS.md](docs/SECURITY_SESSIONS.md) (one session per account).
 
 **Relationship to OTR.** OTRv4+ is an independent implementation and extension of
-OTRv4, not affiliated with, endorsed by, or connected to the original OTR
-developers or otr.cypherpunks.ca, and uses none of their code, artwork or
+OTRv4. It is not affiliated with, endorsed by, or connected to the original OTR
+developers or otr.cypherpunks.ca, and it uses none of their code, artwork or
 logos. It is not wire-compatible with stock OTRv4 ([SPEC §0](docs/SPEC.md)).
 
 ## License
