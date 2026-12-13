@@ -201,14 +201,6 @@ class ChatViewModel : ViewModel() {
         return groupMembers[jid].orEmpty()
     }
 
-    /** room -> who our earlier keys there wait for (F4). */
-    private val groupKeysWaiting = mutableMapOf<String, List<String>>()
-
-    fun groupKeysWaiting(jid: String): List<String> {
-        observe()
-        return groupKeysWaiting[jid].orEmpty()
-    }
-
     private fun groupCall(label: String,
                           onOk: (org.otrv4plus.android.bridge.RoomOutcome) -> Unit = {},
                           onFail: (org.otrv4plus.android.bridge.RoomOutcome) -> Unit = {},
@@ -552,23 +544,6 @@ class ChatViewModel : ViewModel() {
         }
     }
 
-    /** F4: a new signing key here, and our earlier ones published. */
-    fun makeGroupDeniable(room: String) {
-        val c = core ?: return
-        val state = this.state ?: return
-        viewModelScope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                runCatching { c.makeGroupDeniable(room) }.getOrElse {
-                    org.otrv4plus.android.bridge.RoomOutcome(false, "group_failed", "")
-                }
-            }
-            state.note(org.otrv4plus.android.crypto.GroupDeniable.apply(
-                outcome.ok, outcome.code, state, room))
-            refreshGroupMembers(room)
-            revision++
-        }
-    }
-
     /** Forget the group's keys on this phone and leave its room. */
     fun leaveSecureGroup(room: String) {
         groupCall("Leaving $room") { it.leaveSecureGroup(room) }
@@ -603,9 +578,6 @@ class ChatViewModel : ViewModel() {
                     ?: (org.otrv4plus.android.bridge.RoomOutcome(false, "group_failed", "") to emptyList())
             }
             if (outcome.ok) groupMembers[room] = members
-            groupKeysWaiting[room] = withContext(Dispatchers.IO) {
-                runCatching { c.groupKeysWaiting(room) }.getOrDefault(emptyList())
-            }
             revision++
         }
     }
@@ -910,11 +882,13 @@ class ChatViewModel : ViewModel() {
     /** As [setOwnAvatar], with the picture made by [make] on a background
      *  thread: the PNG, or our own sentence saying why not (never an
      *  exception's text). */
-    fun setOwnAvatarFrom(make: () -> Pair<ByteArray?, String>) {
+    fun setOwnAvatarFrom(make: suspend () -> Pair<ByteArray?, String>) {
         if (this.core == null) { avatarStatus = "Connect first."; return }
         avatarStatus = "Preparing your picture…"
         viewModelScope.launch {
-            val (png, refusal) = withContext(Dispatchers.Default) {
+            // IO: the picture is decoded in the isolated process (OwnAvatar),
+            // and waiting on it is a blocking binder call.
+            val (png, refusal) = withContext(Dispatchers.IO) {
                 runCatching { make() }.getOrDefault(null to "That picture could not be used.")
             }
             if (png != null) setOwnAvatar(png)
@@ -1370,6 +1344,34 @@ class ChatViewModel : ViewModel() {
                     if (message.replyTo.isNotEmpty())
                         core.sendReply(jid, message.body, message.wireId, message.replyTo)
                     else core.sendUserText(jid, message.body, message.wireId)
+                }.getOrDefault(SendOutcome.FAILED)
+            }
+            state.completeSend(message, outcome)
+            revision++
+        }
+    }
+
+    /** See [ChatState.canRetry]. */
+    fun canRetry(m: Message): Boolean { observe(); return state?.canRetry(m) ?: false }
+
+    /** See [ChatState.accountRestriction]. */
+    fun accountRestriction(): String { observe(); return state?.accountRestriction.orEmpty() }
+
+    /** See [ChatState.isServerConversation]. */
+    fun isServerConversation(jid: String): Boolean = state?.isServerConversation(jid) ?: false
+
+    /** Send a message that did not go, again: only when the person taps Retry. */
+    fun retry(m: Message) {
+        val core = this.core ?: return
+        val state = this.state ?: return
+        val message = state.beginRetry(m) ?: return
+        revision++
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (message.replyTo.isNotEmpty())
+                        core.sendReply(message.conversationId, message.body, message.wireId, message.replyTo)
+                    else core.sendUserText(message.conversationId, message.body, message.wireId)
                 }.getOrDefault(SendOutcome.FAILED)
             }
             state.completeSend(message, outcome)

@@ -227,12 +227,25 @@ class IrcNetMixin:
                         "port": port,
                         "net": "i2p-sam",
                         "tls": False,
-                        "timeout": timeout,
+                        # What SAM actually waits: per reply (lookup, session,
+                        # stream), not the socket timeout used afterwards.
+                        "sam_reply_timeout": I2PSAMConnection.reply_timeout,
                     },
                 )
 
                 sam = I2PSAMConnection(sam_host, sam_port)
-                sock = sam.connect(self.server, port)
+                # Tunnel building can take a minute or two with no reply from
+                # SAM; say so after 5 s rather than look frozen.
+                waiting = threading.Timer(5.0, lambda: self.add_message(
+                    "system", colorize(
+                        "building I2P tunnels… (this can take up to 2 minutes "
+                        "on first connect)", "yellow")))
+                waiting.daemon = True
+                waiting.start()
+                try:
+                    sock = sam.connect(self.server, port)
+                finally:
+                    waiting.cancel()
                 self._sam_connection = sam
 
                 self.add_message(
@@ -358,7 +371,7 @@ class IrcNetMixin:
 
         else:
 
-            net_type_actual = self.setup_proxy(net_type)
+            self.setup_proxy(net_type)
             tls_label = " TLS" if use_tls else ""
             self.add_message(
                 "system",
@@ -423,7 +436,7 @@ class IrcNetMixin:
                     if line:
                         try:
                             self.handle_message(line)
-                        except Exception as exc:
+                        except Exception:
                             self.debug("handle_message error")
             except socket.timeout:
                 now = time.time()

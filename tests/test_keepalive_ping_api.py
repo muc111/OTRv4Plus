@@ -221,14 +221,14 @@ class TestTheCallersTreatUnsupportedAsAlive:
 
     def test_the_android_transport_uses_the_shared_helper(self):
         body = self._body("android_bridge/transport.py",
-                          "async def _probe_stream(self)")
+                          "async def _probe_stream(self")
         assert "_ping.round_trip(" in body
         assert "async_ping" not in body, (
             "the call that does not exist is back")
 
     def test_the_android_transport_survives_an_unusable_ping(self):
         body = self._body("android_bridge/transport.py",
-                          "async def _probe_stream(self)")
+                          "async def _probe_stream(self")
         assert "except _ping.PingUnsupported:" in body
         after = body[body.index("except _ping.PingUnsupported:"):]
         assert "return True" in after[:400], (
@@ -237,13 +237,13 @@ class TestTheCallersTreatUnsupportedAsAlive:
 
     def test_the_terminal_client_uses_the_shared_helper(self):
         body = self._body("client/otrv4plus_xmpp_connection.py",
-                          "async def _probe_stream(self)")
+                          "async def _probe_stream(self")
         assert "_ping.round_trip(" in body
         assert "async_ping" not in body
 
     def test_the_terminal_client_survives_an_unusable_ping(self):
         body = self._body("client/otrv4plus_xmpp_connection.py",
-                          "async def _probe_stream(self)")
+                          "async def _probe_stream(self")
         assert "except _ping.PingUnsupported:" in body
         after = body[body.index("except _ping.PingUnsupported:"):]
         assert "return True" in after[:200]
@@ -259,6 +259,6 @@ class TestTheCallersTreatUnsupportedAsAlive:
                 text = fh.read()
             # The /ping COMMAND in the terminal client is a different thing:
             # a user asking about one peer, where a failure is reportable.
-            probe = text[text.index("async def _probe_stream(self)"):]
+            probe = text[text.index("async def _probe_stream(self"):]
             probe = probe[:2000]
             assert ".async_ping(" not in probe

@@ -120,6 +120,38 @@ class PresenceMixin:
         except Exception:
             return False
 
+    def _room_destroyed_by(self, presence) -> None:
+        """XEP-0045 §10.9: an unavailable room presence carrying <destroy/>:
+        the owner destroyed the room. For a secure group that is its
+        deletion."""
+        try:
+            gone = presence.xml.find("{%s}x/{%s}destroy" % (
+                self.MUC_USER_NS, self.MUC_USER_NS)) is not None
+        except Exception:
+            gone = False
+        groups = getattr(self, "_groups", None)
+        if gone and groups is not None:
+            try:
+                groups.groups.on_room_destroyed(str(presence["from"].bare).lower())
+            except Exception:
+                pass
+
+    def _on_groupchat_presence(self, presence):
+        """A room presence as slixmpp's MUC plugin hands it on. Once the
+        plugin has marked a joined room `ignore_updates`, the core
+        presence_unavailable event -- `_on_presence_unavailable` -- skips every
+        later presence from it, the owner's <destroy/> included (device
+        reports, 2026-12-03, Android; the same library here). What it skipped
+        is handled here, once."""
+        try:
+            if presence["type"] != "unavailable":
+                return
+            if not self.roster[presence["from"]].ignore_updates:
+                return
+        except Exception:
+            return
+        self._room_destroyed_by(presence)
+
     def _note_own_session(self, presence, online: bool) -> None:
         """Another session of OUR account (owner, 2026-10-16: signed in as
         alice here while alice was signed in on the phone, and nothing said
@@ -188,19 +220,7 @@ class PresenceMixin:
                 pass
             return
         if _room_presence(self, presence):
-            # XEP-0045 §10.9: the owner destroyed the room. For a secure
-            # group that is its deletion.
-            try:
-                gone = presence.xml.find("{%s}x/{%s}destroy" % (
-                    self.MUC_USER_NS, self.MUC_USER_NS)) is not None
-            except Exception:
-                gone = False
-            groups = getattr(self, "_groups", None)
-            if gone and groups is not None:
-                try:
-                    groups.groups.on_room_destroyed(str(peer).lower())
-                except Exception:
-                    pass
+            self._room_destroyed_by(presence)
             return
         resource = str(presence["from"].resource or "")
         resources = self._peer_resources.get(peer, set())

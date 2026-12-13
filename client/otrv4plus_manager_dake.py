@@ -3,19 +3,20 @@
 """The session manager's side of the DAKE (the OTRv4 key exchange).
 
 `EnhancedSessionManager` (otrv4+.py) is built from this mixin. The DAKE's
-cryptography -- the X448 / ML-KEM exchange, the ring signature, the ML-DSA
-identity signature and every key it produces -- runs in the Rust core
-(`RustDAKE`, through `RustDAKEAdapter`). What is here is what Python still
-decides: which DAKE message is answered in which state (glare, a restarted
-peer, a stale handshake), when a peer is refused (`_refused_old_protocol`,
-`_refused_pq_identity`, both the manager's), and when a session becomes
-ENCRYPTED.
+cryptography -- the X448 / ML-KEM exchange, the ring signature and every
+key it produces -- runs in the Rust core (`RustDAKE`, through
+`RustDAKEAdapter`). What is here is what Python still decides: which DAKE
+message is answered in which state (glare, a restarted peer, a stale
+handshake), when a peer is refused (`_refused_old_protocol`, the manager's),
+and when a session becomes ENCRYPTED.
 
 Moved out of otrv4+.py unchanged (2026-11-11), so a reviewer can read the
 handshake on its own.
 """
-import secrets
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:  # the session class lives in the engine, which imports this module
+    from otrv4plus import EnhancedOTRSession
 
 from otrv4plus_states import DAKEState, SessionState, StateMachineError, UIConstants
 from otrv4plus_tlv import _safe_b64decode
@@ -144,6 +145,7 @@ class ManagerDakeMixin:
             # shared one allowance.
             success = dake_engine.process_dake1(dake1_msg, peer)
             if not success:
+                self._note_old_protocol_shape(peer, dake1_msg)
                 return None
             if self._refused_old_protocol(peer, dake_engine):
                 self.dake_engines.pop(peer, None)
@@ -172,8 +174,10 @@ class ManagerDakeMixin:
                 pass
         pending = self._new_session(peer, is_initiator=False)
         dake_engine = pending.initialize_dake(self.client_profile, explicit_initiator=False)
-        if not dake_engine.process_dake1(dake1_msg, peer) or self._refused_old_protocol(
-                peer, dake_engine):
+        accepted = dake_engine.process_dake1(dake1_msg, peer)
+        if not accepted:
+            self._note_old_protocol_shape(peer, dake1_msg)
+        if not accepted or self._refused_old_protocol(peer, dake_engine):
             try:
                 pending.terminate("DAKE1 rejected")
             except Exception:
@@ -204,8 +208,9 @@ class ManagerDakeMixin:
             try:
                 if not dake_engine.process_dake2(dake2_msg):
                     self.tracer.trace(peer, "ERROR", "DAKE2", "PROCESS_FAILED", "")
+                    self._note_old_protocol_shape(peer, dake2_msg)
                     return None
-                if self._refused_pq_identity(peer, dake_engine):
+                if self._refused_old_protocol(peer, dake_engine):
                     self.dake_engines.pop(peer, None)
                     return None
 
@@ -219,13 +224,9 @@ class ManagerDakeMixin:
                     self.tracer.trace(peer, "ERROR", "DAKE2", "NO_KEYS", "")
                     return None
 
-                session.session_id = session_keys.get("session_id") or secrets.token_bytes(32)
-                session.root_key = session_keys.get("root_key")
-                session._dake_chain_key_send = session_keys.get("chain_key_send")
-                session._dake_chain_key_recv = session_keys.get("chain_key_recv")
-                session._dake_brace_key = session_keys.get("brace_key")
-
-                session._dake_output = session_keys.get("_dake_output")
+                # Both from the Rust DAKE; a missing one fails the handshake.
+                session.session_id = session_keys["session_id"]
+                session._dake_output = session_keys["_dake_output"]
 
                 pub_key_data = session_keys.get("peer_long_term_pub")
                 if isinstance(pub_key_data, bytes):
@@ -274,22 +275,15 @@ class ManagerDakeMixin:
                 if not dake_engine.process_dake3(dake3_msg):
                     self.tracer.trace(peer, "ERROR", "DAKE3", "PROCESS_FAILED", "")
                     return None
-                if self._refused_pq_identity(peer, dake_engine):
-                    self.dake_engines.pop(peer, None)
-                    return None
 
                 session_keys = dake_engine.get_session_keys()
                 if not session_keys:
                     self.tracer.trace(peer, "ERROR", "DAKE3", "NO_KEYS", "")
                     return None
 
-                session.session_id = session_keys.get("session_id") or secrets.token_bytes(32)
-                session.root_key = session_keys.get("root_key")
-                session._dake_chain_key_send = session_keys.get("chain_key_send")
-                session._dake_chain_key_recv = session_keys.get("chain_key_recv")
-                session._dake_brace_key = session_keys.get("brace_key")
-
-                session._dake_output = session_keys.get("_dake_output")
+                # Both from the Rust DAKE; a missing one fails the handshake.
+                session.session_id = session_keys["session_id"]
+                session._dake_output = session_keys["_dake_output"]
 
                 pub_key_data = session_keys.get("peer_long_term_pub")
                 if isinstance(pub_key_data, bytes):
@@ -333,15 +327,31 @@ class ManagerDakeMixin:
                 pass
                 return None
 
-    def take_pq_refusal(self, peer: str) -> Optional[str]:
-        """The A2 refusal code for the last handshake with `peer`, once."""
-        return self.__dict__.get("pq_refusals", {}).pop(peer, None)
+    def take_refusal(self, peer: str) -> Optional[str]:
+        """Why the last handshake with `peer` was refused (`old_protocol`), once."""
+        return self.__dict__.get("refusals", {}).pop(peer, None)
 
     def _establish_session(self, session: "EnhancedOTRSession", peer: str, reason: str) -> None:
+        """Start the double ratchet, then drive the session to ENCRYPTED.
+
+        The ratchet first: a session is ENCRYPTED only with one. It used to
+        be the other way round, and a ratchet that would not start was
+        traced and passed over -- the session showed as encrypted, every
+        send failed, and as initiator we still sent the peer a DAKE3. Now
+        this raises: the caller's handshake fails (no DAKE3 is
+        returned, no live session is replaced) and the half-made session
+        goes back to PLAINTEXT, so the next message starts a new DAKE.
         """
-        Drive EnhancedOTRSession from PLAINTEXT/DAKE_IN_PROGRESS → ENCRYPTED
-        and initialise the double ratchet.
-        """
+        if session.ratchet is None:
+            try:
+                session._initialize_ratchet()
+            except Exception as e:
+                self.tracer.trace(peer, "ERROR", "RATCHET", "INIT_FAILED", str(e))
+                if self._pending_sessions.get(peer) is session:
+                    self._pending_sessions.pop(peer, None)
+                self._reset_handshake(peer, session)
+                raise
+
         if session.session_state == SessionState.PLAINTEXT:
             try:
                 session.transition_session(
@@ -363,12 +373,6 @@ class ManagerDakeMixin:
             session.session_state = SessionState.ENCRYPTED
             session.security_level = UIConstants.SecurityLevel.ENCRYPTED
 
-        if session.ratchet is None:
-            try:
-                session._initialize_ratchet()
-            except Exception as e:
-                self.tracer.trace(peer, "ERROR", "RATCHET", "INIT_FAILED", str(e))
-
     def handle_dake1(self, peer: str, payload: str) -> Optional[str]:
         result = self.handle_incoming_message(peer, payload)
         if result and isinstance(result, (bytes, str)):
@@ -380,5 +384,5 @@ class ManagerDakeMixin:
         return self.handle_dake1(peer, payload)
 
     def handle_dake3(self, peer: str, payload: str) -> bool:
-        result = self.handle_incoming_message(peer, payload)
+        self.handle_incoming_message(peer, payload)
         return self.has_session(peer)

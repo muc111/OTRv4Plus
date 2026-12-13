@@ -60,12 +60,18 @@ as proof of security.
 ### Protocol security
 
 OTRv4+ is a protocol implementation under active development with a hybrid
-post-quantum design. Protocol v2 (Android rc.159, required of both peers;
-an older peer is refused) addresses the two design findings that needed a
-protocol change: A1 (fresh ML-KEM secrets are now folded into the ratchet's
-root key) and A2 (both sides now authenticate with a long-term ML-DSA-87 key,
-pinned per contact across restarts, docs/SECURITY_ISSUES.md P1). Its cost: the ML-DSA-87 signatures are attributable, so
-taking part in a conversation can be proven (SPEC §10.1). See
+post-quantum design. Protocol v2 (Android rc.159) folded fresh ML-KEM secrets
+into the ratchet's root key (A1) and authenticated both sides with long-term
+ML-DSA-87 signatures (A2), whose cost was that taking part in a conversation
+could be proven. **Protocol v3** (Android rc.214, client 10.32.0, required of
+both peers; every older peer is refused) keeps the v2 ratchet and removes
+those signatures: the handshake is authenticated by the deniable Ed448 ring
+signature and prekey X448 alone, so a transcript proves nothing to anyone
+else. Its cost: authentication is classical again (an attacker who breaks
+Ed448 or X448 *during* a handshake can impersonate), as in Signal's PQXDH;
+ML-KEM-1024 still protects recorded traffic. Fingerprints are pinned per
+contact across restarts (docs/SECURITY_ISSUES.md P1); SMP verifies the
+person. Group chats are signed and are not deniable. See SPEC §4.3, §10.1,
 [docs/SECURITY_ISSUES.md](docs/SECURITY_ISSUES.md) and [docs/SPEC.md](docs/SPEC.md).
 
 **Security status: extensively tested and hardened through developer-led and
@@ -78,7 +84,7 @@ AI-assisted analysis, but not independently audited.**
 | Passive network eavesdropper | TLS 1.3 transport (when used over plain IRC), or I2P / Tor onion routing |
 | Active MITM at first contact | Hybrid PQC SMP zero-knowledge proof out-of-band (user types same secret on both sides); classical Schnorr ZKP wrapped in ML-KEM-1024 + ML-DSA-87 binding |
 | Long-term key compromise after the fact | Per-message forward secrecy via double ratchet; PCS via the DH ratchet: the first step at the 100-message / 24-hour boundary, then a step with each reply under a new key (one send step per remote key: docs/SECURITY_ISSUES.md P2) |
-| Future quantum adversary recording today | ML-KEM-1024 hybrid in DAKE; ML-DSA-87 hybrid signatures; hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 binding the identity proof) |
+| Future quantum adversary recording today | ML-KEM-1024 hybrid in DAKE and ratchet; hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 binding the identity proof). Not covered: a quantum adversary active *during* a handshake, which v3 authenticates classically (SPEC §10.1) |
 | Python heap inspection (post-exploitation) | Long-term private bytes live inside Rust `SecretBytes<N>` (ZeroizeOnDrop); session keys move Rust-to-Rust via the `DakeOutput` opaque handle. Voice too since v10.13.2: the epoch root, media keys and X448 scalar are Rust-owned with no accessor. Still Python-side: the voice ML-KEM decapsulation key (caveat 11) and the at-rest key-encryption key, which the storage provider hands down to Rust (docs/SECURITY_ISSUES.md B1-seed). |
 | AES-GCM nonce reuse | Counter-based nonce per ratchet step, KDF-derived; nonce never reused across messages. For voice the nonce is `epoch ‖ counter`, derived from authenticated header fields and never transmitted |
 | Recording a voice call for later quantum decryption | Voice media root requires **both** X448 and ML-KEM-1024; neither alone suffices |
@@ -154,11 +160,11 @@ copy of would decrypt the call. See caveat 11.
 
 The Python module enforces these at import time via `_check_rust_requirements()`:
 
-- `otrv4_core.RustDAKE` present with methods `new_from_bytearrays`, `sign_profile_body_and_construct`, `sign_profile_body_and_construct_with_handles`, `ed448_sign_test`, `generate_dake2_output`, `process_dake2_output`
-- `otrv4_core.py_ring_sign` and `otrv4_core.py_ring_verify` present
-- `otrv4_core.Ed448KeyHandle`, `otrv4_core.X448KeyHandle`, `otrv4_core.generate_ed448_keypair`, `otrv4_core.generate_x448_keypair`, `otrv4_core.verify_ed448_sig` present
-- `otrv4_core.mldsa87_keygen`, `mldsa87_sign`, `mldsa87_verify` present
-- `otrv4_core.aes256gcm_encrypt`, `aes256gcm_decrypt` present
+- `otrv4_core.RustDAKE` present with the handle-based methods the live path uses: `sign_profile_body_and_construct_with_handles`, `generate_dake2_output`, `process_dake2_output`, `generate_dake3`, `process_dake3`
+- `otrv4_core.py_ring_verify` present
+- `otrv4_core.Ed448KeyHandle`, `X448KeyHandle`, `generate_ed448_keypair`, `generate_x448_keypair`, `verify_ed448_sig`, `mldsa87_verify`, `MlKem1024Keypair`, `MessageMacKey` present (`mldsa87_verify` has had no caller since protocol v3; whether to drop it, and this requirement with it, is listed in [docs/ROADMAP.md](docs/ROADMAP.md))
+
+The raw-key entry points (among them `RustDAKE`'s raw-key constructors, `sign_profile_body_and_construct`, `ed448_sign_test`, `py_ring_sign`, `mldsa87_keygen`, `mldsa87_sign`, `aes256gcm_*`, `mlkem1024_*`) exist in test builds only (Cargo feature `raw-key-test-api`), so the startup check does not ask for them; `tests/test_release_guard.py` asserts a release artifact has none of them.
 
 Missing anything raises `ImportError` at startup with a rebuild instruction. The app cannot accidentally fall back to a less-safe code path — and as of v10.7 there is no Python-crypto fallback path to fall back to.
 
@@ -518,7 +524,7 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
 ## Known issues and limitations
 
-1. **Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448, and `x448` 0.6 the X448, but neither has had a formal review. `pqcrypto-mlkem 0.1.1` (FIPS 203 ML-KEM-1024) and `pqcrypto-mldsa 0.1.2` (ML-DSA-87) are PQClean-derived reference implementations.
+1. **Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448, and its `kex` feature the X448 (it replaced `x448` 0.6); it has had no formal review. ML-KEM-1024 and ML-DSA-87 are RustCrypto's pure-Rust `ml-kem` 0.3.4 (FIPS 203) and `ml-dsa` 0.1.2 (FIPS 204), checked against NIST ACVP vectors in `Rust/audit` but not formally reviewed. (Until v10.32 they were the PQClean-derived `pqcrypto-mlkem` and `pqcrypto-mldsa`.)
 
 2. **No persistent identity vault for IRC.** IRC identity keys regenerate at every launch and fingerprints change each time — correct for ephemeral IRC nicks. **XMPP is different as of v10.12.0**: it holds a persistent sealed identity so that a stable JID has a stable fingerprint and TOFU can mean something. See caveats 5 and 5b.
 
@@ -546,9 +552,9 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
    SMP trust binding is meaningful within a session. Across sessions, peers must re-verify. See ROADMAP Phase 5.3g.
 
-6. **Single-author project, AI-assisted.** Each release is live-tested between two I2P peers but has not been reviewed by another human cryptographer. Use as a research prototype.
+6. **Single-author project, AI-assisted.** Each release is live-tested between two I2P peers but has not been reviewed by another human cryptographer. It is a production release that has not been independently audited; weigh that before relying on it.
 
-7. **No interop with stock OTRv4.** Wire-incompatible with `pidgin-otr4`, CoyIM, and similar implementations due to ML-DSA-87, ML-KEM-1024, and SHAKE-256 OTRv4+ additions.
+7. **No interop with stock OTRv4.** Wire-incompatible with `pidgin-otr4`, CoyIM, and similar implementations due to ML-KEM-1024, SHAKE-256 and the other OTRv4+ additions.
 
 5b. **XMPP has a persistent identity and pinned trust; IRC has neither (v10.12.0).**  The two protocols were treated identically until v10.12.0 and should not have been.  A JID is a durable name, so an identity that changed under it every launch made a changed fingerprint carry no information — and because both protocols shared `~/.otrv4plus/trust.json`, `add_trust` raised `FingerprintMismatchError` on the *second* session with any peer, so every ordinary reconnect printed "This may indicate a MITM attack".  A warning shown every time is a warning that will be ignored the once it matters.
 
@@ -569,7 +575,7 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
 9. **SMP modular exponentiation is constant-time (v10.7.6, Phase 5.4).**  Prior to v10.7.6, SMP used `num-bigint`'s `modpow`, whose running time depends on the exponent's bit pattern.  Because SMP exponentiates with secret values (the per-session blinding scalars, the SMP secret itself, and the ZKP randomisers), this was a timing side-channel: an attacker able to measure SMP-round timing precisely could in principle recover bits of those secrets.  v10.7.6 routes every secret-exponent `modpow` through `crypto-bigint`'s `DynResidue` (since 2026-10-25 `FixedMontyForm` in 0.7.8: RUSTSEC-2026-0387 found secret-dependent branches in 0.5's subtraction, division and Montgomery multiplication) (Montgomery-form modular exponentiation, constant-time in the exponent).  The MODP-3072 group (OTRv4 §5.3) is unchanged — same prime, same generator — so the wire format and spec compliance are identical; only the implementation changed.  Caveats: (a) the *public*-value arithmetic in the ZKP reconstruction (challenge/response combination) remains on `num-bigint`, which is correct because those operands are public and carry no secret-dependent timing; (b) `crypto-bigint`'s constant-time claims, like those of the other Rust crypto crates here, have not been formally audited.  The practical attack surface for this side-channel was always narrow over I2P (multi-second fragmentation latency drowns the signal), but constant-time is the correct posture regardless.
 
-10. **SMP is hybrid post-quantum (v10.9.0).**  The classical OTRv4 four-step Schnorr ZKP over the 3072-bit MODP group is preserved unchanged and now runs alongside an ML-KEM-1024 and ML-DSA-87 binding layer.  In SMP1 the initiator appends an ML-KEM-1024 encapsulation key and ML-DSA-87 public key.  In SMP2 the responder encapsulates to derive `kem_ss`, derives `pq_binding_key = KDF(PQ_BRACE_KEY, domain || kem_ss || transcript_tag, 32)`, and signs the entire SMP2 body with ML-DSA-87 under that binding key.  SMP3/4 each verify the previous step's ML-DSA-87 signature before processing classical fields, then sign their own output.  Forging a false "verified" requires breaking the 3072-bit discrete log, ML-KEM-1024, and ML-DSA-87 simultaneously.  The wire format is versioned (`0x01` classical, `0x02` hybrid PQ) with no silent downgrade.  **Known limitation:** the ZKP scalar arithmetic (the `d = r - c*x` response computation) still uses variable-time `num-bigint`; the exponentiation is constant-time via `crypto-bigint` Montgomery form but the surrounding scalar multiply is not yet. A fully constant-time ZKP is tracked as future work.  The SMP session timeout was raised to 45 minutes (from 10) at v10.9.1 to accommodate the hybrid-PQ wire overhead over I2P, where SMP2 is 49 fragments and a full verification takes ~15–16 minutes.
+10. **SMP is hybrid post-quantum (v10.9.0).**  The classical OTRv4 four-step Schnorr ZKP over the 3072-bit MODP group is preserved unchanged and now runs alongside an ML-KEM-1024 and ML-DSA-87 binding layer.  In SMP1 the initiator appends an ML-KEM-1024 encapsulation key and ML-DSA-87 public key.  In SMP2 the responder encapsulates to derive `kem_ss`, derives `pq_binding_key = KDF(PQ_BRACE_KEY, domain || kem_ss || transcript_tag, 32)`, and signs the entire SMP2 body with ML-DSA-87 under that binding key.  SMP3/4 each verify the previous step's ML-DSA-87 signature before processing classical fields, then sign their own output.  The ML-KEM-1024 and ML-DSA-87 keys are fresh for each run and travel unsigned, so they authenticate no one: they tie a run's four messages together, and whoever can rewrite SMP messages can substitute its own keys without breaking either algorithm. What keeps an attacker who is not an endpoint out of SMP is the session it runs in (SMP travels inside ratchet-encrypted data messages, so X448 and ML-KEM-1024 both have to fall); inside it, forging a false "verified" needs the 3072-bit discrete log. (Until 2026-12-03 this item said such an attacker had to break the discrete log, ML-KEM-1024 and ML-DSA-87 all three; the last two are not needed.) A man in the middle who can take 3072-bit discrete logs (an active quantum adversary, who since v3 can also impersonate in the handshake) recovers each run's secret scalar and guesses the passphrase offline against Argon2id: against it SMP is only as strong as the passphrase (SPEC §6.7).  The wire format is versioned with no silent downgrade; `0x04` (rc.216) is the only version a build sends or accepts (SPEC §6.7).  The `d = r - c*x` response computation has been constant-time Montgomery arithmetic mod q since 2026-11-11 (review F2), as the exponentiations were already.  **Known limitation:** forming `Qa` and `Qb` multiplies the two secret powers `g^r4` and `g2^x` with variable-time `num-bigint` before the public product is sent.  The SMP session timeout was raised to 45 minutes (from 10) at v10.9.1 to accommodate the hybrid-PQ wire overhead over I2P, where SMP2 is 49 fragments and a full verification takes ~15–16 minutes.
 
 ## Chat scrollback is not a store (v10.19.0)
 

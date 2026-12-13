@@ -78,7 +78,9 @@ __all__ = ["SecureGroups", "GroupError", "ROOM_PREFIX", "SIGNAL_PREFIX",
 ROOM_PREFIX = "?OTRv4MLS1:"
 SIGNAL_PREFIX = "?OTRv4-MLS:"
 #: A group message saying "I pressed Publish Group Keys and my keys are out"
-#: (F4): each member removes the group's messages from before it. Behind the
+#: (F4): each member removes the group's messages from before it. This build
+#: no longer has the button (rc.214) and never sends it; one from an earlier
+#: build is still honoured, so its history goes as that member asked. Behind the
 #: group verification prefix on purpose, as REVEAL_MAGIC is: an app from
 #: before it hands it to the verification handler, which drops anything that
 #: is not its JSON, rather than showing it as a line.
@@ -502,8 +504,9 @@ class SecureGroups:
     AUTO_REKEY_SECONDS = _env_int("OTRV4PLUS_MLS_REKEY_SECONDS", 30 * 60, 60, 30 * 86400)
     #: F4 (epochal signatures): a signing key a rekey retired is published to
     #: the group this long after the rekey landed -- by `maintain` -- so what
-    #: it signed can no longer be proven ours. "Make Group Deniable" publishes
-    #: as soon as its rekey lands. Never the key in use.
+    #: it signed is no longer bound to us by that key alone. Never the key in
+    #: use. Not offered as deniability: group chats are not (rc.214;
+    #: docs/DENIABILITY_LAYERS.md).
     REVEAL_DELAY_SECONDS = _env_int("OTRV4PLUS_MLS_REVEAL_SECONDS", 10 * 60, 0, 30 * 86400)
     #: A member whose leaf has not been refreshed by a commit of theirs for
     #: this long is removed by the next member that notices (owner decision
@@ -546,6 +549,12 @@ class SecureGroups:
         #: that key: one attempt per key (owner, 2026-10-25), kept until the
         #: creator removes them; a new key (invited again) starts clean.
         self._failed: Dict[str, Dict[str, str]] = {}
+        #: room -> {(jid, old fingerprint): new fingerprint}: each member's
+        #: own updates of their signing key (signed by the old one) seen in
+        #: this session -- what a verification begun on the old key may
+        #: follow (`_resolves`). A new leaf under the same name is not in it.
+        #: Memory only, bounded (MAX_SUCCESSORS per room).
+        self._successors: Dict[str, Dict[Tuple[str, str], str]] = {}
         #: room -> {jid: [denials, last denied at]}: the creator's "Deny" to a
         #: request to join (owner, 2026-10-25), kept so a pest's next request
         #: waits 15 minutes, doubling with each denial (OtrApp.entry_wait).
@@ -571,16 +580,9 @@ class SecureGroups:
         self._since_rekey: Dict[str, List[float]] = {}
         #: room -> when a rekey of ours last retired a key not yet published (F4).
         self._retired_at: Dict[str, float] = {}
-        #: Rooms whose retired keys go as soon as every member is past the
-        #: rotation (F4); kept until none wait.
-        self._reveal_now: set = set()
         #: room -> who removed us from it (the committer of the commit that
         #: did): a "group deleted" notice from them ends it here too.
         self._removed_by: Dict[str, str] = {}
-        #: room -> when we pressed Publish Group Keys (ms): once those keys
-        #: are out, GROUP_KEYS_MARK tells the members, and each removes what
-        #: came before it.
-        self._history_due: Dict[str, int] = {}
         #: Rooms owing an acknowledgement of another member's rotation (F4)
         #: that could not go yet (a commit of ours was pending).
         self._ack_owed: set = set()
@@ -616,6 +618,12 @@ class SecureGroups:
         self._epoch_listener: Optional[Callable[[str], None]] = None
         #: Further listeners for every commit (group verification).
         self._epoch_listeners: List[Callable[[str], None]] = []
+        #: Told when a group goes from this device (`on_room_destroyed`): its
+        #: call ends at once (GroupCalls).
+        self._gone_listener: Optional[Callable[[str], None]] = None
+        #: Told each time a room is joined again (`on_room_rejoined`): a call
+        #: that waited for our connection goes on (GroupCalls.room_back).
+        self._rejoined_listener: Optional[Callable[[str], None]] = None
         self._pacer = RoomPacer(
             send_room, burst=self.ROOM_BURST, interval=self.ROOM_INTERVAL,
             send_volatile=send_room_volatile,
@@ -971,6 +979,7 @@ class SecureGroups:
             self._welcome_out.clear()
             self._pending_binding.clear()
             self._bound.clear()
+            self._successors.clear()
             self._failed.clear()
             self._entry_denied.clear()
             self._reassembler.clear()
@@ -1049,7 +1058,7 @@ class SecureGroups:
                 room.encode(), member.encode())).hex()
 
     def mark_member_verified(self, room: str, member: str,
-                             expected_fp: Optional[str] = None) -> bool:
+                             expected_fp: Optional[str] = None, via: str = "") -> bool:
         """A group verification (shared-passphrase SMP over the member's
         current group key) succeeded with `member` -- ours, or vouched for
         by the group's creator. With `expected_fp` (a vouch), only if that is
@@ -1061,7 +1070,7 @@ class SecureGroups:
                 fp = bytes(client.member_fingerprint(room.encode(), member.encode())).hex()
             except ValueError:
                 return False                 # not a member (any more)
-            if expected_fp is not None and expected_fp.lower() != fp:
+            if expected_fp is not None and not self._resolves(room, member, expected_fp, fp):
                 return False
             before = self._bound.get(room, {}).get(member)
             self._bound.setdefault(room, {})[member] = (fp, True)
@@ -1069,6 +1078,10 @@ class SecureGroups:
             if before != (fp, True):
                 self.save()
         if before != (fp, True):
+            # Recorded (an identity label, never the key): a report must show
+            # when and how a member became verified (2026-12-03).
+            _TRACE.record("groups", "member_verified", "info", jid=member,
+                          via=via or "group")
             self._emit(GroupChanged(peer=room, change="member_verified", detail=member))
         return True
 
@@ -1084,7 +1097,7 @@ class SecureGroups:
                 fp = bytes(client.member_fingerprint(room.encode(), member.encode())).hex()
             except ValueError:
                 return False
-            if expected_fp is not None and expected_fp.lower() != fp:
+            if expected_fp is not None and not self._resolves(room, member, expected_fp, fp):
                 return False
             known = self._bound.get(room, {}).get(member)
             if known and known[0] == fp and known[1]:
@@ -1095,6 +1108,26 @@ class SecureGroups:
             book[member] = fp
             self.save()
         return True
+
+    #: Key updates remembered per room for `_resolves`.
+    MAX_SUCCESSORS = 256
+
+    def _resolves(self, room: str, member: str, expected_fp: str, current: str) -> bool:
+        """Lock held. Whether `expected_fp` -- the key a verification (an
+        SMP, a vouch) was about -- is `member`'s current key, or became it by
+        their own updates, each signed by the key before (`_on_commit`). A new
+        leaf under their name (a re-invite, a new device) is a different
+        member generation: a verification of the old key does not reach it,
+        however late it finishes (2026-12-03)."""
+        fp = str(expected_fp or "").lower()
+        chain = self._successors.get(room, {})
+        for _ in range(self.MAX_SUCCESSORS + 1):
+            if fp == current:
+                return True
+            fp = chain.get((member, fp), "")
+            if not fp:
+                return False
+        return False
 
     def entry_denial(self, room: str, jid: str) -> Tuple[int, float]:
         """How often the creator denied `jid`'s request to join, and when
@@ -1155,6 +1188,12 @@ class SecureGroups:
 
     def set_epoch_listener(self, fn: Optional[Callable[[str], None]]) -> None:
         self._epoch_listener = fn
+
+    def set_gone_listener(self, fn: Optional[Callable[[str], None]]) -> None:
+        self._gone_listener = fn
+
+    def set_rejoined_listener(self, fn: Optional[Callable[[str], None]]) -> None:
+        self._rejoined_listener = fn
 
     def add_epoch_listener(self, fn: Callable[[str], None]) -> None:
         """Another listener for every commit (the calls keep the first)."""
@@ -1231,9 +1270,17 @@ class SecureGroups:
     SUITE_PQ_ONLY = 0x0907
 
     def suite(self, room: str) -> str:
-        """"hybrid" (X448+ML-KEM-1024 / Ed448+ML-DSA-87, every group made
-        since rc.27) or "pq-only" (ML-KEM-1024 / ML-DSA-87, a group made
-        before). A pq-only group keeps working but takes no new members."""
+        """"hybrid" (0xF0A1: X448+ML-KEM-1024 / Ed448+ML-DSA-87, every group
+        made since rc.27) or "pq-only" (0x0907: ML-KEM-1024 / ML-DSA-87, a
+        group made before).
+
+        A pq-only group does not work on this build. The MLS provider serves
+        0xF0A1 alone (Rust/mls/src/provider.rs `served`) and refuses
+        0x0907's SHA-384 hash and ML-KEM-only HPKE (`sha512_only`,
+        `hpke_suite`), so the group can neither send nor read; `invite`
+        refuses it with "legacy_group". 0xF0A1 itself moved from SHA-384 to
+        SHA-512 in rc.194, so groups made before rc.194 do not work after
+        updating; recreate them (docs/MIGRATION.md)."""
         client = self._need()
         if not hasattr(client, "ciphersuite"):
             return "pq-only"
@@ -1244,6 +1291,13 @@ class SecureGroups:
         """Whether we accepted an invitation to `room` and await its Welcome."""
         with self._lock:
             return room in self._awaiting_welcome
+
+    def invited_to(self, room: str) -> bool:
+        """Whether an invitation to `room` is held here (not expired, not
+        declined): its keys may still come."""
+        with self._lock:
+            self._expire()
+            return room in self._invites
 
     def pending_invites(self) -> List[Dict[str, Any]]:
         with self._lock:
@@ -1301,8 +1355,8 @@ class SecureGroups:
             if self.suite(room) != "hybrid":
                 raise GroupError("legacy_group",
                                  "this group uses the earlier post-quantum-only "
-                                 "suite and cannot take new members; create a "
-                                 "new group (hybrid X448+ML-KEM-1024)")
+                                 "suite, which this version no longer serves; "
+                                 "create a new group (hybrid X448+ML-KEM-1024)")
             self._require_otr(peer)
             fp = bytes(client.own_fingerprint(room.encode())).hex()
             self._outgoing[(room, peer)] = _Outgoing(room=room, at=self._clock())
@@ -1481,6 +1535,7 @@ class SecureGroups:
             if changed:
                 self.save()
         for room in changed:
+            _TRACE.record("groups", "member_verified", "info", jid=peer, via="otr_smp")
             self._emit(GroupChanged(peer=room, change="member_verified", detail=peer))
         self.share_fingerprint(peer)
 
@@ -1518,13 +1573,23 @@ class SecureGroups:
                 # they send again on their next verification.)
                 raise GroupError("member_fingerprint_mismatch")
             before = self._bound.get(room, {}).get(peer)
-            self._bound.setdefault(room, {})[peer] = (fp, bool(verified))
-            if before != (fp, bool(verified)):
+            # A key sent over a session that is encrypted but not
+            # SMP-verified adds nothing to a verification this device already
+            # holds for that SAME key (the group passphrase, the creator's
+            # vouch, an earlier SMP): it is kept. It used to be overwritten
+            # with "not verified" -- "Verify members (for calls)" on one
+            # device undid the group verification on the others, which then
+            # refused its joins (device report, 2026-12-03).
+            ok = bool(verified) or before == (fp, True)
+            self._bound.setdefault(room, {})[peer] = (fp, ok)
+            if before != (fp, ok):
                 self.save()
-            new = before != (fp, bool(verified))
+            new = before != (fp, ok)
         if new:
+            _TRACE.record("groups", "member_verified" if ok else "member_bound", "info",
+                          jid=peer, via="otr_key", kept=ok and not verified)
             self._emit(GroupChanged(peer=room,
-                                    change="member_verified" if verified else "member_bound",
+                                    change="member_verified" if ok else "member_bound",
                                     detail=peer))
 
     def _on_invite(self, peer: str, arg: str, verified: bool) -> None:
@@ -1567,15 +1632,20 @@ class SecureGroups:
             held = client is not None and client.has_group(room.encode())
         if held:
             if peer != self.coordinator(room):
+                _TRACE.record("groups", "deleted_notice_refused", "warning",
+                              reason="not_the_creator")
                 raise GroupError("not_the_creator")
+            _TRACE.record("groups", "deleted_by_notice", "info")
             self.on_room_destroyed(room)            # emits "deleted"
             return
         if self._removed_by.get(room) == peer:
             # Removed already (the commit came through); the room goes
             # from the list too.
+            _TRACE.record("groups", "deleted_by_notice", "info", removed=True)
             self._removed_by.pop(room, None)
             self._emit(GroupChanged(peer=room, change="deleted"))
             return
+        _TRACE.record("groups", "deleted_notice_refused", "warning", reason="not_a_group")
         raise GroupError("not_a_group")
 
     def _on_key_package(self, peer: str, arg: str, verified: bool) -> None:
@@ -1888,8 +1958,9 @@ class SecureGroups:
     def on_room_rejoined(self, room: str) -> None:
         """We are in `room` again after a reconnect: a commit lost with the
         old stream goes out again (the room's history replay may also bring
-        it back, which settles it first), and held messages go once the
-        history has been applied."""
+        it back, which settles it first), held messages go once the history
+        has been applied, and a call that waited for our connection goes on
+        (the rejoined listener: GroupCalls.room_back)."""
         self._settled_from = self._clock()
         with self._lock:
             settle = self.SYNC_SETTLE_SECONDS
@@ -1897,6 +1968,14 @@ class SecureGroups:
                 self._syncing[room] = self._clock() + max(settle, 1e-9)
         self.resend_pending_commit(room, "rejoined")
         self.resend_welcomes(force=True)
+        # Held like any message until the room is in sync, so after the
+        # commit above.
+        listener = self._rejoined_listener
+        if listener is not None:
+            try:
+                listener(room)
+            except Exception:
+                _TRACE.record("groups", "rejoined_listener_failed", "warning")
         if settle <= 0:
             self._sync_check(room)
             return
@@ -2156,16 +2235,25 @@ class SecureGroups:
         """The creator is about to delete [room]: say so in the group
         (GROUP_DELETED_MARK), before the removal, so every member in the room
         ends its copy at once. Creator only. Whether it went."""
+        # Every way this does not go is said (device reports, 2026-12-03: no
+        # member recorded the word, and nothing showed whether it was sent).
         if not self.is_creator(room):
+            _TRACE.record("groups", "deleted_announce_skipped", "warning",
+                          reason="not_creator")
             return False
         with self._lock:
             client = self._client
             if client is None or self._wiped or not client.has_group(room.encode()):
-                return False
-            try:
-                wire = bytes(client.encrypt(room.encode(), GROUP_DELETED_MARK.encode()))
-            except ValueError:
-                return False                       # a commit of ours is pending
+                skipped = "no_group"
+            else:
+                try:
+                    wire = bytes(client.encrypt(room.encode(), GROUP_DELETED_MARK.encode()))
+                    skipped = ""
+                except ValueError:
+                    skipped = "commit_pending"     # a commit of ours is pending
+        if skipped:
+            _TRACE.record("groups", "deleted_announce_skipped", "warning", reason=skipped)
+            return False
         self._post(room, wire)
         _TRACE.record("groups", "deleted_announced", "info")
         return True
@@ -2199,31 +2287,6 @@ class SecureGroups:
             self.save()
         self._post_commit(room, commit)
 
-    def make_deniable(self, room: str) -> str:
-        """"Publish Group Keys" (F4, epochal signatures): rotate our signing
-        key now, and publish the retired keys -- this one and any earlier --
-        as soon as every other member has acknowledged the rotation
-        (`keys_waiting`); a member still in the old epoch would otherwise
-        accept a message signed with a published key. After that, any member
-        could have produced what those keys signed. Returns "rotating".
-        Refused while a change of ours is still on its way."""
-        with self._lock:
-            client = self._need()
-            if not client.has_group(room.encode()):
-                raise GroupError("not_a_group")
-            if client.has_pending_commit(room.encode()) or room in self._unconfirmed:
-                raise GroupError("commit_pending")
-            self._reveal_now.add(room)
-            self._history_due[room] = int(time.time() * 1000)
-        try:
-            self.rekey(room)
-        except ValueError:
-            with self._lock:
-                self._reveal_now.discard(room)
-                self._history_due.pop(room, None)
-            raise GroupError("commit_pending")
-        return "rotating"
-
     def publish_retired(self, room: str) -> int:
         """Post our retired signing keys for [room] to the room (F4): one
         message per few keys, each built and encrypted in Rust -- the private
@@ -2243,7 +2306,6 @@ class SecureGroups:
                     # waiting keep their time and their request.
                     if not int(client.retired_count(room.encode())):
                         self._retired_at.pop(room, None)
-                        self._reveal_now.discard(room)
                     if sent:
                         self.save()
                     break
@@ -2253,29 +2315,7 @@ class SecureGroups:
             # What a device test reads (PHYSICAL_TEST_PLAN §8): a count only.
             _TRACE.record("groups", "keys_published_ours", "info", messages=sent)
             self._emit(GroupChanged(peer=room, change="keys_published_ours"))
-        self._mark_history(room)
         return sent
-
-    def _mark_history(self, room: str) -> None:
-        """Publish Group Keys pressed and every key of ours out: tell the
-        members (GROUP_KEYS_MARK), and remove what came before here too."""
-        with self._lock:
-            due = self._history_due.get(room)
-            client = self._client
-            if due is None or client is None or self._wiped:
-                return
-            if not client.has_group(room.encode()):
-                self._history_due.pop(room, None)
-                return
-            if int(client.retired_count(room.encode())):
-                return                          # some still wait for members
-            try:
-                wire = bytes(client.encrypt(room.encode(), GROUP_KEYS_MARK.encode()))
-            except ValueError:
-                return                          # a commit of ours is pending
-            self._history_due.pop(room, None)
-        self._post(room, wire)
-        self._emit(KeysPublished(peer=room, before_ms=due, group=True, by=""))
 
     def keys_waiting(self, room: str) -> List[str]:
         """Who our retired keys for [room] wait for (F4): members not yet
@@ -2306,10 +2346,7 @@ class SecureGroups:
 
     def _after_ack(self, room: str) -> None:
         """A member acknowledged: keys may now be publishable."""
-        if room in self._reveal_now:
-            self.publish_retired(room)
-        else:
-            self._publish_due(room)
+        self._publish_due(room)
 
     def _publish_due(self, room: str) -> bool:
         """`maintain`'s part of F4: publish once REVEAL_DELAY_SECONDS have
@@ -2339,6 +2376,7 @@ class SecureGroups:
         with self._lock:
             self._need().forget_group(room.encode())
             self._bound.pop(room, None)
+            self._successors.pop(room, None)
             self._failed.pop(room, None)
             self._entry_denied.pop(room, None)
             self.save()
@@ -2362,10 +2400,18 @@ class SecureGroups:
                 return False
             client.forget_group(room.encode())
             for book in (self._bound, self._failed, self._entry_denied, self._syncing, self._held, self._unconfirmed,
-                         self._queued_kps, self._since_rekey, self._activity, self._retired_at):
+                         self._queued_kps, self._since_rekey, self._activity, self._retired_at,
+                         self._successors):
                 book.pop(room, None)
             self.save()
         self._emit(GroupChanged(peer=room, change="deleted"))
+        # Outside our lock: the calls take theirs, and call into us under it.
+        listener = self._gone_listener
+        if listener is not None:
+            try:
+                listener(room)
+            except Exception:
+                _TRACE.record("groups", "gone_listener_failed", "warning")
         return True
 
     def on_room_body(self, room: str, nick: str, body: str, timestamp: float = 0.0,
@@ -2427,8 +2473,9 @@ class SecureGroups:
                     self.stats.malformed += 1
                 event = None
             elif kind == "application" and text == GROUP_KEYS_MARK:
-                # A member pressed Publish Group Keys and its keys are out:
-                # what we have of the group until now goes. Never shown.
+                # A member on a build before rc.214 pressed Publish Group
+                # Keys and its keys are out: what we have of the group until
+                # now goes, as before. Never shown.
                 event = KeysPublished(peer=room, before_ms=int(time.time() * 1000),
                                       group=True, by=sender)
             elif kind == "application" and text.startswith("\x00OTRv4GC1:"):
@@ -2486,8 +2533,6 @@ class SecureGroups:
             self._flush_held(room)
         if kind == "commit":
             self._send_ack(room)
-        if kind == "commit" and ev.get("ours") and room in self._reveal_now:
-            self.publish_retired(room)
         if kind == "acknowledged" or (kind == "application" and not own):
             self._after_ack(room)
         if vcontrol is not None and self._verify_handler is not None:
@@ -2579,6 +2624,10 @@ class SecureGroups:
             held = self._bound.get(room, {}).get(ident)
             if held is not None and held[0] == bytes(old).hex():
                 self._bound[room][ident] = (bytes(new).hex(), held[1])
+            chain = self._successors.setdefault(room, {})
+            chain[(ident, bytes(old).hex())] = bytes(new).hex()
+            while len(chain) > self.MAX_SUCCESSORS:
+                chain.pop(next(iter(chain)))
 
         if ev.get("ours") or ev.get("dropped_ours"):
             # Landed, or superseded by somebody else's: nothing to re-send.
@@ -2602,6 +2651,7 @@ class SecureGroups:
                 return GroupChanged(peer=room, change="replaced", epoch=epoch,
                                     detail=inv.peer)
             self._bound.pop(room, None)
+            self._successors.pop(room, None)
             self._failed.pop(room, None)
             self._entry_denied.pop(room, None)
             self._activity.pop(room, None)

@@ -158,8 +158,9 @@ impl RustMlsClient {
     }
 
     /// The group's MLS ciphersuite: 0xF0A1 (hybrid X448+ML-KEM-1024 /
-    /// Ed448+ML-DSA-87, every new group) or 0x0907 (the earlier PQ-only
-    /// suite).
+    /// Ed448+ML-DSA-87, every group made since rc.27) or 0x0907 (the earlier
+    /// PQ-only suite). A 0x0907 group does not work on this build: the
+    /// provider serves 0xF0A1 alone (mls/src/provider.rs `served`).
     fn ciphersuite(&self, group_id: &[u8]) -> PyResult<u16> {
         self.with(|c| c.ciphersuite(group_id))
     }

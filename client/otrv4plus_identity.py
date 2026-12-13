@@ -230,46 +230,6 @@ def _identity_from(blob, persist, dek_path):
             record.identity_pub)
 
 
-def load_or_create_mldsa(identity_path: str, dek_path: str):
-    """The identity's long-term ML-DSA-87 key, as an ``MlDsa87KeyHandle``.
-
-    Audit A2: a key made per handshake authenticates nothing, so the key is
-    made once, sealed inside Rust under the identity DEK, and stored beside
-    the identity record (``<identity_path>.mldsa``). A record that exists and
-    will not open fails closed, as the identity does: replacing it would look,
-    to every peer that pinned it, like the attack the pin is there to catch.
-    A missing record is created -- the first start after an upgrade.
-    """
-    if not identity_path:
-        raise IdentityUnavailable("no identity path configured")
-    path = identity_path + ".mldsa"
-    try:
-        return _mldsa_from(_read_record(path),
-                           lambda sealed: _write_record(path, sealed), dek_path)
-    except _Unopenable:
-        raise IdentityUnavailable(
-            "the stored ML-DSA identity key could not be opened. It has NOT "
-            "been replaced: contacts who pinned it would refuse a new one. "
-            "If you know why, move %s aside and expect them to warn." % path
-        ) from None
-
-
-def _mldsa_from(blob, persist, dek_path):
-    """The ML-DSA-87 key in sealed [blob], or a new one handed sealed to
-    [persist]. Sealed and opened inside Rust; Python sees ciphertext."""
-    import otrv4_core
-    handle = TermuxFileDekProvider(dek_path).current()
-    dek = handle.rust_dek()
-    if blob:
-        try:
-            return otrv4_core.unseal_mldsa_identity_under(blob, dek, handle.key_id)
-        except Exception:
-            raise _Unopenable("ML-DSA record") from None
-    key = otrv4_core.MlDsa87KeyHandle()
-    persist(bytes(otrv4_core.seal_mldsa_identity_under(key, dek, handle.key_id)))
-    return key
-
-
 # ---------------------------------------------------------------------------
 # One identity per account, for the apps (F3)
 # ---------------------------------------------------------------------------
@@ -352,16 +312,17 @@ class AccountIdentities:
         self._dek_path = dek_path
 
     def load(self, account):
-        """`(ed448, x448, mldsa)` handles of [account], created if new.
-        A record that exists and will not open raises IdentityUnavailable."""
+        """`(ed448, x448)` handles of [account], created if new.
+        A record that exists and will not open raises IdentityUnavailable.
+
+        Protocol v3 has no long-term ML-DSA key. A `.mldsa` record a v2
+        build stored beside this one is neither read nor removed here; it
+        goes with the rest at Wipe & Exit."""
         name = "identity.%s.sealed" % account_tag(account)
         records = self._records
         ed448, x448, _pub = _identity_from(
             records.get(name), lambda sealed: records.put(name, sealed), self._dek_path)
-        mldsa = _mldsa_from(records.get(name + ".mldsa"),
-                            lambda sealed: records.put(name + ".mldsa", sealed),
-                            self._dek_path)
-        return ed448, x448, mldsa
+        return ed448, x448
 
 
 def _read_record(path: str):

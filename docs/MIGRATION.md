@@ -11,6 +11,24 @@ and any manual steps.
 
 ---
 
+## Groups made before rc.194: recreate them
+
+**Groups made before rc.194 do not work after updating; recreate them.**
+This applies to every app (Android, desktop and terminal) updated from a build
+older than rc.194 (2026-11-10). The rc.194 notes did not say so.
+
+- rc.194 changed the hash of the group suite 0xF0A1 from SHA-384 to SHA-512
+  under the same code point (CHANGELOG, rc.194, "MLS hashing to SHA-512").
+- Groups made before rc.27 use the earlier PQ-only suite 0x0907, which the
+  MLS provider no longer serves at all (`Rust/mls/src/provider.rs` `served`):
+  such a group can neither send nor read, and inviting to it is refused
+  ("legacy_group").
+
+To recreate a group, make a new one and invite the members again; each
+invitation travels over that member's 1:1 OTRv4+ session.
+
+---
+
 ## Unreleased: the terminal client's trust pins are sealed
 
 On the first start, `~/.otrv4plus/xmpp/trust.json` is sealed into

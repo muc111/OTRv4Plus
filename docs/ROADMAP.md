@@ -191,6 +191,73 @@ defend against.
 
 ## Other planned work
 
+### Next minor release (logged 2026-12-02)
+
+Deferred by the owner after the rc.217 review. None of these is built yet.
+
+- **Publish MAC keys during a long incoming file.** A file of more than
+  about 62.5 MiB received without a reply wipes the oldest unpublished MAC
+  keys, so End chat & publish keys does not cover those messages (SPEC §5.8;
+  docs/SECURITY_ISSUES.md L1; asserted by
+  `ratchet::l1_retirement::residual_past_max_retired_unanswered_the_oldest_key_is_never_published`).
+  Proposed: the receiver sends an empty data message (the OTRv4 heartbeat)
+  every 50 chunks, each publishing 50 keys; no wire change. Deferred
+  because it adds outgoing messages, with their own edge cases.
+- **Run the Opus decoder in an isolated process (higher priority than the
+  fuzz target below).** libopus is C and decodes call audio inside the app's
+  main process, next to the Rust core and the keys; received PDFs and
+  pictures are already decoded in `isolatedProcess` services
+  (android/app/src/main/AndroidManifest.xml, `PdfRenderService`,
+  `ImageDecodeService`), Opus is not. The threat model is a verified peer or
+  a compromised device, not a remote attacker: a voice frame is
+  authenticated before it is decoded, so only the contact, or whoever
+  controls the contact's device, can send the decoder bytes
+  (docs/SECURITY_AUDIT_2026-11-29.md:294). A device change (the call path's
+  audio), so its own cycle.
+- **Opus decoder fuzz target (`fuzz/opus_decode`), nightly CI, corpus
+  cached, crashes open issues.** Harness and wiring added 2026-12-02
+  (fuzz/README.md, .github/workflows/fuzz-opus.yml). Not yet a result: it
+  starts running nightly once the workflow is on `main`, and nothing is
+  claimed for libopus until it has run for weeks.
+- **Drop `mldsa87_verify`, the last ML-DSA-87 Python export (a device
+  change, so its own cycle).** Checked 2026-12-02: it is the only ML-DSA
+  name in a release build (`Rust/src/lib.rs:120`), and nothing calls it
+  since protocol v3; SMP and groups use ML-DSA-87 inside Rust. But the
+  startup self-check requires it (`client/otrv4+.py:197`) and so does the
+  diagnostics report, whose symbol count a device shows
+  (`android_bridge/diagnostics.py:125-136`), so removing it changes what a
+  device runs and shows. `mldsa87_keygen` and `mldsa87_sign` are already
+  test-build only (`raw-key-test-api`); the hostile-input harness uses
+  them against `mldsa87_verify` (`tests/hostile_core.py:228-231`) and goes
+  with it. The core's Python API changes, so the core version goes up.
+  `tests/test_release_guard.py` lists the ML-DSA names each build may
+  export, so the removal is recorded there too.
+
+### Group calls: found in the device test of 2026-12-13
+
+Proposed, not built: both change what a device does in a call.
+
+- **The 2-minute key change can cost every member several seconds of
+  audio.** Each device moves to the new epoch's keys when the commit
+  reaches it through the room, and over I2P that happens seconds apart;
+  the previous epoch's keys are kept only `GRACE_SECONDS` (2 s,
+  android_bridge/group_call.py). In a three-way call (two phones and the
+  desktop) all three refused 150–340 frames (`rx_bad`) for about 10 s at
+  the first change, and the desktop's watchdog took the gap for a dead
+  path and rebuilt its media session, which cost a few seconds more.
+  Proposed: keep the previous epoch's keys for receiving about 30 s when
+  the commit removed nobody (2 s still when it removed someone); keep
+  sending under the old keys for a few seconds after moving, so members
+  that get the commit later can still decrypt; and do not count refused
+  frames as silence in the watchdog.
+- **The desktop's fallback microphone.** When the echo-cancelled source
+  gives only silence, the desktop listens to the plain microphone
+  (b4394464). On the owner's desktop the default source reported muted
+  while the canceller carried the voice, so in a failure like the one of
+  2026-12-12 the fallback would have found no microphone to move to.
+  Proposed: prefer the source that feeds the canceller (the one in use)
+  over the default.
+
 ### Better trust UX
 
 `/trust` currently asks `y` or `n` after fingerprint display. Trust decisions do not persist across launches (consistent with the ephemeral-identity choice in 5.3g).

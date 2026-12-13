@@ -15,8 +15,10 @@ object GroupText {
 
     const val SECURE_HEADER =
         "End-to-end encrypted group (MLS+, hybrid X448 + ML-KEM-1024 and " +
-            "Ed448 + ML-DSA-87). The room and its server carry only " +
-            "ciphertext; they still see who is in the room and when."
+            "Ed448 + ML-DSA-87, messages in AES-256-GCM). The room and its " +
+            "server carry only ciphertext; they still see who is in the room " +
+            "and when. Each message is signed by its sender, so unlike a " +
+            "one-to-one chat it is not deniable."
 
     const val PLAIN_HEADER =
         "Room — not end-to-end encrypted. Everyone in the room and the " +
@@ -204,6 +206,17 @@ object GroupText {
         "group_verified" -> "Every member of ${event.room} is verified. You can call the group."
         "verify_finished" -> verifyFinished(event.room, event.detail)
         "call_ringing" -> "${event.detail} is calling the group ${event.room}."
+        // 2026-12-03: a call from someone this device has not verified is not
+        // answerable here (the engine refuses the join), so it is said, not rung.
+        "call_ringing_unverified" -> "${event.detail} is calling the group ${event.room}, " +
+            "but is not verified on this device, so you cannot join. Verify the group " +
+            "(the creator's passphrase) first."
+        // 2026-12-10: our connection dropped mid-call and stayed away for two
+        // minutes with nobody heard (GroupCalls.RECONNECT_GRACE).
+        "call_connection_lost" -> "The call in ${event.room} ended: the connection to the " +
+            "server was lost for over 2 minutes and nobody could be heard."
+        "verify_stale" -> "${event.detail}'s key in ${event.room} changed while they were " +
+            "being verified (invited again, or a new device): not verified. Verify again."
         "held" -> "${event.room} is still syncing: your messages wait until the " +
             "group is back in sync (a few seconds), then go encrypted."
         "synced" -> if (event.detail.isNotEmpty()) {
@@ -282,7 +295,7 @@ object GroupText {
         "otrv4plus_unavailable" -> "This contact's app does not support OTRv4+, " +
             "so they cannot be invited to a secure group."
         "legacy_group" -> "This group was made before the hybrid (X448 + ML-KEM-1024) " +
-            "suite and cannot take new members. Create a new group to add people."
+            "suite and does not work on this version. Create a new group."
         "commit_pending" -> "Waiting for the room to confirm a group change. Try again shortly."
         "passphrase_needed" -> "Type the group passphrase to verify the group."
         "only_the_creator_starts" -> "Only the group's creator starts verifying it. " +
@@ -292,10 +305,15 @@ object GroupText {
         "passphrase_too_short" -> "The group passphrase must be 8 characters or more."
         "no_verified_member" -> "Nobody in this group is verified yet: verify the group first."
         "call_in_progress" -> "You are already in a group call."
+        "call_ringing" -> "A call is already ringing in this group: join it instead."
         "group_too_large" -> TEXT_ONLY
         "group_password_needed" -> "This group's room has a password. Enter it to join " +
             "(ask whoever invited you)."
         "no_call" -> "Nobody is calling in this group."
+        "caller_not_verified" -> "The caller is not verified on this device, so you " +
+            "cannot join their call. Verify the group (the creator's passphrase) first."
+        "call_keys_unavailable" -> "The call's keys could not be made. Try calling again."
+        "cancelled" -> null
         "call_audio_unavailable" -> "The call could not use the microphone or speaker."
         "forbidden", "not_allowed" -> "Only the group's creator (the room's owner) can " +
             "delete it for everyone. Leave it instead to remove it from this phone."

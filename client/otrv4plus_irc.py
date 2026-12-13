@@ -10,7 +10,7 @@ none of this any more.
 
 Values the engine changes while it runs (debug flags, the prompt and
 scrollback state, Termux detection) are read and written as attributes of
-the engine module, `_engine.DEBUG_MODE`, so both sides see one value.
+the engine module, `_debug.FLAGS.debug`, so both sides see one value.
 """
 import atexit
 import concurrent.futures
@@ -22,17 +22,20 @@ import json
 import os
 import re
 import resource
-import secrets
-import shutil
 import socket
-import struct
 import sys
-import textwrap
 import threading
 import time
 from typing import Callable, Dict, List, Optional, Set
 
-import otrv4plus as _engine
+import otrv4plus_debug as _debug
+import otrv4plus_tty as _tty
+
+#: The client main() started, for the exit handler (None until then).
+_running_client = None
+#: Why the client is closing, said again after the exit purge (None if
+#: there is nothing to repeat).
+_exit_notice = None
 from otrv4plus import (  # noqa: F401
     EnhancedSessionManager, EventHandler, I2PSAMConnection, IRCConstants,
     MessageRouter, NetworkConstants, OTRConfig, OTRConstants,
@@ -182,11 +185,11 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
         self.headless = False
         self.test_runner = None
 
-        self.debug_panel_name = "debug" if _engine.DEBUG_MODE else None
-        if _engine.DEBUG_MODE:
+        self.debug_panel_name = "debug" if _debug.FLAGS.debug else None
+        if _debug.FLAGS.debug:
             self.panel_manager.add_panel("debug", "debug")
 
-        self.tracer = OTRTracer(enabled=_engine.DEBUG_MODE, logger=self.logger)
+        self.tracer = OTRTracer(enabled=_debug.FLAGS.debug, logger=self.logger)
         self.tracer.set_emit_callback(lambda msg: self._emit("debug", msg))
         self.session_manager.tracer = self.tracer
 
@@ -216,7 +219,7 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
 
     def debug(self, message: str, data: Optional[dict] = None):
         """Route debug output to the debug panel only - never to raw stdout."""
-        if not _engine.DEBUG_MODE:
+        if not _debug.FLAGS.debug:
             return
         msg = message
         if data:
@@ -235,7 +238,7 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
 
         Termux scrollback is the history - we never clear the screen.
         """
-        if panel == "debug" and not _engine.DEBUG_MODE:
+        if panel == "debug" and not _debug.FLAGS.debug:
             return
 
         if panel not in self.panel_manager.panels:
@@ -394,7 +397,7 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
 
         try:
             complete = self.fragment_buffers[sender].add_fragment(sender, fragment)
-        except ValueError as exc:
+        except ValueError:
             self.debug("fragment error")
             return
         if complete:
@@ -486,13 +489,38 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
                     sender, *self.session_manager.get_smp_progress(sender)
                 )
 
-            except Exception as exc:
+            except Exception:
                 self.debug("data decrypt error")
 
         try:
             self._smp_executor.submit(_do_decrypt)
         except RuntimeError:
             _do_decrypt()
+
+    def attach_terminal(self) -> None:
+        """Register this client's hooks on the raw-mode terminal."""
+        _tty.TTY.on_keypress = self.note_typing
+        _tty.TTY.debug_sink = lambda text: self._emit("debug", text)
+        _tty.TTY.refresh_prompt = self._refresh_prompt
+        _tty.TTY.redraw = self._redraw_after_pager
+
+    def _refresh_prompt(self) -> None:
+        refresh = getattr(self, "_prompt_refresh_cb", None)
+        if refresh is not None:
+            refresh()
+
+    def _redraw_after_pager(self) -> None:
+        if getattr(self, "_tui_enabled", False) and getattr(self, "_screen", None) is not None:
+            self._screen.redraw_full()
+        else:
+            self._refresh_prompt()
+
+    def note_typing(self) -> None:
+        """A key was typed: tell the peer of a private chat (IRCv3 typing)."""
+        name = self.panel_manager.active_panel
+        panel = self.panel_manager.panels.get(name)
+        if panel and panel.panel_type == "private":
+            self.send_raw(f"@+typing=active TAGMSG {name}")
 
     def _display_plaintext(self, sender: str, target: str, message: str):
         """Show a plaintext PRIVMSG in the right panel.
@@ -641,7 +669,7 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
                     del self.smp_schedule_timers[peer]
                     try:
                         self._fire_auto_smp(peer)
-                    except Exception as exc:
+                    except Exception:
                         self.debug("auto_smp error")
                 time.sleep(1)
 
@@ -747,7 +775,7 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
         if dake_msg and should_send:
             self.send_otr_message(nick, dake_msg)
             self.add_message(
-                nick, colorize(f"🔑 DAKE1 → sent - waiting for response…", "bold_cyan")
+                nick, colorize("🔑 DAKE1 → sent - waiting for response…", "bold_cyan")
             )
 
     def shutdown(self):
@@ -1576,7 +1604,7 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                     self.session_manager.trust_fingerprint(peer, remote_fp)
                 else:
                     self.session_manager.trust_db.add_trust(peer, remote_fp)
-            except Exception as exc:
+            except Exception:
                 self.debug("trust save error")
 
         self._finish_trust(peer, trusted=trusted, remote_fp=remote_fp, is_initiator=is_initiator)
@@ -1984,9 +2012,12 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                 self.add_message(panel, f"{colorize_username (sender )}: {message }")
                 return
 
+            # Already parsed and logged above: the base handler must not log
+            # this line a second time (every non-PRIVMSG line was logged twice).
+            self._recv_logged = line
             OTRv4IRCClient.handle_message(self, line)
 
-        except Exception as exc:
+        except Exception:
             self.debug("handle_message error")
 
     def process_incoming_otr_message(self, sender: str, message: str):
@@ -2026,7 +2057,7 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                 self.process_dake3(sender, message)
             elif msg_type == OTRConstants.MESSAGE_TYPE_DATA:
                 self._handle_data_message(sender, message)
-        except Exception as exc:
+        except Exception:
             self.debug("process_incoming_otr error")
 
     def handle_chat_message(self, msg: str):
@@ -2098,11 +2129,6 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
 
         elif cmd == "trust" and len(parts) > 1:
             peer = parts[1]
-            sec = (
-                self.session_manager.get_security_level(peer)
-                if self.session_manager.has_session(peer)
-                else UIConstants.SecurityLevel.ENCRYPTED
-            )
             remote_fp = self._get_remote_fp(peer)
 
             if remote_fp:
@@ -2482,7 +2508,7 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                         fp = fp_bytes.hex().upper()
                         self.debug("_get_remote_fp: fingerprint obtained")
                         return fp
-                    except Exception as e:
+                    except Exception:
                         self.debug("_get_remote_fp: conversion failed")
 
                 if (
@@ -2494,10 +2520,10 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                         fp = fp_bytes.hex().upper()
                         self.debug("_get_remote_fp: fingerprint obtained")
                         return fp
-                    except Exception as e:
+                    except Exception:
                         self.debug("_get_remote_fp: stored conversion failed")
 
-        except Exception as e:
+        except Exception:
             self.debug("_get_remote_fp error")
 
         self.debug("_get_remote_fp: no fingerprint found")
@@ -2717,7 +2743,7 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                 if failed:
                     status += f" ({failed } fallback)"
                 self.add_message("system", colorize(status, "green"))
-        except Exception as e:
+        except Exception:
             self.add_message("system", colorize("⚠ Wipe incomplete", "yellow"))
 
 
@@ -2766,11 +2792,11 @@ Type /help mode for IRC user modes (+g, +i, etc).
 
     if "--debug" in sys.argv or "-d" in sys.argv:
 
-        _engine.DEBUG_MODE = True
+        _debug.FLAGS.debug = True
 
     if "--smp-debug" in sys.argv:
 
-        _engine.SMP_DEBUG = True
+        _debug.FLAGS.smp = True
 
     for i, arg in enumerate(sys.argv):
         if arg in ("--server", "-s") and i + 1 < len(sys.argv):
@@ -2853,10 +2879,10 @@ def _remove_legacy_files():
         try:
             if os.path.exists(_orphan):
                 _secure_file_destroy(_orphan)
-                if _engine.DEBUG_MODE:
+                if _debug.FLAGS.debug:
                     print(f"[startup] overwrote and removed legacy file: {_orphan }")
         except Exception as _e:
-            if _engine.DEBUG_MODE:
+            if _debug.FLAGS.debug:
                 print(f"[startup] could not destroy legacy file {_orphan }: {_e }")
 
     _legacy_keys_dir = os.path.expanduser("~/.otrv4_keys")
@@ -2874,10 +2900,10 @@ def _remove_legacy_files():
                 _shutil.rmtree(_legacy_keys_dir, ignore_errors=True)
             except Exception:
                 pass
-            if _engine.DEBUG_MODE:
+            if _debug.FLAGS.debug:
                 print(f"[startup] removed legacy directory: {_legacy_keys_dir }")
     except Exception as _e:
-        if _engine.DEBUG_MODE:
+        if _debug.FLAGS.debug:
             print(f"[startup] could not remove legacy keys dir: {_e }")
 
 
@@ -2885,7 +2911,7 @@ def _print_banner(config):
     """The start-up summary. Returns an exit code when the client must not
     start (no Rust core; the old self-test flag), otherwise None."""
     _net = NetworkConstants.detect(config.server)
-    _net_icon = {"i2p": "🧅 I2P", "tor": "🧅 Tor", "clearnet": "🌐 Clearnet"}.get(_net, _net)
+    _net_icon = {"i2p": "I2P", "tor": "🧅 Tor", "clearnet": "🌐 Clearnet"}.get(_net, _net)
     _net_col = {"i2p": "dark_cyan", "tor": "dark_magenta", "clearnet": "grey"}.get(_net, "white")
 
     _disp_port = (
@@ -2896,6 +2922,10 @@ def _print_banner(config):
     _tls_disp = (
         "🔒 TLS"
         if (_net == "clearnet" and _disp_port == IRCConstants.TLS_PORT) or config.use_tls
+        # I2P encrypts the traffic in its overlay; the ISP sees only that I2P
+        # is in use. There is no TLS, so the IRC server reads the IRC lines
+        # (channel text; OTR messages stay end-to-end encrypted).
+        else "encrypted overlay; ISP sees I2P traffic only" if _net == "i2p"
         else "plaintext"
     )
     _auth_disp = "SASL" if config.sasl_user else ("NickServ" if config.nickserv_login else "none")
@@ -2908,7 +2938,7 @@ def _print_banner(config):
     safe_print(f"Auth    : {colorize (_auth_disp ,'cyan')}")
     safe_print(f"Channel : {colorize (config .channel ,'cyan')}")
     safe_print(
-        f"Debug   : {colorize ('ON'if _engine.DEBUG_MODE else 'OFF','green'if _engine.DEBUG_MODE else 'dim')}"
+        f"Debug   : {colorize ('ON'if _debug.FLAGS.debug else 'OFF','green'if _debug.FLAGS.debug else 'dim')}"
     )
     _rt_label = "🦀 Rust (zeroize-on-drop)" if RUST_RATCHET_AVAILABLE else "❌ NOT INSTALLED"
     safe_print(f"Ratchet : {colorize (_rt_label ,'green'if RUST_RATCHET_AVAILABLE else 'red')}")
@@ -2918,11 +2948,15 @@ def _print_banner(config):
     safe_print(f"DAKE    : {colorize (_dake_label ,'green'if RUST_DAKE_AVAILABLE else 'yellow')}")
 
     _smp_label = (
-        "🦀 Rust (ML-KEM-1024 + ML-DSA-87 hybrid PQC, ZeroizeOnDrop)"
+        "🦀 Rust (Socialist Millionaire + hybrid PQ layer; ZeroizeOnDrop)"
         if RUST_RATCHET_AVAILABLE
         else "🐍 Python (C extensions)"
     )
     safe_print(f"SMP     : {colorize (_smp_label ,'green'if RUST_RATCHET_AVAILABLE else 'yellow')}")
+    if RUST_RATCHET_AVAILABLE:
+        safe_print(
+            f"PQC-SMP : {colorize ('ML-KEM-1024 KEM + ML-DSA-87 per-step signatures, Argon2id stretch','green')}"
+        )
 
     if not RUST_RATCHET_AVAILABLE:
         safe_print(colorize("\n❌ FATAL: otrv4_core Rust module not installed.", "red"))
@@ -3017,7 +3051,7 @@ def _run_input_loop(client, _select):
         _use_raw = _setup_raw_mode()
         if _use_raw:
             atexit.register(_restore_terminal)
-        _fd = _engine._stdin_fd if _use_raw else sys.stdin.fileno()
+        _fd = _tty.TTY.fd if _use_raw else sys.stdin.fileno()
 
         def _read_line_raw() -> Optional[str]:
             """Read one char in raw mode.
@@ -3034,7 +3068,7 @@ def _run_input_loop(client, _select):
             """Read a full line in cooked mode (fallback for non-TTY)."""
 
             line = sys.stdin.readline()
-            _engine._current_prompt = ""
+            _tty.TTY.prompt = ""
             _flush_display_queue()
             if not line:
                 return _EOF_SENTINEL
@@ -3132,7 +3166,7 @@ def _run_input_loop(client, _select):
                     pass
                 _print_prompt(client)
 
-    except Exception as exc:
+    except Exception:
         try:
             safe_print(colorize("⚠ Critical error (attempting recovery)", "yellow"))
             while True:
@@ -3178,7 +3212,7 @@ def main():
     config.test_mode = TEST_MODE
     config.i2p_proxy = (NetworkConstants.I2P_PROXY_HOST, NetworkConstants.I2P_PROXY_PORT)
     config.tor_proxy = (NetworkConstants.TOR_PROXY_HOST, NetworkConstants.TOR_PROXY_PORT)
-    config.log_level = "DEBUG" if _engine.DEBUG_MODE else "INFO"
+    config.log_level = "DEBUG" if _debug.FLAGS.debug else "INFO"
     config.dake_timeout = 120.0
     config.fragment_timeout = 120.0
     config.heartbeat_interval = 60
@@ -3190,9 +3224,9 @@ def main():
         return code
 
     client = EnhancedOTRv4IRCClient(config)
-    import builtins as _b
-
-    _b._active_client = client
+    global _running_client
+    _running_client = client
+    client.attach_terminal()
 
     if not client.connect():
         _fail_net = NetworkConstants.detect(config.server)
@@ -3218,7 +3252,8 @@ def main():
         # this reason with it: on Termux only "Clean shutdown" was left and the
         # client seemed to close for no reason (owner report, 2026-10-24).
         # Nothing private was ever shown, so the purge repeats the reason.
-        _b._exit_notice = _notice
+        global _exit_notice
+        _exit_notice = _notice
         return 1
 
     client.start_auto_smp_monitor()
@@ -3263,7 +3298,7 @@ def run():
         terminal for the next person to hold the handset.  Idempotent -- a
         second purge over empty panels does nothing.
         """
-        client = getattr(__import__("builtins"), "_active_client", None)
+        client = _running_client
         if client is not None:
             try:
                 client._purge_scrollback("process exit", announce=False)
@@ -3271,7 +3306,7 @@ def run():
                 pass
         # Why the client is closing, said again after the wipe (which only
         # happens on a terminal; a pipe or log already has it once).
-        notice = getattr(__import__("builtins"), "_exit_notice", None)
+        notice = _exit_notice
         if notice and sys.stdout.isatty():
             safe_print(notice)
         safe_print(colorize("\nClean shutdown", "green"))

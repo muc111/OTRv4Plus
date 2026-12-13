@@ -90,8 +90,6 @@ CONTROLLER_OPS: Dict[str, tuple] = {
     "accept_group_invite": ("room", "password"),
     "decline_group_invite": ("room",),
     "leave_secure_group": ("room",),
-    "make_group_deniable": ("room",),
-    "group_publication_waiting": ("room",),
     "start_group_verify": ("room", "passphrase"),
     "group_verify_state": ("room",),
     "start_group_call": ("room",),
@@ -227,13 +225,24 @@ class Host:
     Kotlin's Dispatchers.IO runs them on Android."""
 
     def __init__(self, out, app_factory: Optional[Callable[[], Any]] = None,
-                 controller_factory: Optional[Callable[..., Any]] = None):
+                 controller_factory: Optional[Callable[..., Any]] = None,
+                 reconnect_factory: Optional[Callable[..., Any]] = None):
         self._out = out
         self._out_lock = threading.Lock()
         self._app_factory = app_factory or _real_app
         self._controller_factory = controller_factory or _real_controller
+        #: Builds the AutoReconnect (tests: with their own clock).
+        self._reconnect_factory = reconnect_factory
         self.app: Any = None
         self.controller: Any = None
+        #: Brings a dropped connection back by itself (android_bridge.reconnect):
+        #: armed by a successful sign-in, disarmed by Disconnect, Wipe, another
+        #: account or a refusal that needs the user. The phones' equivalent is
+        #: OtrConnectionService; the desktop had none (device reports,
+        #: 2026-12-10: a drop left it "Not connected." until signed in by hand).
+        self._auto: Any = None
+        #: The controller `_auto` watches.
+        self._auto_for: Any = None
         self._stop = threading.Event()
         self._pool = ThreadPoolExecutor(max_workers=WORKERS,
                                         thread_name_prefix="otr-host")
@@ -260,6 +269,22 @@ class Host:
         status = plain(ctl.status())
         if last is not None:
             status["last"] = plain(last)
+        auto = self._auto
+        if auto is not None and not status.get("connected"):
+            # A refusal only the user can answer clears the reconnect's
+            # password BEFORE this status can put the question on screen, so
+            # the answer can never come from a stale copy (the owner's
+            # condition, 2026-12-11; android_bridge/reconnect.py).
+            refused = str((status.get("last") or {}).get("code") or "")
+            from android_bridge.reconnect import NEEDS_THE_USER
+            if refused in NEEDS_THE_USER:
+                auto.disarm(refused)
+        retry = auto.retry_in() if auto is not None else None
+        if retry is not None and not status.get("connected"):
+            # Waiting to try again by itself: the screen says "reconnecting"
+            # (LinkPhase), not "Not connected.".
+            status["stage"] = "reconnecting"
+            status["retry_in_s"] = int(retry + 0.999)
         try:
             status["inputs_text"] = str(ctl.inputs_text())
         except Exception:
@@ -268,6 +293,7 @@ class Host:
 
     def call(self, op: str, args: Dict[str, Any]) -> Any:
         if op == "prepare":
+            self._stop_reconnecting("new_account")
             self.controller = self._controller_factory(
                 self.app, str(args.get("jid", "")), str(args.get("server", "")),
                 str(args.get("sam_host", "")), int(args.get("sam_port", 0) or 0))
@@ -277,8 +303,13 @@ class Host:
         if op == "connect":
             if self.controller is None:
                 raise _Coded("not_prepared")
-            return self._status(self.controller.connect(str(args.get("password", ""))))
+            password = str(args.get("password", ""))
+            outcome = self.controller.connect(password)
+            if isinstance(outcome, dict) and outcome.get("ok"):
+                self._reconnect_with(password)
+            return self._status(outcome)
         if op in ("wipe", "wipe_crypto"):
+            self._stop_reconnecting("wipe")
             target = self.controller if self.controller is not None else self.app
             if op == "wipe":
                 result = plain(target.wipe(delete_account=bool(args.get("delete_account"))))
@@ -292,12 +323,40 @@ class Host:
         if op in CONTROLLER_OPS:
             if self.controller is None:
                 raise _Coded("not_prepared")
-            return plain(getattr(self.controller, op)(
-                *[args[a] for a in CONTROLLER_OPS[op] if a in args]))
+            if op == "disconnect":
+                self._stop_reconnecting("user")    # before: no attempt after it
+            result = getattr(self.controller, op)(
+                *[args[a] for a in CONTROLLER_OPS[op] if a in args])
+            if (op == "change_password" and self._auto is not None
+                    and isinstance(result, dict) and result.get("ok")):
+                self._auto.password_changed(str(args.get("new_password", "")))
+            return plain(result)
         if op in APP_OPS:
             return plain(getattr(self.app, op)(
                 *[args[a] for a in APP_OPS[op] if a in args]))
         raise _Coded("unknown_op")
+
+    def _reconnect_with(self, password: str) -> None:
+        """Signed in: arm the automatic reconnect for this controller."""
+        ctl = self.controller
+        auto = self._auto
+        if auto is None or self._auto_for is not ctl:
+            self._stop_reconnecting("new_account")
+            if self._reconnect_factory is not None:
+                make = self._reconnect_factory
+            else:
+                from android_bridge.reconnect import AutoReconnect as make
+            auto = make(connect=ctl.connect, status=ctl.status,
+                        disconnect=getattr(ctl, "disconnect", None))
+            self._auto, self._auto_for = auto, ctl
+        auto.arm(password)
+        auto.start()
+
+    def _stop_reconnecting(self, why: str) -> None:
+        auto = self._auto
+        if auto is not None:
+            auto.disarm(why)
+            auto.stop()
 
     def diagnostic_report(self, app_version: str = "") -> str:
         """The same redacted report the phones save (android_bridge.report).
@@ -380,6 +439,8 @@ class Host:
             if self._stop.is_set():
                 break
         self._stop.set()
+        # The GUI is gone: no sign-in after it, and the password goes too.
+        self._stop_reconnecting("shutdown")
         self._pool.shutdown(wait=False, cancel_futures=True)
         try:
             if self.app is not None:
@@ -427,6 +488,10 @@ def desktop_device_info(app_version: str = "") -> Dict[str, str]:
     # 2026-11-12 could not tell whether the laptop had pulled the fix it
     # was testing. The phones report the same field (BuildConfig.BUILD_ID).
     info["build_id"] = source_build_id()
+    # Whether this engine can be written out in a crash dump
+    # (`_no_core_dumps`): said either way, so "off" is never silent.
+    info["core_limit"] = DUMP_PROTECTION.get("core_limit", "?")
+    info["dumpable_restriction"] = DUMP_PROTECTION.get("dumpable_restriction", "?")
     return info
 
 
@@ -498,7 +563,73 @@ def _real_controller(app, jid, server, sam_host, sam_port):
     return controller_for(app, jid, server, sam_host, sam_port)
 
 
+#: The TEST SWITCH for a non-dumpable engine (the owner, 2026-12-11): set
+#: OTRV4PLUS_NON_DUMPABLE=1 where the desktop is started
+#: (`OTRV4PLUS_NON_DUMPABLE=1 otrv4plus-desktop`); the GUI passes its
+#: environment to the engine. Off by default until desktop calls and voice
+#: notes have been checked with it on; then the default flips.
+NON_DUMPABLE_ENV = "OTRV4PLUS_NON_DUMPABLE"
+PR_GET_DUMPABLE, PR_SET_DUMPABLE = 3, 4
+
+#: What `_no_core_dumps` achieved, for the diagnostic report
+#: (`desktop_device_info`): stated whichever way it went, never silent.
+DUMP_PROTECTION: Dict[str, str] = {"core_limit": "not set",
+                                   "dumpable_restriction": "not set"}
+
+
+def _prctl_non_dumpable(libc: Any = None) -> str:
+    """prctl(PR_SET_DUMPABLE, 0). The kernel then hands this process's memory
+    to no crash collector -- a core file, systemd-coredump or apport,
+    whatever fs.suid_dumpable says (it checks before it picks one) -- and the
+    user's other processes cannot ptrace it or read /proc/<pid>/mem.
+    Returns "on", or "off (why)" with an error NAME only; never raises."""
+    try:
+        import ctypes
+        import errno
+        if libc is None:
+            libc = ctypes.CDLL(None, use_errno=True)
+        if libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+            err = ctypes.get_errno()
+            return "off (prctl failed: %s)" % errno.errorcode.get(err, "errno %d" % err)
+        if libc.prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) != 0:
+            return "off (prctl did not take)"
+        return "on"
+    except (OSError, AttributeError, TypeError, ValueError) as exc:
+        return "off (prctl failed: %s)" % type(exc).__name__
+
+
+def _no_core_dumps(environ: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """Ask that this process is never written out in a crash dump: it holds
+    the keys, and the account password while it reconnects
+    (android_bridge/reconnect.py). Fails soft: whatever does not take is
+    reported (DUMP_PROTECTION, the diagnostic report) and the engine starts.
+
+      * core_limit: RLIMIT_CORE 0. The kernel writes no core file and
+        systemd-coredump keeps none. Ubuntu's apport ignores it.
+      * dumpable_restriction: prctl(PR_SET_DUMPABLE, 0), behind the test
+        switch NON_DUMPABLE_ENV. Stops apport too: the kernel hands it no
+        core at all (docs/SECURITY_INVARIANTS.md INV-02, with what it does
+        not stop)."""
+    environ = os.environ if environ is None else environ
+    state: Dict[str, str] = {}
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        state["core_limit"] = ("on" if resource.getrlimit(resource.RLIMIT_CORE) == (0, 0)
+                               else "off (the limit did not take)")
+    except (ImportError, ValueError, OSError) as exc:
+        state["core_limit"] = "off (%s)" % type(exc).__name__
+    if str(environ.get(NON_DUMPABLE_ENV, "")).strip() == "1":
+        state["dumpable_restriction"] = _prctl_non_dumpable()
+    else:
+        state["dumpable_restriction"] = "off (test switch %s not set)" % NON_DUMPABLE_ENV
+    DUMP_PROTECTION.update(state)
+    return state
+
+
 def main() -> int:
+    # First, before any secret exists in this process.
+    _no_core_dumps()
     # Before anything imports the bridge's audio: this is Linux, not Android
     # (android_bridge.android_audio.HOST_ENV).
     os.environ["OTRV4PLUS_HOST"] = "desktop"

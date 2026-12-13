@@ -17,9 +17,11 @@ import org.otrv4plus.android.bridge.SecurityState
  *   * what it does: every line's MAC key goes on the wire in the closing
  *     messages (tests/test_deniability_wire_audit.py), messages stay
  *     encrypted, the server is asked to confirm, a new session starts;
- *   * what it does not: hide that you talked (the handshake's ML-DSA-87
- *     signatures, SPEC §10.1); help a copy made before the keys are
- *     published, or a close that does not finish;
+ *   * what it does not: hide from the server that you talked (it relays
+ *     every message); help a copy made before the keys are published, or a
+ *     close that does not finish. Since protocol v3 (rc.214) starting a
+ *     session carries no long-term signature (SPEC §4.3), so "starting a
+ *     session is signed" is no longer said;
  *   * that it has not been independently reviewed.
  */
 object DeniableChat {
@@ -36,7 +38,7 @@ object DeniableChat {
             "only their authentication keys are published. The app asks your server " +
             "to confirm it received them, then ends this encrypted session and " +
             "starts a new one that shares no keys with it. It does not hide that you " +
-            "two talked: starting a session is signed. This chat's history is " +
+            "two talked from your server, which relayed the messages. This chat's history is " +
             "deleted from this device, so only the new session's messages are shown, " +
             "and your contact's app deletes its copy once its own keys are published. " +
             "Not independently reviewed. A copy made before the keys are published, " +
@@ -89,63 +91,5 @@ object DeniableChat {
     fun apply(result: String, chat: org.otrv4plus.android.chat.ChatState, jid: String): String {
         if (result.startsWith("made_deniable")) chat.clearHistory(jid)
         return outcome(result)
-    }
-}
-
-/**
- * "Publish Group Keys" ("Make Group Deniable" before 2026-10-27; F4,
- * docs/MLS_SECURITY_HARDENING.md §1) for a secure group: a new signing key
- * for us in the group, then our earlier ones published to its members
- * (epochal signatures). Shared by the phone and the desktop;
- * `DeniableChatTest`. Like [DeniableChat], it describes the mechanism and
- * claims nothing more.
- */
-object GroupDeniable {
-
-    const val ACTION = "Publish Group Keys…"
-    const val TITLE = "Publish your earlier keys in this group?"
-    const val CONFIRM = "Publish keys"
-
-    const val BODY =
-        "Gives you a new signing key in this group, then publishes your earlier " +
-            "ones to its members, so any of them can make signatures under those " +
-            "keys too. They are published only once every member's app has " +
-            "confirmed it has your new key, so each member must come online first. " +
-            "New messages are signed with the new key, which stays " +
-            "secret. Messages stay encrypted. Earlier keys are also published " +
-            "by themselves some minutes after each automatic key change, while " +
-            "the app is running. Anything copied before they are published stays " +
-            "signed. This group's history is deleted from this device. Not " +
-            "independently reviewed."
-
-    fun outcome(ok: Boolean, code: String): String =
-        if (ok) "A new signing key is being set up; your earlier ones are published " +
-            "once every member's app has confirmed it, and this group's history was " +
-            "deleted from this device."
-        else org.otrv4plus.android.chat.GroupText.outcome(code)
-            ?: "The group could not be made deniable ($code)."
-
-    /**
-     * F4: earlier keys wait until every other member's app has confirmed the
-     * new one (SecureGroups.keys_waiting), because a member still on the old
-     * one would accept a message signed with a published key. While they
-     * wait the button is not offered and says for how many.
-     */
-    fun canPublish(waitingFor: List<String>): Boolean = waitingFor.isEmpty()
-
-    fun waiting(count: Int): String =
-        "Publishing keys: waiting for $count member" + (if (count == 1) "" else "s")
-
-    fun waitingLine(who: List<String>): String =
-        if (who.isEmpty()) ""
-        else "Your earlier keys are published when these members' apps confirm your " +
-            "new key: " + who.take(5).joinToString(", ") +
-            (if (who.size > 5) " and ${who.size - 5} more" else "") + "."
-
-    /** What both apps do with the answer: on success the group's history goes. */
-    fun apply(ok: Boolean, code: String, chat: org.otrv4plus.android.chat.ChatState,
-              room: String): String {
-        if (ok) chat.clearHistory(room)
-        return outcome(ok, code)
     }
 }

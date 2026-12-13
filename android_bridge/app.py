@@ -51,7 +51,7 @@ from otrv4plus_mode import OtrMode
 
 from .events import (
     CallState, ConnectionState, ConnectionStateChanged, ChatStateChanged,
-    ErrorOccurred, Event, EventSink, HistorySynced, MessageBlocked, MessageChanged,
+    AccountRestricted, ErrorOccurred, Event, EventSink, HistorySynced, MessageBlocked, MessageChanged,
     MessageDelivered, MessageDisplayed, MessageReceived, MessageSentElsewhere,
     OtrCapabilityChanged, QueuedSent, SecurityState, SessionStateChanged,
     SmpProgress, SmpState, security_state_from_level, smp_state_from_status,
@@ -227,6 +227,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         self._outbox: Dict[str, List[str]] = {}
         #: Rooms carrying MLS frames that this device holds no group for.
         self._keyless_groups: set = set()
+        #: Those of them the user has been told about ("group_keys_missing").
+        self._keyless_said: set = set()
         #: peer -> rooms to invite them to once OTRv4+ with them is up.
         self._invite_after_otr: Dict[str, List[str]] = {}
         #: peer -> rooms we deleted, to tell them once a session is up
@@ -450,6 +452,22 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             if mid and mid != stanza_id:
                 self._emit(MessageBlocked(peer=peer, message_id=mid,
                                           reason=str(kind or "")))
+
+    def note_account_restrictions(self, found: dict) -> None:
+        """The server's answer to the restriction query (restrictions.py),
+        for the profile screen and, when something is restricted, the
+        banner."""
+        if self._wiped:
+            return
+        from . import restrictions as _restrictions
+
+        def until(key):
+            value = found.get(key)
+            return -1 if value is None else int(value)
+        self._emit(AccountRestricted(
+            peer="", text=_restrictions.summary(found),
+            muted_until=until("muted"), no_files_until=until("no_files"),
+            files_disabled=bool(found.get("files_disabled"))))
 
     def note_announcement(self, domain: str, body: str, timestamp: float) -> None:
         """A message from our own server (an administrator's announcement):
@@ -693,7 +711,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
                       reply_to: str = ""):
         """(payload, should_send) for a typed line: with its MESSAGE_META
         (id, reply) when a session is up, otherwise exactly what
-        `handle_outgoing_message` does (queueing included)."""
+        `handle_outgoing_message` does (a DAKE1 for a peer with no session;
+        the engine keeps no copy of the line)."""
         send_meta = getattr(self._engine, "send_text_with_tlv", None)
         if message_id and send_meta is not None and _actions.valid_id(message_id):
             try:
@@ -952,17 +971,13 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             return True     # cannot tell: do not send a request on a guess
         return False
 
-    def _report_pq_refusal(self, peer: str) -> None:
-        """A2: the engine refused a handshake because the contact's
-        post-quantum key was dropped or changed under the same identity."""
-        take = getattr(self._engine, "take_pq_refusal", None)
+    def _report_refusal(self, peer: str) -> None:
+        """The engine refused a handshake because the contact's app runs an
+        older protocol (before v3): `old_protocol`."""
+        take = getattr(self._engine, "take_refusal", None)
         refused = take(peer) if take is not None else None
-        if refused == "pq_downgrade":
-            self._emit(ErrorOccurred(peer=peer, code="pq_downgrade"))
-        elif refused == "pq_key_changed":
-            self._emit(ErrorOccurred(peer=peer, code="pq_key_changed"))
-        elif refused == "pq_v2_required":
-            self._emit(ErrorOccurred(peer=peer, code="pq_v2_required"))
+        if refused == "old_protocol":
+            self._emit(ErrorOccurred(peer=peer, code="old_protocol"))
 
     def _session_settled(self, peer: str, before, after) -> None:
         """A session came up (or went): record the handshake time and send
@@ -1154,9 +1169,10 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         goes out in the clear, even if the handshake fails. Success is reported
         from the send itself, not from creating the session --
         `handle_outgoing_message` returns `(payload, should_send)` and the payload
-        must be handed to the transport. The transport fragments it
-        (`otrv4plus_fragment.MAX_FRAGMENT`): a DAKE2 is ~11.7 KB after base64,
-        above I2P's ~8 KB comfortable message size.
+        must be handed to the transport. The transport fragments what needs it
+        (`otrv4plus_fragment.MAX_FRAGMENT`): a v3 DAKE frame is under 2.6 KB and
+        goes whole; the SMP frames (to ~16.5 KB) are above I2P's ~8 KB
+        comfortable message size.
         """
         peer = self.canonical_peer(peer)
         self._refuse_room(peer, 'room_not_encryptable')
@@ -1406,8 +1422,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         if not secure:
             # Not encrypted and nothing above decided: it waits for the
             # session, which is started now. Never the engine's opportunistic
-            # path, which would answer with a DAKE1 "to send" and keep the
-            # text in a queue of its own.
+            # path, which would answer with a DAKE1 "to send" and keep no
+            # copy of the text.
             if not self._hold(peer, body, message_id, reply_to):
                 return self.SEND_FAILED
             try:
@@ -1423,8 +1439,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             return self.SEND_FAILED
 
         if not should_send:
-            # No session yet. The OUTBOX holds it (the engine's own queue is
-            # dropped when its handshake completes) and sends it then.
+            # No session yet. The OUTBOX holds it (the engine keeps no copy)
+            # and sends it then.
             return self.SEND_QUEUED if self._hold(peer, body, message_id, reply_to) else self.SEND_FAILED
         if not payload:
             return self.SEND_FAILED
@@ -1463,6 +1479,73 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             return None
         return cls._DAKE_KINDS.get(first[0]) if first else None
 
+    def _session_mark(self, peer: str) -> Optional[Tuple[int, Any]]:
+        """Which session the engine holds for [peer] now, as an opaque mark
+        that changes when a handshake installs a new one (the engine swaps
+        the session object, with its new session id, in only once the
+        handshake is complete). None when it holds none or cannot say.
+        Compared in memory only; never logged or stored."""
+        try:
+            session = self._engine.get_session(peer)
+        except Exception:
+            return None
+        if session is None:
+            return None
+        return id(session), getattr(session, "session_id", None)
+
+    def _session_renewed(self, peer: str, kind: Optional[str], before: Any,
+                         mark: Optional[Tuple[int, Any]]) -> bool:
+        """True when the handshake step just handled installed a new session
+        over one that was up ([mark] is `_session_mark` from before the step);
+        the diagnostic report says so.
+
+        The engine swaps a new session in only once its handshake is complete
+        and authenticated. Its level can read the same as before, so
+        "unchanged" is no sign of a refusal here: device report 2026-12-12, a
+        phone back from a dropped connection logged dake3_not_accepted for a
+        re-handshake that had worked.
+
+        `receive_message` asks this of every handshake step before it looks
+        at the step's result: on the initiator's side the new session comes
+        with the DAKE2, whose result is a DAKE3 to send, not None. Such a
+        session's key is checked against the contact's pin, as a first
+        session's is (P1, docs/SECURITY_ISSUES.md). It used to be checked
+        only when a chat went from plaintext to encrypted, so a handshake
+        made over a live session -- by anyone able to send as this contact,
+        a hostile server included -- replaced the key with no warning, and
+        an SMP-verified chat only dropped to "encrypted"."""
+        if not kind or before is SecurityState.PLAINTEXT:
+            return False
+        if self._session_mark(peer) in (None, mark):
+            return False
+        _TRACE.record("otr", "session_reestablished", "info", jid=peer)
+        return True
+
+    def _refuse_plaintext_signal(self, peer: str, payload: Any) -> bool:
+        """Refuse a call, file or group signal that did not arrive inside
+        the OTR channel; True if refused. `receive_message` asks this of
+        every frame that is not an OTR frame, before the engine or any
+        handler sees it.
+
+        That signalling is only legitimate INSIDE the OTR channel (SPEC §5.7,
+        §9.3, §9A.6). Arriving in the clear it is an outdated client or
+        someone injecting at the server, so it is refused here, as the
+        terminal client refuses it at its transport
+        (otrv4plus_xmpp._on_message). The handlers keep their own gates.
+        Refused before the engine: a plaintext INVITE with no session used to
+        reach the call manager, whose REJECT started a handshake toward
+        whoever sent it (audit 2026-12-01, finding 3).
+        """
+        if not isinstance(payload, str) or not (
+                is_call_signal(payload) or is_file_signal(payload)
+                or is_group_signal(payload)):
+            return False
+        _TRACE.record("otr", "plaintext_signal_refused", "warning", jid=peer)
+        if is_group_signal(payload):
+            # The code the group screens already explain.
+            self._emit(ErrorOccurred(peer=peer, code="group_signal_unencrypted"))
+        return True
+
     def receive_message(self, peer: str, payload: str, meta: Any = None) -> Optional[str]:
         """Feed an inbound frame to the engine; emit a MessageReceived if it was one.
 
@@ -1476,6 +1559,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         """
         peer = self.canonical_peer(peer)
         otr_in = _fragment.is_otr_protocol(payload)
+        if not otr_in and self._refuse_plaintext_signal(peer, payload):
+            return None
         # MESSAGE_META arrives through the engine's TLV handler DURING this
         # call; anything left from an earlier frame is not this frame's.
         self._meta_stash.pop(peer, None)
@@ -1497,6 +1582,7 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         kind = self._dake_kind(payload)
         if kind:
             _TRACE.record("otr", kind + "_received", "info", jid=peer)
+        mark = self._session_mark(peer) if kind else None
         try:
             with _actions.receiving(self._on_meta_tlv):
                 result = self._engine.handle_incoming_message(peer, payload)
@@ -1509,12 +1595,17 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         # L1: a session this frame ended (the peer's DISCONNECTED, an error)
         # publishes what it retired.
         self._send_final_revelations()
+        # P1: a session installed over a live one has its key checked against
+        # the contact's pin, as a first one's is (see _session_renewed).
+        renewed = self._session_renewed(peer, kind, before, mark)
+        if renewed:
+            self._check_contact_pin(peer)
 
         if result is None:
-            self._report_pq_refusal(peer)
+            self._report_refusal(peer)
             # Protocol frame (DAKE/SMP), not user text: surface any state change.
             after = self.security_state(peer)
-            if kind and after == before:
+            if kind and after == before and not renewed:
                 # The engine refuses a bad handshake step by returning
                 # nothing (it logs only to its own tracer): the report says so.
                 _TRACE.record("otr", kind + "_not_accepted", "warning", jid=peer)

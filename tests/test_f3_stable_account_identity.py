@@ -12,6 +12,7 @@ Keystore vault (sealed a second time), on the desktop as 0600 files. Accounts
 stay unlinkable (F2): independent random keys.
 """
 import os
+import pathlib
 import re
 import tempfile
 
@@ -154,14 +155,26 @@ class TestStillUnlinkable:
 # ── what is kept, and where ─────────────────────────────────────────────────
 
 class TestWhatIsKept:
-    def test_the_vault_holds_two_records_per_account_named_by_hash(self, home):
+    def test_the_vault_holds_one_record_per_account_named_by_hash(self, home):
+        """One: protocol v3 (rc.214) has no long-term ML-DSA key, so no
+        `.mldsa` record is made beside the identity."""
         vault = DictVault()
         _app(_android(vault)).bind_identity_account("alice@one.test")
         names = sorted(vault.entries)
-        assert len(names) == 2
-        assert all(n.startswith("otrv4plus.identity.identity.") for n in names)
-        assert names[1].endswith(".mldsa")
+        assert len(names) == 1
+        assert names[0].startswith("otrv4plus.identity.identity.")
+        assert not names[0].endswith(".mldsa")
         assert not any("alice" in n or "one.test" in n for n in names), "no JID in a name"
+
+    def test_a_v2_mldsa_record_is_left_where_it_is(self, home):
+        """Neither read nor removed by sign-in: removal stays Wipe & Exit's."""
+        vault = DictVault()
+        _app(_android(vault)).bind_identity_account("alice@one.test")
+        name = next(iter(vault.entries))
+        vault.entries[name + ".mldsa"] = b"sealed by a v2 build"
+        app = _app(_android(vault))
+        app.bind_identity_account("alice@one.test")
+        assert vault.entries[name + ".mldsa"] == b"sealed by a v2 build"
 
     def test_the_records_are_sealed_inside_rust(self, home):
         """What reaches the vault is ciphertext: it opens only with this
@@ -183,7 +196,7 @@ class TestWhatIsKept:
         from android_bridge import wipe
         d = identity_dir()
         files = sorted(os.listdir(d))
-        assert "identity.dek" in files and len(files) == 3
+        assert "identity.dek" in files and len(files) == 2
         for f in files:
             assert os.stat(os.path.join(d, f)).st_mode & 0o077 == 0
         roots = [os.path.realpath(r) for r in wipe.python_state_roots()]
@@ -194,7 +207,7 @@ class TestWhatIsKept:
         from android_bridge.app_base import BridgeError
         vault = DictVault()
         _app(_android(vault)).bind_identity_account("alice@one.test")
-        name = next(n for n in vault.entries if not n.endswith(".mldsa"))
+        name = next(iter(vault.entries))
         vault.entries[name] = b"\x01" + b"\x00" * 120          # tampered
         kept = dict(vault.entries)
         app = _app(_android(vault))
@@ -230,16 +243,16 @@ class TestWiring:
         assert _signed_in_fingerprint(host._real_app(), "alice@one.test") == first
 
     def test_android_passes_its_own_identity_vault(self):
-        src = open(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
-                                "bridge/ChaquopyOtrCore.kt"), encoding="utf-8").read()
+        src = pathlib.Path(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
+                                "bridge/ChaquopyOtrCore.kt")).read_text(encoding="utf-8")
         call = src[src.index('"use_identity_store"'):]
         call = call[:call.index("\n            }")]
         assert '"for_android"' in call
         assert "KeystoreVault.open(appContext, KeystoreVault.IDENTITY)" in call
 
     def test_the_identity_vault_is_apart_from_chat_history_and_wiped(self):
-        src = open(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
-                                "security/KeystoreVault.kt"), encoding="utf-8").read()
+        src = pathlib.Path(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
+                                "security/KeystoreVault.kt")).read_text(encoding="utf-8")
         assert re.search(r'const val IDENTITY = "identity-vault"', src)
         assert re.search(r'const val DEFAULT = "vault"', src)
         destroy = src[src.index("fun destroy(context: Context)"):]

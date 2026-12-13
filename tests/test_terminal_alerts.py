@@ -8,7 +8,7 @@ messages, calls etc".
 """
 from __future__ import annotations
 
-from source_of import voice_source  # noqa: E402
+from source_of import client_source, voice_source  # noqa: E402
 import io
 import pathlib
 
@@ -147,7 +147,7 @@ def test_the_bell_is_not_written_into_a_pipe():
 # -- wiring --------------------------------------------------------------------
 
 def test_the_client_answers_calls_and_files_with_y_n_and_sounds_messages():
-    src = (ROOT / "client" / "otrv4plus_xmpp.py").read_text()
+    src = client_source()
     assert "quick().answer(line)" in src
     assert "on_state=self._on_file_state" in src and "quick_answer=True" in src
     assert "self._alerts().message()" in src
@@ -315,10 +315,10 @@ def test_sealed_received_file_opens_via_a_transient_view_and_export_writes_it(
     view = opened[-1]
     assert view != container, "the sealed container was handed to the viewer"
     assert ".views" in view and view.endswith("cat.png")
-    assert open(view, "rb").read() == b"PLAINTEXT-PNG"      # decrypted copy
+    assert pathlib.Path(view).read_bytes() == b"PLAINTEXT-PNG"      # decrypted copy
     # The persistent received directory holds only the sealed container.
-    assert open(container, "rb").read() == b"SEALED"
+    assert pathlib.Path(container).read_bytes() == b"SEALED"
 
     dest = os.path.join(root, "exported.png")
     c._cmd_export("cc " + dest)
-    assert open(dest, "rb").read() == b"PLAINTEXT-PNG"      # the deliberate plaintext-out
+    assert pathlib.Path(dest).read_bytes() == b"PLAINTEXT-PNG"      # the deliberate plaintext-out

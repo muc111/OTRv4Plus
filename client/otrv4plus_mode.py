@@ -6,8 +6,8 @@ WHY THIS EXISTS
 ---------------
 `EnhancedSessionManager.handle_outgoing_message` is *opportunistic*: the first
 message to a peer with no session does not go out as typed. The engine creates
-a session, starts a DAKE, queues the text, and returns DAKE1 for the caller to
-send. That is a deliberate and defensible design for a client whose whole
+a session, starts a DAKE and returns DAKE1 for the caller to send; the text
+is not kept (since rc.216 the engine has no queue: the caller holds the line). That is a deliberate and defensible design for a client whose whole
 purpose is encryption, and it is not being changed here.
 
 But it means neither client could send an ordinary XMPP message. A Termux user

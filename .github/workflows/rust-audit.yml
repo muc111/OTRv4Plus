@@ -82,7 +82,7 @@ jobs:
         run: |
           set -eu
           test -n "$(cargo tree -e all --features mls,android-opus --target all -i ml-kem 2>/dev/null)"
-          for c in crypto-bigint@0.5.5 libcrux-kem libcrux-hmac-drbg libsqlite3-sys proc-macro-error2; do
+          for c in crypto-bigint@0.5.5 libcrux-kem libcrux-hmac-drbg libsqlite3-sys proc-macro-error2 curve25519-dalek; do
             out=$(cargo tree -e all --features mls,android-opus --target all -i "$c" 2>/dev/null || true)
             if [ -n "$out" ]; then
               echo "::error::$c is in the shipped build, so its ignore is wrong"

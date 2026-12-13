@@ -24,6 +24,7 @@ this is an announcement and not a rekey.
 
 from source_of import voice_source, init_source  # noqa: E402
 import asyncio
+import pathlib
 import threading
 import types
 
@@ -1267,6 +1268,23 @@ class TestCryptographicStateSurvives:
         ini._our_dest = DEST_C
         assert res.accept_endpoint(*ini.build_endpoint_announcement()) == "ok"
 
+    def test_a_tag_under_a_pending_root_is_refused(self):
+        """SPEC §9.7: the tag is from the COMMITTED epoch root. A root that
+        is still pending (derived, not confirmed) must neither tag nor
+        verify an announcement, whether the announcement names the pending
+        epoch or the committed one. (Investigation 2026-12-01, Part B.)"""
+        ini, res = _endpoint_session(True), _endpoint_session(False)
+        ini.schedule.begin_rekey(1, bytes(V.ROOT_LEN))
+        res.schedule.begin_rekey(1, bytes(V.ROOT_LEN))
+        pending_root = ini.schedule._pending["root"]
+        for epoch in (1, 0):
+            tag = pending_root.endpoint_tag(CALL_ID, epoch, 1, DEST_C, True)
+            assert res.accept_endpoint(epoch, 1, DEST_C, tag) != "ok", epoch
+        assert res._peer_dest == DEST_A
+        # Building one for the pending epoch is refused at the source too.
+        with pytest.raises(V.FrameError):
+            ini._endpoint_tag(1, 1, DEST_C, True)
+
 
 class TestNoStorms:
 
@@ -1596,7 +1614,7 @@ class TestTheWorstCaseIsBounded:
         # docs/VOICE_MEDIA_PATH.md states these numbers; if a constant moves and
         # the document does not, this fails rather than the document quietly
         # becoming wrong.
-        text = open("docs/VOICE_MEDIA_PATH.md", encoding="utf-8").read()
+        text = pathlib.Path("docs/VOICE_MEDIA_PATH.md").read_text(encoding="utf-8")
         for cold in (False, True):
             for held in (False, True):
                 secs = self.worst_case_seconds(cold=cold, held=held)

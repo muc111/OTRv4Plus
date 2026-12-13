@@ -10,6 +10,7 @@ its SMP state per pair. The MLS is the real Rust core.
 import base64
 import collections
 import os
+import pathlib
 import tempfile
 
 import pytest
@@ -366,7 +367,7 @@ def test_state_survives_a_restart_sealed_and_bound_to_the_account():
     a.groups.create(ROOM)
     _invite(w, "alice@x.i2p", "bob@x.i2p")
     path = _state_file(os.path.join(root, "b"), "bob@x.i2p")
-    blob = open(path, "rb").read()
+    blob = pathlib.Path(path).read_bytes()
     assert b"bob@x.i2p" not in blob and ROOM.encode() not in blob
     assert "bob" not in os.path.basename(path)       # no address in a file name
     # Bob restarts (the old process is gone).
@@ -390,7 +391,7 @@ def test_state_survives_a_restart_sealed_and_bound_to_the_account():
     assert not m.is_secure(ROOM)
     m.create("other@conference.example.i2p")
     m.close()
-    assert open(path, "rb").read()                    # Bob's file untouched
+    assert pathlib.Path(path).read_bytes()                    # Bob's file untouched
     b3 = Member(w, "bob@x.i2p", os.path.join(root, "b"))
     assert b3.groups.is_secure(ROOM)
 
@@ -964,7 +965,13 @@ class TestMaintenance:
 class TestHybridSuite:
     """docs/MLS_SECURITY_HARDENING.md §2 / M4: every new group is
     X448+ML-KEM-1024 / Ed448+ML-DSA-87 (0xF0A1); a group of the earlier
-    PQ-only suite keeps working but takes no new members."""
+    PQ-only suite (0x0907) is refused new members.
+
+    A real 0x0907 group does not work on this build at all: the provider
+    serves 0xF0A1 alone (Rust/mls/src/provider.rs `served`). The test below
+    fakes the suite on a hybrid group, so it checks the refusal and that the
+    refusal leaves the group's messages alone; it is not a test of a 0x0907
+    group."""
 
     def test_every_new_group_is_hybrid_for_every_member(self):
         w, members = _group(3)
@@ -980,7 +987,7 @@ class TestHybridSuite:
         with pytest.raises(GroupError) as e:
             a.groups.invite(ROOM, "carol@x.i2p")
         assert e.value.code == "legacy_group"
-        # ... and still carries messages.
+        # ... and the refusal leaves the (really hybrid) group's messages alone.
         a.groups.send(ROOM, "still here")
         assert ("alice@x.i2p", "still here", True) in b.texts()
 
@@ -1561,6 +1568,11 @@ class TestGroupVerification:
         va.start(ROOM, bytearray(b"correct horse battery"))
         run = vb._runs[ROOM]
         carol_fp = b.groups.member_fingerprint(ROOM, c.jid)
+        # From the creator, before bob verified the creator himself: ignored
+        # (2026-12-03: no word is taken from a coordinator not verified here).
+        vb._on_vouch(ROOM, a.jid, run, {"ok": [[c.jid, carol_fp]]})
+        assert not self._verified(b, c.jid)
+        b.groups.mark_member_verified(ROOM, a.jid)      # bob's own SMP with the creator
         # From carol about herself: not the creator, ignored.
         vb._on_vouch(ROOM, c.jid, run, {"ok": [[c.jid, carol_fp]]})
         assert not self._verified(b, c.jid)

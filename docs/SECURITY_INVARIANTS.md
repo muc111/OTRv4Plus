@@ -34,11 +34,104 @@ Sealed with AES-256-GCM under an Argon2id-derived key, AAD b'smp_secrets_v1', wr
 ### INV-02 — Account passwords are never written to disk.
 
 **Status:** `PARTIAL`  
-**Enforced by:** `tests/test_secret_at_rest.py`
+**Enforced by:** `tests/test_secret_at_rest.py`, `tests/test_reconnect_reliability.py`
 
 Collected with getpass, held only for the connection attempt, dropped afterwards.
 
-**Limit:** Dropping a Python str releases the reference but cannot overwrite the buffer.  Unfixable while credential handling is Python-side -- slixmpp for XMPP, otrv4+.py for IRC -- and not merely by moving storage into Rust, since getpass returns a str.  See INV-08.
+**The desktop's reconnect copy** (2026-12-11, kept on the owner's conditions;
+`android_bridge/reconnect.py`). To sign in again by itself after a drop, the
+desktop engine keeps one more copy between the drop and the reconnect:
+
+- **Storage.** A `bytearray` that is overwritten with zeros, not just
+  dropped. That happens on Disconnect, Wipe, another account, closing the
+  app, a refusal only the user can answer, and after 12 failed attempts in a
+  row.
+- **Refusals.** A refusal clears it before the status can show the refusal,
+  so the prompt can never be answered from a stale copy.
+- **Giving up.** After 12 failed attempts the controller is also
+  disconnected, which releases the transport's and slixmpp's copies.
+- **No other copies.** It cannot be printed, pickled, copied or put in JSON.
+  No status, event, trace or report carries it. An attempt that raises is
+  recorded by exception type only, and the exception is not kept.
+
+**Crash dumps.** The engine sets its core limit to 0 before anything else
+(`desktop_bridge/host.py` `_no_core_dumps`). Read from the Ubuntu 24.04
+packages on 2026-12-11:
+
+- At that limit the kernel writes no core file.
+- systemd-coredump 255 keeps none ("the core dump will only be processed
+  when the related resource limits are sufficient").
+- **apport 2.28 does not honour it.** It puts the core into its crash report
+  in `/var/crash` whatever the limit; the limit only governs a core file in
+  the working directory. The engine runs as `python -m desktop_bridge.host`,
+  which apport cannot resolve, so it files the crash under the packaged
+  `/usr/bin/python3.x` and does report it. The report is readable by the
+  user and root.
+
+So where apport is enabled (Ubuntu's default), an engine crash can write the
+engine's memory to disk: its keys, and the password while it reconnects. To
+prevent it, disable apport (`sudo systemctl disable --now apport`), or delete
+`/var/crash/_usr_bin_python3*` after a crash.
+
+**The non-dumpable engine: a TEST SWITCH for now** (the owner, 2026-12-11).
+Start the desktop with `OTRV4PLUS_NON_DUMPABLE=1 otrv4plus-desktop`; the GUI
+passes its environment to the engine.
+
+How it works:
+
+- At start, before any key or password exists in the process, the engine
+  calls `prctl(PR_SET_DUMPABLE, 0)` (`_no_core_dumps`).
+- It fails soft. If the call is refused, the engine starts anyway, and the
+  diagnostic report's device facts say so: `dumpable_restriction: off
+  (prctl failed: EPERM)`, or `off (test switch ... not set)` when the switch
+  is off. `core_limit` is reported the same way.
+- It is off by default until desktop calls and voice notes have been checked
+  with it on. Then the default flips and this paragraph changes.
+
+What it closes:
+
+- **Every crash collector.** The kernel checks the flag before it picks a
+  collector, so no core goes to a file, systemd-coredump or apport, whatever
+  `fs.suid_dumpable` says.
+  - Shown on 2026-12-11 (kernel 6.18), first with a plain core file: a
+    dumpable crash left a 5.4 MB core, a non-dumpable one none
+    (`test_the_kernel_hands_no_core_of_a_non_dumpable_process`).
+  - Then with a pipe helper standing in for apport, at `fs.suid_dumpable` 0
+    and 2: the helper got the full core of every dumpable crash, including
+    one with the core limit at 0, and was never called for a non-dumpable
+    one.
+- **Other processes of the same user.** They cannot ptrace the engine or
+  read `/proc/<pid>/mem`, `maps` or `environ`.
+
+What it does not close:
+
+- Anything with root or `CAP_SYS_PTRACE`.
+- kdump and other whole-memory kernel crash dumps.
+- Swap and hibernation, which can write any page to disk.
+- **Programs the engine starts.** The kernel makes them dumpable again at
+  `exec`, and a third-party binary cannot be made to call `prctl`. They do
+  inherit the core limit, which apport ignores. Two of them matter:
+  - `secret-tool` receives the key-wrapping key on stdin when it is stored
+    or looked up (`android_bridge/key_custody.py`).
+  - `parec`/`pacat` carry call audio.
+
+The audio caveat: the sound server checks the process that connects to it.
+On the desktop those are the `parec`/`pacat` helpers, which are dumpable
+again, so audio should be unaffected. That is to be shown on a desktop, with
+a group call and a voice note, before the default flips.
+
+To check on Ubuntu with the switch on:
+
+1. The report says `dumpable_restriction: on`.
+2. `cat /proc/sys/kernel/core_pattern` starts with `|/usr/share/apport`,
+   which means apport is live.
+3. `pkill -ABRT -f desktop_bridge.host` leaves nothing new in `/var/crash`
+   (or in `coredumpctl list`).
+
+Do not run step 3 without the switch except on a throwaway account: the
+report it writes contains that engine's keys.
+
+**Limit:** Dropping a Python str releases the reference but cannot overwrite the buffer.  Unfixable while credential handling is Python-side -- slixmpp for XMPP, otrv4+.py for IRC -- and not merely by moving storage into Rust, since getpass returns a str.  See INV-08.  Each reconnect attempt hands the controller a `str` too (slixmpp's SASL needs one), released when the attempt and its transport are done.
 
 ### INV-03 — No secret value reaches any log sink.
 
@@ -260,10 +353,11 @@ Updated at Android 0.6.0, when the ratchet DH, the brace KEM, the voice agreemen
 | Ratchet DH shared secrets | Rust | computed from `X448KeyHandle`s inside the ratchet | yes, on drop |
 | Brace ML-KEM decapsulation key and shared secret | Rust | `MlKem1024Keypair` / `SecretBytes<32>` | yes, on drop |
 | Voice X448 / ML-KEM shared secrets | Rust | `RustVoiceAgreement` | yes, on drop |
-| ML-DSA-87 DAKE signing key | Rust | `MlDsa87KeyHandle` (`SecretVec`) | yes, on drop |
+| ML-DSA-87 SMP signing key (per run; the DAKE's long-term key was removed with v3) | Rust | inside `smp.rs` (`Zeroizing`) | yes, on drop |
 | Per-message MAC key | Rust → Python | `bytes`, published after use by OTRv4 design | no, and not secret for long |
 | SMP passphrase (typed) | Python → Rust | `str` → `bytearray` → Rust | the `str` cannot be |
 | Account password | Python | `str` | **no** |
+| Account password, desktop reconnect copy | Python | `bytearray` (`reconnect._Secret`) | yes: Disconnect, Wipe, another account, closing, a refusal, giving up |
 | Identity DEK, device seeds | Python | `bytes` from disk | **no** |
 
 The remaining Python rows are not oversights. The account password must be a

@@ -53,7 +53,11 @@ def test_facts_are_read_off_the_main_thread_and_within_a_memory_bound():
     assert "withContext(Dispatchers.IO) {\n                runCatching { readViewerFacts(" in viewer
     tabs = _read("FileViewerTabs.kt")
     read = tabs[tabs.index("internal fun readViewerFacts("):tabs.index("internal fun MetadataTab(")]
-    assert "inJustDecodeBounds = true" in read, "dimensions without decoding the picture"
+    # Dimensions without decoding the picture: read from its header, in the
+    # isolated decoder since audit 2026-11-29 (F3), and passed in.
+    assert "BitmapFactory" not in read and "size: Pair<Int, Int>?" in read
+    service = _read("ImageDecodeService.kt")
+    assert "inJustDecodeBounds = true" in service[service.index("private fun bounds("):]
     assert "file.length() > HiddenData.MAX_SCAN_BYTES" in read
     assert read.index("file.length() > HiddenData.MAX_SCAN_BYTES") < read.index("file.readBytes()")
     assert "android.media.ExifInterface(path)" in read

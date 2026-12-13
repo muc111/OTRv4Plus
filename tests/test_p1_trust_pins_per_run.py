@@ -20,6 +20,7 @@ changed key after the restart.
 from __future__ import annotations
 
 import os
+import pathlib
 import re
 import tempfile
 
@@ -31,7 +32,6 @@ otr = E.otr
 pytest.importorskip("otrv4_core")
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ME, PEER = "alice@one.test", "bob@example.test"
-IDENT, MLDSA, OTHER_MLDSA = b"\x01" * 57, b"\x02" * 2592, b"\x03" * 2592
 
 
 @pytest.fixture(autouse=True)
@@ -204,14 +204,17 @@ def test_resetting_trust_after_checking_accepts_the_checked_key_only(home):
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_after_a_restart_a_changed_ml_dsa_key_is_refused(home, kind):
+def test_a_pin_is_the_fingerprint_alone(home, kind):
+    """Protocol v3 (rc.214): no ML-DSA key to pin. A v2 entry's `pq` pin is
+    not carried into the next write of that contact's entry."""
     install = Install(kind)
-    install.start()._engine.trust_db.check_or_pin_pq(PEER, IDENT, MLDSA, True)
+    _talk(install, _Contact())
     db = install.start()._engine.trust_db
-    with pytest.raises(otr.TrustDatabase.PqIdentityRefused):
-        db.check_or_pin_pq(PEER, IDENT, OTHER_MLDSA, True)
-    with pytest.raises(otr.TrustDatabase.PqIdentityRefused):
-        db.check_or_pin_pq(PEER, IDENT, None, False)          # dropped: a downgrade
+    assert not hasattr(db, "check_or_pin_pq")
+    assert set(db._db[PEER]) == {"fingerprint", "trusted"}
+    db._db[PEER]["pq"] = {"identity": "i" * 64, "mldsa": "m" * 64}
+    db.add_trust(PEER, db._db[PEER]["fingerprint"])
+    assert "pq" not in db._db[PEER]
 
 
 def test_resetting_trust_pins_the_accepted_key_and_sends_what_waited(home):
@@ -221,16 +224,14 @@ def test_resetting_trust_pins_the_accepted_key_and_sends_what_waited(home):
     alice, _p, _e, received = _talk(install, _Contact(), queued="after the check")
     assert alice.security_state(PEER) is SecurityState.FINGERPRINT_MISMATCH
     assert "after the check" not in _bodies(received)
-    pq_of_checked = dict(alice._engine.trust_db._db[PEER].get("pq") or {})
-    assert pq_of_checked, "the checked handshake pinned its ML-DSA key"
     alice.reset_trust(PEER)
     assert alice.security_state(PEER) is not SecurityState.FINGERPRINT_MISMATCH
     assert "after the check" in _bodies(received), "released once the key was accepted"
     with pytest.raises(otr.TrustDatabase.FingerprintMismatchError):
         alice._engine.trust_db.check_or_pin(PEER, "0" * 64)      # the accepted key is pinned
-    # Both halves: the ML-DSA key of the checked session stays pinned too,
-    # after a restart, so the next handshake does not fill it.
-    assert install.start()._engine.trust_db._db[PEER].get("pq") == pq_of_checked
+    # ... and stays pinned after a restart.
+    with pytest.raises(otr.TrustDatabase.FingerprintMismatchError):
+        install.start()._engine.trust_db.check_or_pin(PEER, "0" * 64)
 
 
 def test_calls_and_files_are_refused_while_the_key_does_not_match(home):
@@ -335,7 +336,7 @@ def test_the_record_is_sealed_names_no_jid_and_is_bound_to_its_account(home):
     d = account_trust.trust_dir()
     records = [f for f in os.listdir(d) if f.endswith(".sealed")]
     assert len(records) == 1 and "alice" not in records[0] and "one.test" not in records[0]
-    blob = open(os.path.join(d, records[0]), "rb").read()
+    blob = pathlib.Path(os.path.join(d, records[0])).read_bytes()
     assert b"bob@" not in blob and b"c" * 64 not in blob, "ciphertext only"
     assert os.stat(os.path.join(d, records[0])).st_mode & 0o077 == 0
     # Another account's slot: the record is bound to its name.
@@ -398,8 +399,8 @@ def test_wipe_and_exit_destroys_the_trust_store(home, kind):
 
 
 def test_android_destroys_the_trust_section_with_the_key():
-    src = open(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
-                            "security/KeystoreVault.kt"), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
+                            "security/KeystoreVault.kt")).read_text(encoding="utf-8")
     assert re.search(r'const val TRUST = "trust-vault"', src)
     assert re.search(r"private val SECTIONS = setOf\(DEFAULT, IDENTITY, TRUST\)", src)
     destroy = src[src.index("fun destroy(context: Context)"):]
@@ -410,8 +411,8 @@ def test_android_destroys_the_trust_section_with_the_key():
 # ── wiring, and the residual where the Keystore does not work ───────────────
 
 def test_android_passes_its_own_trust_vault_and_whether_it_keeps_records():
-    src = open(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
-                            "bridge/ChaquopyOtrCore.kt"), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(ROOT, "android/app/src/main/java/org/otrv4plus/android/"
+                            "bridge/ChaquopyOtrCore.kt")).read_text(encoding="utf-8")
     call = src[src.index("KeystoreVault.open(appContext, KeystoreVault.TRUST)"):]
     call = call[:call.index("\n            }")]
     assert '"use_trust_store"' in call and '"for_android", trust, KeystoreVault.isKeystore(trust)' in call
@@ -442,7 +443,7 @@ def test_residual_without_a_working_keystore_the_pins_last_one_run(home):
 
 
 def test_the_terminal_keeps_its_pins_across_restarts_as_before():
-    src = open(os.path.join(ROOT, "client", "otrv4plus_xmpp.py"), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(ROOT, "client", "otrv4plus_xmpp.py")).read_text(encoding="utf-8")
     assert "persist_trust=True," in src
     path = os.path.join(tempfile.mkdtemp(), "trust.json")
     otr.TrustDatabase(path, persistent=True).check_or_pin(PEER, "a" * 64)
@@ -610,10 +611,10 @@ def test_the_stale_discard_runs_only_after_a_confirmed_create_account():
                       recursive=True):
         if os.path.islink(path):
             continue
-        src = open(path, encoding="utf-8").read()
+        src = pathlib.Path(path).read_text(encoding="utf-8")
         if "discard_stale_account_trust" in src or "_after_account_created" in src:
             users.add(os.path.basename(path))
     # Defined in app_smp.py; reached from connection.py alone.
     assert users == {"app_smp.py", "connection.py"}, users
-    src = open(os.path.join(root, "android_bridge", "connection.py"), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(root, "android_bridge", "connection.py")).read_text(encoding="utf-8")
     assert 'notice = self._after_account_created() if ok else ""' in src

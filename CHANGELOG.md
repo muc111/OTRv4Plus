@@ -1,10 +1,791 @@
 # Changelog
 
-OTRv4+ post-quantum messaging client. Solo dev project. AI-assisted (Claude). Each version live-tested between two I2P peers before commit.
+OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designed, debugged and tested by the author, written with AI models (Claude, ChatGPT, Grok and DeepSeek; Claude Code since August 2026); see [docs/HISTORY.md](docs/HISTORY.md). Each version live-tested between two I2P peers before commit.
 
 ---
 
-## Android 0.7.0-experimental.rc.206-untested — 2026-11-17 — on `dev`, not yet tested
+## Android 0.7.0-experimental.rc.217-untested — 2026-12-02 — release candidate: production, not yet independently audited
+
+Client 10.33.1, Rust core 0.16.0, desktop 0.17.1. Talks to rc.216: the
+protocol and the wire format are unchanged. The last full device test was
+rc.194; calls were also tested on phones on rc.199 and rc.201. **Groups made before rc.194 do not work after updating;
+recreate them** (docs/MIGRATION.md).
+
+**Tried on devices on 2026-12-13** (this build, b439446: two phones and the
+desktop, each with a diagnostic report): new accounts, encrypted 1:1 chats,
+an encrypted group verified with SMP and a vouch, and a six-minute group
+call between all three, the desktop on its own echo cancellation. **Merged
+to `main` the same day at the owner's request.** The full device checklist
+(files, voice notes, 1:1 calls, the app lock) was not run again, so the
+APK keeps its `-untested` mark (docs/VERSIONING.md).
+
+OTRv4+ is now described as a production release that has not been
+independently audited (README; the audit status is unchanged and linked from
+the top). The APK's version keeps `-experimental` and `-untested`, and its
+release notes their warning, until it is tested on devices
+(docs/VERSIONING.md). The
+owner signed off the SMP security wording below on 2026-12-02.
+
+- **Desktop calls: an echo canceller that gives only silence no longer
+  silences the call (2026-12-12; the desktop's log of 2026-12-12).**
+  - In a three-way group call the desktop's microphone sent 154 s of
+    digital silence. The phones received every frame and the microphone
+    worked. The desktop records through PulseAudio/PipeWire's echo
+    canceller whenever one is loaded, and that canceller gave nothing. The
+    red "microphone sends only silence" notice was right but could not
+    help. The dump-protection switch, on in that run, was not the cause:
+    the same capture code behaves the same with it on and off, under
+    PulseAudio and PipeWire.
+  - Now, after 5 s of silence from the echo-cancelled microphone, the
+    plain microphone is listened to beside it. Once that one carries a
+    voice for about half a second, the call records from it for the rest
+    of the call. Others may hear some echo from laptop speakers, but they
+    hear you. 1:1 and group calls.
+  - Never past a mute: a canceller or microphone the system has muted
+    stays muted, a device named with OTRV4PLUS_PULSE_SOURCE is left alone,
+    and a canceller that has carried a voice is kept.
+  - The group call's lines in the diagnostic report say where the
+    microphone came from (mic_route) and whether the system had it muted
+    (mic_muted, ec_muted). No device names.
+- **Security: a new key over a live 1:1 chat is caught (2026-12-12; found
+  reading two phones' logs).** docs/SECURITY_ISSUES.md P1.
+  - The contact's pinned key was checked only when a chat went from
+    plaintext to encrypted (the terminal client: only the first time). A
+    handshake made over a live chat -- by anyone able to send as the
+    contact, a hostile server included -- replaced the key with no warning.
+    A pinned chat stayed "encrypted"; an SMP-verified one dropped to
+    "encrypted". Calls and files stayed refused, but text went on to the
+    new key.
+  - Now such a handshake is checked like a first one: a changed key shows
+    the key-changed warning, the pin is kept and nothing queued is sent.
+    The same contact handshaking again with the same key is unaffected.
+- **One waiting question at a time (2026-12-12; owner's request).**
+  - Contact requests, group invitations and requests to join a room were
+    drawn one card each, stacked down the screen. Now one shows at a time
+    with a counter ("2/10") and Previous/Next; answering one brings up the
+    next. Nothing is accepted without the user, and status banners
+    (connection, other sessions) stay separate. Android and desktop.
+- **The group description names its cipher (2026-12-12; owner's
+  question).** It named the hybrid key agreement (X448 + ML-KEM-1024,
+  Ed448 + ML-DSA-87) but not the cipher that encrypts the messages with
+  those keys: it now adds "messages in AES-256-GCM". Android and desktop.
+- **Group calls: the call screen says who can't hear whom (2026-12-12;
+  owner's request).**
+  - From the line reports: "Poor line: X can't hear you well.", "Poor
+    line: you can hear X only in part.", "X: connection lost, waiting for
+    them to come back." and "Repairing the call's connection…". Nothing
+    when the line is good. Android and desktop.
+- **Group calls: a bad line is found, and the side that failed repairs it
+  (2026-12-12; two phones' logs of 2026-12-12).**
+  - In a two-phone MLS+ group call one phone's I2P router was failing. The
+    other phone heard it not at all for 3½ minutes, then about one frame in
+    eight; the failing phone heard the healthy one one frame in five, then
+    nothing. Each phone saw only what reached it. The repair reacted to
+    total silence only, and in a call of two a phone cannot tell whose side
+    failed, so the healthy phone spent both its rebuilds on the other's
+    problem.
+  - Now every 10 s each participant tells the others, inside the encrypted
+    group, how much of their audio reached it. A phone that is not heard
+    rebuilds its own path. One that hears too little rebuilds its side,
+    after giving the other side the first chance when that side hears it
+    fine. A participant whose reports and audio both stopped has lost their
+    connection: nobody spends a rebuild on them.
+  - Rebuilds are spread over the call: at most 2 in any 5 minutes, 60 s
+    apart (before: 2 per call).
+  - Phones on older versions send no reports and are treated as before.
+- **Calls: a dead server connection is found within about 45 s (2026-12-12;
+  a phone's log of 2026-12-12).**
+  - The phone's connection to the server went quiet 25 s into a group call
+    and was found dead only 104 s later, when I2P gave up on it. The app's
+    own check would have asked the server only after 3 minutes of quiet.
+    The call stayed silent all that time.
+  - Now, while a call is up (group or 1:1), the server is asked after 20 s
+    of quiet and must answer within 25 s. One unanswered check drops the
+    connection, which reconnects through fresh tunnels; the call rejoins.
+    Outside calls nothing changes.
+- **Diagnostic report: a re-handshake over a live 1:1 session is no longer
+  logged as refused (2026-12-12; a phone's log of 2026-12-12).**
+  - After a dropped connection, the other phone started a new handshake
+    while this one still held the old encrypted session. The new session
+    worked, but the report said `dake3_not_accepted`: it judged by the
+    security level, which reads "encrypted" before and after.
+  - Now the report checks whether a new session was installed. Such a
+    handshake is logged as `session_reestablished`; a refused one is still
+    `dakeN_not_accepted`.
+  - Diagnostics only: what the handshake does is unchanged.
+- **Group files wait while the connection is down (2026-12-11; a phone's
+  log of 2026-12-10).**
+  - Before: when the stream dropped mid-file, the file kept offering its
+    pieces to the dead stream. Each piece failed ("a group message could not
+    be sent", every 2.2 s, the room's slow rate) and was lost to the
+    receivers until they asked for it again.
+  - Now a dropped stream marks the secure groups as syncing, as the rejoin
+    after a reconnect already did. The file waits on its next piece and
+    typed messages are held. Both carry on once the room is joined again
+    and its history applied.
+  - What was already queued when the stream went fails once, and is
+    reported once.
+- **1:1 messages: two key changes at the same moment no longer end the
+  session (2026-12-11; CI's random ratchet test of 2026-12-10).**
+  docs/SECURITY_ISSUES.md P3.
+  - When both sides reached the rekey boundary and sent before either heard
+    the other, each side's message failed to decrypt on the other. So did
+    every later message, both ways. Nothing was decrypted wrongly, but the
+    session was dead.
+  - Now only the side that started the handshake forces a key change. The
+    other changes keys only in reply, so two changes cannot cross.
+  - A talkative other side still gets its key change: once its chain goes
+    past the boundary, the next message from the first side carries it.
+  - No change to the Rust core, the ratchet's maths or the wire format.
+    Older builds still interoperate.
+- **Connection: back by itself after a drop, on every app (2026-12-11; the
+  devices' reports of 2026-12-10).**
+  - The desktop now reconnects by itself (android_bridge/reconnect.py,
+    wired into desktop_bridge/host.py). Before, any drop left it "Not
+    connected." until signed in by hand: the server restarting
+    (`system-shutdown`), the server closing the stream
+    (`policy-violation`), the I2P stream ending, or the keepalive giving up
+    on a silent stream. The banner says it is reconnecting.
+  - Phones and desktop follow one rule:
+    - A connection that was up a minute or more and dropped is tried again
+      after 5 s (±25%). Before, the phones waited the first backoff of 30 s
+      (24 s and 31 s in the reports).
+    - A connection that drops sooner, or a failed attempt, waits 30 s,
+      doubling to 5 minutes, each wait ±25%. The phones keep trying as long
+      as it takes. The desktop stops after 12 failed attempts in a row
+      (about 45 minutes): it clears the password and asks you to sign in
+      again.
+    - A success starts over. One attempt runs at a time, one retry is
+      scheduled per drop, and none while connected.
+    - It does not reconnect after Disconnect, or after a refusal only the
+      user can answer: wrong password, ban, signed in elsewhere, signed out
+      or removed by the administrator, or the server's identity changed.
+  - The desktop keeps the password in the engine process only, for the
+    reconnect (kept on the owner's conditions, 2026-12-11). The engine
+    already holds it while connected.
+    - It is held in a buffer that is overwritten with zeros, not just
+      dropped: on Disconnect, Wipe, another account, closing the app, a
+      refusal only you can answer, and giving up.
+    - A refusal clears it before the refusal reaches the screen, so the
+      prompt can never be answered from an old copy.
+    - It cannot be printed, serialised or copied. No status, event, log
+      line or report carries it. An attempt that fails with an error
+      records only the error's type and keeps nothing.
+    - The engine asks the system not to write it out in a crash dump. The
+      kernel and systemd-coredump honour that; Ubuntu's apport does not
+      (docs/SECURITY_INVARIANTS.md INV-02 says what to do).
+    - Test switch: `OTRV4PLUS_NON_DUMPABLE=1 otrv4plus-desktop` makes the
+      engine non-dumpable (`prctl`). No crash collector then gets its
+      memory, apport included, and the user's other processes cannot read
+      it. Off by default until desktop calls and voice notes have been
+      checked with it on. The diagnostic report says which way it went.
+  - No change in this release made drops more frequent. Each drop in the
+    reports had an outside cause (server restart, Wi-Fi lost, the server
+    closing the stream); details in the commit message.
+- **Group calls: everyone quiet at once, or just one (2026-12-11; the
+  devices' reports of 2026-12-10).** docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - A call everyone else has left (each said so, or moved to a newer call)
+    ends 5 s after the last of them, once its ring can no longer be
+    answered (`ALL_LEFT_SECONDS`). Before, it waited the 90 s alone timeout:
+    the desktop sat in its call for ~95 s after both phones hung up, media
+    on and probing its room every 30 s. A call nobody ever answered still
+    waits 90 s for answers.
+  - The receive watchdog rebuilds the media session only when it is our
+    side that failed:
+    - Every participant (two or more) going quiet within 5 s of the others
+      (`QUIET_WINDOW`): rebuilt after 10 s (`RX_ALL_QUIET`) instead of 20 s.
+    - One going quiet while another is heard: no rebuild, and none of the
+      two rebuilds spent.
+    - Everyone quiet one after another: rebuilt once the last has been
+      silent 20 s, as before.
+  - The two rebuilds that could not help on 2026-12-10 (one participant of
+    two gone offline) are no longer made; the two that helped are made, one
+    of them sooner. One existing test changed: it pinned the 90 s tail.
+- **A group deleted for everyone now ends on every member in its room
+  (2026-12-07; the phones' reports of 2026-12-03).** The room's destroy
+  (XEP-0045 <destroy/>) never reached the app once the room had been
+  joined. slixmpp's MUC plugin marks a joined room `ignore_updates`, and the
+  core presence events, the only ones the transport listened on, then skip
+  every later presence from that room. The transport now also listens on
+  the plugin's own event and reports the destroy once. This applies to
+  Android, the desktop and the terminal client.
+  - Each deletion notice is now recorded on both sides, sent or not: the
+    creator's word in the group (`deleted_announced`, or
+    `deleted_announce_skipped` with the reason), a Delete by someone other
+    than the creator (`delete_room_only`), and the OTRv4+ notice
+    (`deleted_by_notice` / `deleted_notice_refused`). The deletion flow
+    itself is unchanged.
+- **Group calls: a device whose own connection drops says so, and rejoins
+  when it is back (2026-12-10; three devices' reports).**
+  docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - The 25028RN03Y lost its Wi-Fi mid-call. Its server link went quiet, audio
+    stopped arriving, and the call stayed up saying nothing until it was hung
+    up. Its leave never reached the others.
+  - Now, when the stream to the server drops during a call, the call bar says
+    "Connection lost: reconnecting" (Android, desktop; a line in the
+    terminal). The call stays up, because its audio does not pass through
+    the server.
+  - While away, nothing is tried in the group's room: no probe, no forced
+    rekey. The media watchdog spends none of its two rebuilds.
+  - When the room is joined again, the device joins the call again. Each
+    participant takes its destination again and answers with its own, so a
+    participant that rebuilt its media meanwhile is reached again. If nobody's
+    audio is arriving, the app also rebuilds its media session at once. This
+    rebuild is not counted against the watchdog's.
+  - A hang-up while away ends the call at once. Its leave goes when the room
+    is back.
+  - Away for 2 minutes with nobody heard, the call ends (`connection_lost`),
+    with a notice saying so.
+  - No Rust, wire or crypto change: the rejoin is the existing "join"
+    message.
+  - Not changed, and why: the report also showed a joining phone (the Pixel)
+    receiving almost nothing for its first ~25 s. Read closely, its session
+    was a pre-built one about 11 minutes old, not a new one. It carried audio
+    both ways for about 2 s, then went silent both ways until the watchdog
+    rebuilt it 22 s later. Holding back the announcement until the session
+    is reachable would not have changed that, and the 1:1 call has no such
+    check either. That fix was not made.
+- **Group calls end when their group is gone, a call nobody is in gives way
+  to one in another group, and the media line names its call (2026-12-07;
+  the two phones' reports of 2026-12-03).**
+  docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - A group gone from the device ends its call at once, microphone and
+    media released. "Gone" means deleted, its room destroyed, or a message
+    to it bounced with <gone/>. The call no longer waits for the next tick,
+    and never for the 90 s alone timeout.
+  - A call nobody reaches sends one control message into its room every
+    30 s. "Nobody reaches" means nobody admitted, or no unpaused participant
+    heard for 20 s. A room deleted without this device being told answers
+    <gone/>, and the group and the call end then. Before, a phone whose
+    others' "leave" bounced off the deleted room kept the call, and its
+    microphone, for good.
+  - A call nobody reaches no longer keeps the device out of a call in
+    another group. Answering, auto-joining or starting a call there ends
+    the dead one (`answered_elsewhere`) and opens fresh media. The terminal
+    client does the same. A call with someone in it, or one this device is
+    still ringing out, still says call_in_progress.
+  - When a call ends under the app's tick, the tick no longer starts a
+    hang-up from a thread. That hang-up could cancel or end a call just
+    joined in another group. The tick now releases media, and only while
+    no call is up.
+  - The 10 s media line says which call it is about (`call=`, the same
+    label on every device) and which group (`room=`, aliased), up to and
+    including its closing line.
+  - "No keys for this group" is no longer shown while an invitation to the
+    room is being accepted. The room's history arrives just before the
+    Welcome is awaited. The room stays closed to plaintext meanwhile.
+  - No Rust, wire or crypto change. One existing source check was changed
+    (the tick's release, above); otherwise only assertions were added.
+- **Group calls: unverified members can no longer answer, and a call no
+  longer outlives its participants (2026-12-03; device reports, desktop +
+  Pixel 7 + 25028RN03Y).** docs/GROUP_CALL_ADMISSION_2026-12-03.md.
+  - **Security:** any group member could answer any ring. That derived the
+    call's keys, opened the microphone and announced its destination, so
+    newly invited, unverified accounts sat in the administrator's call. A
+    device now joins only a call from a caller it holds verified, and is not
+    offered any other. Participants are checked again on every commit and
+    every second: a member who is removed, re-invited with a new key, or no
+    longer verified leaves the call at once. Before, a re-invited member
+    kept receiving audio. Verification is no longer undone by "Verify members
+    (for calls)" arriving over an unverified 1:1 session. An SMP that
+    finishes after a member's key was replaced no longer verifies the new
+    key. A member takes the creator's vouch only once it has verified the
+    creator itself.
+  - **Reliability:** a call with nobody else in it ends after 90 s. Before, a
+    phone kept one with `peers=0` and its microphone on, even after its
+    group was deleted, and that kept it out of every later call (the two
+    phones' reports, read on 2026-12-04, show the later call was in a new
+    group). A newer call in the group takes the place of an empty one,
+    even when the others' "leave" was lost to a commit. Two calls rung at
+    once become one. Late messages of an ended call change nothing. The
+    microphone, speaker and I2P session are released on every way a call
+    ends, on a refused join, on an audio failure and on a hang-up during
+    set-up. Each end, each removal and each verification change is
+    recorded with its reason; no identity, destination or key.
+  - No Rust, wire or crypto change. Existing tests: assertions added, none
+    removed.
+- **Maths review (2026-12-03): one open protocol weakness, the spec corrected
+  where it never matched the code, no wire change.** SMP, the ring
+  signature, the key schedule, calls, MLS and the at-rest constructions
+  were checked equation by equation, and where the spec defines a
+  derivation, against implementations written here from the spec alone
+  (docs/MATHS_REVIEW_2026-12-03.md).
+  - **Open, K1 (Medium): the responder can be wrong about who the initiator
+    is.** The DAKE2 MAC covers DAKE2 alone. An attacker who can rewrite the
+    traffic signs a profile naming its own identity and the initiator's
+    public prekey, swaps it into DAKE1 and answers with its own DAKE3: the
+    responder then holds the initiator's session under the attacker's
+    identity (it reads nothing; the responder misattributes). SMP and calls
+    between the two fail. The fix changes the wire and is not landed:
+    docs/SECURITY_ISSUES.md K1, asserted by a test that fails once fixed.
+    The audit of 2026-11-29 had marked this "Held"; corrected there.
+  - **Spec, where it never matched any build:** the AEAD's associated data
+    is `"OTRv4-DATA"`, not the ssid (§5.4; wrong since v10.10.4); the SMP
+    binding key's domain is the 21-byte `"OTRv4+SMP-PQ-BIND-v1\0"` and the
+    transcript is keyed by the session id itself (§6.7, §6.10; also
+    v10.10.4); the initiator's DH formulas (§4.4, "symmetric" swapped two);
+    the session keys from `mixed_secret` (§4.4, said only "per OTRv4");
+    SMP's `session_id` and "fingerprints" (§6.4, undefined) and its subgroup
+    check (§6.3, missing); the voice `otr_binding` (§9.4, undefined); the
+    per-message MAC key (§2.2, said none was derived).
+  - **What SMP's post-quantum layer gives**, corrected in SPEC §6.7,
+    SECURITY.md, docs/TECHNICAL.md and smp.rs: its ML-KEM and ML-DSA keys are
+    per run and unsigned, so they authenticate no one, and an attacker who
+    is not an endpoint does not have to break them; the session SMP runs in
+    keeps such an attacker out.
+  - Four new tests, each an implementation from the spec run against the
+    core: `tests/test_smp_from_spec.py` (both roles), `tests/test_dake_from_spec.py`
+    (handshake and first messages, ratchet v1 and v2),
+    `tests/test_ring_sig_from_spec.py` (RFC 8032 vectors, ring signatures
+    either way), and `smp::tests::the_pq_binding_is_what_the_spec_says`.
+- **Rust core review (2026-12-03): four fixes, no wire change.** Every Rust
+  file (the core, MLS and the Opus wrapper, 23,500 lines) was linted with
+  Clippy's correctness and suspicious groups and 25 stricter lints, and
+  swept for the mistakes that matter in cryptographic code: discarded
+  verification results, comparisons that leak timing, key material not
+  wiped, AES-GCM nonce reuse, randomness, unchecked length arithmetic, and
+  values overwritten unread (the scan finds the two smp.rs stores removed
+  earlier today, and nothing else).
+  - The handshake keeps nothing of a message it refuses. `process_dake1`
+    wrote the peer's ephemeral and ML-KEM keys before checking the
+    profile's signature, so a refused DAKE1 injected while a responder had
+    yet to answer broke that handshake; `process_dake2` left an unverified
+    profile behind when X448 refused a key (`Rust/src/dake.rs`).
+  - A group call's media keys are handed out once per call per epoch
+    (`Rust/mls/src/client.rs`): a second set would encrypt under the same
+    AES-GCM key and nonces. The app never asked twice
+    (`android_bridge/group_call.py` `join`); the core now refuses it.
+  - The ring signature wipes its secret scalar and nonce
+    (`Rust/src/ring_sig.rs`); the ratchet wipes the MAC key `kdf_chain`
+    returns where it does not use it (`Rust/src/ratchet.rs`).
+- **The APK did not start: "failed to load its encryption engine".** The
+  rc.217 APK first published (build e9a5f345) could not import its engine:
+  `otrv4+.py` imports `otrv4plus_irc_fragment` at module scope, and the APK
+  did not carry it. `syncPythonSources` excluded `otrv4plus_irc_*.py`, a
+  pattern written for the IRC client's modules (9f71c7a4) that also matched
+  the fragment module split out of `otrv4+.py` in c0a602c0, and an exclude
+  overrides the include list. Every APK built from c0a602c0 on (rc.208 to
+  rc.217) had the fault; the builds tested on phones (rc.194, and rc.199 and
+  rc.201 for calls) predate it. The
+  IRC client's modules are now excluded by name
+  (`android/app/build.gradle.kts`), and the APK is rebuilt under the same
+  version with a new build id. Before anything is published, CI now starts
+  the built APK's own Python the way the app does, and runs OTR, SMP, a file
+  transfer, the call codec and an MLS group on it
+  (`.github/scripts/apk_import_smoke.py`, `.github/workflows/android.yml`).
+  The suite does the same with what the build packages, as its first test
+  (`tests/test_apk_starts.py`).
+- **Android ignores call, file and group signals sent in the clear.** A
+  call invitation sent as plain text, with no encrypted session, reached the
+  call manager, whose refusal went out through the engine and started a
+  handshake toward whoever sent it. Such a signal is now refused as it
+  arrives, before the engine or any handler sees it, as the terminal client
+  already did; each handler keeps its own check (`android_bridge/app.py`
+  `receive_message`).
+- **Call and file signals are sent only inside an encrypted session.**
+  Without one, the engine started a handshake and returned its first
+  message, and the call or file was reported as signalled when only a
+  handshake had gone. The call manager and both file senders now check
+  first, as group setup does (`client/otrv4plus_voice.py` `_signal`,
+  `android_bridge/files.py`, `client/otrv4plus_xmpp_files.py`).
+- **Groups made before rc.194 do not work after updating; recreate them.**
+  rc.194 changed the group suite 0xF0A1's hash from SHA-384 to SHA-512 under
+  the same code point and stopped serving the earlier PQ-only suite 0x0907
+  (`Rust/mls/src/provider.rs` `served`); its notes did not say so
+  (docs/MIGRATION.md). The claim that a 0x0907 group "keeps working but takes
+  no new members" is removed (`android_bridge/groups.py`
+  `SecureGroups.suite`, `Rust/src/mls_group.rs` `ciphersuite`), and the app's
+  "legacy_group" message now says the group does not work on this version.
+- **What authenticates a 1:1 message is deniable.** No ML-DSA-87 takes part:
+  only keys both sides hold (SPEC §5.8). After End chat & publish keys a
+  third party cannot tell the real sender's message from one the other party
+  made; pinned in the Rust ratchet and end to end
+  (`tests/test_release_keys_indistinguishable.py`). SMP's ML-DSA-87 keys are
+  made for one run and wiped after it, and what they sign begins with a
+  secret only the two ends hold, so an SMP transcript proves nothing to anyone
+  else either (SPEC §6.7). docs/FEATURES.md no longer says ML-DSA-87
+  authenticates the handshake, or that the ring signature spans three keys
+  (it spans two), and lists SMP as 0x04 only.
+- **Group messages are non-repudiable**, now said in the README: each
+  carries its sender's Ed448 + ML-DSA-87 signature. Epoch-rotated signing
+  keys are proposed, not built (docs/MLS_SECURITY_HARDENING.md §9).
+- **SMP's security argument, corrected** (signed off by the owner,
+  2026-12-02). Breaking SMP needs the 3072-bit discrete log, ML-KEM-1024 and
+  ML-DSA-87 together only for an attacker who is not an endpoint of the
+  session. A man in the middle who can take 3072-bit discrete logs (an
+  active quantum adversary, who since v3 can also impersonate in the
+  handshake) guesses the passphrase offline against Argon2id, so SMP is then
+  only as strong as the passphrase (SPEC §6.7; SECURITY.md caveat 10,
+  docs/TECHNICAL.md, docs/FEATURES.md).
+- **File chunks MUST travel inside the OTR channel** (SPEC §9A.6), as the
+  code does; the specification had said they MAY travel by any means.
+- **A file of more than about 62.5 MiB received without a reply** pushes
+  the oldest unpublished MAC keys out (4000 are kept), and End chat &
+  publish keys does not cover those messages, which can include chat received
+  just before the transfer. Documented (SPEC §5.8, docs/SECURITY_ISSUES.md
+  L1) and asserted in Rust; not fixed. Replying during a long transfer avoids
+  it.
+- **Leftovers of the old PQClean crates are gone:** the voice key exchange
+  calls itself `otrv4_core/ml-kem`; the musl `__GNUC_PREREQ` build fix, its
+  section in docs/TECHNICAL.md and its tests are removed (nothing built has
+  needed it since v10.32; the musl `crt-static` fix stays); build comments no
+  longer give PQClean as a reason.
+
+Earlier on `dev` after rc.216, documents and tests only:
+
+- **The specification showed a handshake-signature nonce that leaks the
+  identity key.** SPEC §4.5 still gave `t1 = SHAKE-256(seed || 0x01)`, the
+  derivation audit C1 replaced: two signatures made with it give the key
+  away. The code has not used it since C1 (`Rust/src/ring_sig.rs`,
+  `derive_ephemeral_scalar`). The SPEC now gives the hedged nonce, the ring
+  order (initiator first), the message signed (`KDF_1(0x05, t, 64)`) and
+  what a verifier refuses; requirement 6 (§10) no longer asks for the
+  ML-DSA-87 check that v3 removed.
+- SPEC, also: the profile lists three versions (240 bytes); the closing
+  line names the current version; `prev_chain_len` is carried but not used on receipt;
+  every marked body that rides the ratchet is listed (`?OTRv4-CALL:`,
+  `?OTRv4-FILE:`, `?OTRv4-MLS:`, `?OTRv4-TRADE:`), and the room's
+  `?OTRv4MLS1:` is said not to; the group suite 0xF0A1 is named with its
+  SHA-512 hash.
+- **A group's signing key is the Ed448 + ML-DSA-87 composite**, not "an
+  ML-DSA-87 key" (docs/MLS_SECURITY_HARDENING.md §1,
+  `Rust/mls/src/client.rs`): both halves must verify, and either one is a
+  signature anyone can check.
+- docs/TECHNICAL.md and SECURITY.md no longer name crates the core dropped
+  (`x448`, `pqcrypto-*`; dated audit reports keep them as recorded); typing
+  and delivery/read ticks are said to travel outside the OTR channel; the
+  epochal prototype's note on seeds is corrected; the server's dated record
+  is named as joining two F4 residuals.
+- Tests: call, file and group signals sent in the clear do nothing on
+  Android, with or without a session; a MEDIAPATH tag made under a pending
+  (unconfirmed) voice root is refused; a late voice frame is checked against
+  its own epoch's replay window.
+
+**Verification** (2026-12-02, on this tree). Python 9136 passed,
+9 skipped, the full suite. Three test files' assertions changed, each
+because the code they pin changed: tests/test_android_plaintext_signals.py
+(the refusal now comes before the handlers, so the inbound test asserts that
+the engine never sees a plaintext signal, and each handler's own gate is
+asserted directly), tests/test_voice_security.py (the KEM's new name, as
+asked), and tests/test_musl_build_config.py (the pins of the removed musl
+macro fix: eight tests and one assertion, replaced by a check that no PQClean
+crate is locked for anything shipped). Rust core 249 passed (2 new: the
+release-keys guarantee and the long-transfer residual), 249 with `mls`;
+clippy clean; MLS 78, 83 with `reference-interop`; `cargo audit` clean on
+both lockfiles, and the ignored advisories are not in the shipped build; ruff
+and licence headers clean. Mutation: without the Android refusal, either send
+check, or oldest-first eviction, a test fails. CI's Python job failed on
+8e2d7e20 (a function over its length limit), fixed by 5540d528. **Not yet run
+on phones:** a call and a file both ways between two rc.217 phones and the
+desktop, and creating a group and inviting a contact to it.
+
+## Android 0.7.0-experimental.rc.216-untested — 2026-12-01 — a forgeable verification fixed
+
+Client 10.33.0, Rust core 0.16.0, desktop 0.17.0. The last build tested on
+devices is still rc.194. **Update both phones (and any desktop or terminal
+client) together:** verifying a contact (SMP) between this build and rc.215
+or earlier stops with "this contact's app is a different version"; chats,
+calls and files between them still work.
+
+- **Verifying a contact could be passed without knowing the answer.** The
+  shared-secret check (SMP) is meant to prove the other side knows the answer
+  you agreed on. Its third message was missing a proof the protocol requires,
+  so whoever *started* a check could make the side that *answered* it show
+  "verified" without knowing the answer. Someone who had put themselves
+  between you (the server, or an impostor after a key change) could start a
+  check, you would answer it, and your app would show them as your contact,
+  verified, and clear a key-change block on calls, files and groups. A check
+  you started yourself was not affected. Fixed: SMP now carries both proofs
+  OTRv4 specifies (SMP wire 0x04), the forged message is a test, and no build
+  accepts the old messages. **If you verified a contact by answering a check
+  they started, verify again with this build.**
+- **A handshake that cannot start its encryption is not shown as
+  encrypted.** If the message keys could not be set up after a handshake (it
+  should never happen), the chat showed as encrypted, nothing could be sent,
+  and the other side was told the handshake had finished. Now the handshake
+  fails, nothing is shown as encrypted, a working session is kept, and the
+  next message starts a new handshake.
+- **Terminal client: a message typed while the session had just ended is
+  kept, not shown as sent.** It was shown as sent while only the new
+  handshake went out; it now waits in the outbox like any other line.
+- **Removed: a second, unused session manager** with its own handshake and
+  SMP code (none of the checks the apps' path has), and the engine's own
+  outgoing queue, which only logged up to 50 characters of a queued message
+  in debug mode and then dropped it.
+- **Every security check is now guarded by a test.** Each check in the
+  handshake, SMP, the double ratchet and the group code was removed in turn
+  to see whether a test noticed; twelve did not, and neither did leaving one
+  of the two secrets out of the group key exchange's hybrid combiner. Each
+  now has a test that fails without it (docs/SECURITY_AUDIT_2026-11-29.md,
+  addendum 2). A handshake message whose profile fails its signature check
+  now leaves nothing of itself behind.
+
+**Verification.** Python 9121 passed, 8 skipped (the full suite; three tests
+that pinned SMP 0x03 and the removed manager were updated, and a new one holds
+every Cargo.lock to the core's version: the ACVP crate's still said 0.15.0 and
+failed CI's `--locked` build). Rust core 247
+passed (13 new), MLS 78 (1 new); clippy clean on both; the fuzz targets
+build. Mutation check: 27 checks in the core removed in turn; 12 went
+unnoticed, one of them equivalent (D6: the Ed448 library refuses that key
+too). After the new tests, a second run over the other eleven, the four new
+SMP checks, five MLS checks (two of them the hybrid combiner, which passed
+every test before its own) and five Python fixes found no survivor.
+**Not yet run on phones:** verify a
+contact both ways between two rc.216 phones, and check that an rc.215 phone
+is told "a different version".
+
+## Android 0.7.0-experimental.rc.215-untested — 2026-11-30 — hardening after protocol v3
+
+Client 10.32.1, Rust core 0.15.0, desktop 0.16.1. Talks to rc.214 (the
+protocol is unchanged); the last build tested on devices is still rc.194.
+**Try on a phone:** set a JPEG, a HEIC and a portrait photo as your profile
+picture.
+
+- **Your own profile picture is opened in the sealed-off process** too,
+  like every received picture since rc.213. It may be a picture someone
+  sent you that you saved; picture formats are read by native code, and
+  now none is read where your keys are. HEIC and the photo's orientation
+  still work.
+- **Terminal clients: a restart no longer resets the SMP guess limit.**
+  After three wrong auto-answered guesses, auto-respond pauses for that
+  contact; the count was kept in memory, so restarting gave the asker three
+  more. It is now sealed with the stored passphrase.
+- **A handshake that presents your own identity is refused.** Someone
+  bouncing your own profile back at you could not finish a handshake, but
+  it was processed; now it is refused at the first message.
+- **The leftover long-term ML-DSA key code is gone from the core.** Nothing
+  used it since rc.214; a function that could open such a key from a file
+  is attack surface with no use. A key file an earlier build stored is
+  still not read, and Wipe & Exit still removes it.
+- **Hostile input now reaches the handshake** (v3): mutated real handshake
+  messages against the core, in CI and in a long run here
+  (docs/SECURITY_AUDIT_2026-11-29.md, addendum).
+
+## Android 0.7.0-experimental.rc.214-untested — 2026-11-29 — protocol v3: a deniable handshake
+
+Client 10.32.0, Rust core 0.14.0, desktop 0.16.0. The last build tested on
+devices is rc.194; this one builds on rc.207 to rc.213, none of them tested
+yet. **A clean break: this version talks only to this version or newer.**
+Update both phones (and any desktop or terminal client) together.
+
+- **Starting a 1:1 chat no longer proves you talked.** Until now the
+  handshake was signed with each side's long-term ML-DSA-87 (post-quantum)
+  key, so anyone given a copy of it could check that the two of you had
+  talked. Those signatures are gone (protocol v3). What authenticates the
+  handshake now is a ring signature your contact could equally have made
+  and a key check only the two of you can do, so a copy proves nothing to
+  anyone else. Messages were already authenticated only by keys both sides
+  hold, and "End chat & publish keys" still publishes those.
+- **The price, stated plainly:** checking who is on the other end is
+  classical again (Ed448, X448), as in Signal's handshake. Someone who can
+  break those *while you are connecting* -- which needs a large quantum
+  computer -- could pose as your contact. Recorded chats stay protected
+  against a future quantum computer: ML-KEM-1024 still goes into every
+  session key and keeps refreshing them. Comparing fingerprints and the
+  shared-secret check (SMP, still post-quantum) catch an impostor.
+- **Older apps are refused, with a reason.** A contact on an earlier build
+  gets "their app runs an older version of the protocol" instead of a chat
+  that never connects; there is no fallback to the signed handshake.
+- **Group chats: "Publish Group Keys" is removed** (owner: 1:1 chats are
+  deniable, group chats are not). The group header now says a group's
+  messages are signed by their sender, so unlike a 1:1 chat it is not
+  deniable. The automatic retirement of old group signing keys is
+  unchanged, and if a member on an older build still uses the button, their
+  history clearing is honoured as before.
+- **No long-term ML-DSA key any more.** None is made, loaded or pinned. One
+  an earlier build stored is left where it is, not read; Wipe & Exit still
+  removes it with everything else. Contact pins are the fingerprint alone.
+- For reviewers: SPEC §4.1-§4.3 and §10.1, docs/DENIABILITY_LAYERS.md (row
+  V3), docs/SECURITY_ISSUES.md A2 (open, by decision). Tests:
+  `dake::deniable_handshake_tests`, `ring_sig::deniability` (the responder
+  can make the initiator's DAKE3), `tests/test_deniable_handshake_v3.py`.
+
+## Android 0.7.0-experimental.rc.213-untested — 2026-11-29 — on `dev`, not yet tested
+
+The last build tested on devices is rc.194; rc.207 to rc.212 are not yet
+tested, and this one builds on them. A security audit
+(docs/SECURITY_AUDIT_2026-11-29.md) and its fixes. **Try on a phone:** open
+a received JPEG, PNG, GIF and WebP, and sign up on a server that shows a
+CAPTCHA.
+
+- **One forged message could stop a conversation.** Sent before the first
+  real message of a session, by the server or anyone it lets use your
+  contact's address, it was rejected but left behind a key your contact
+  never had, and from then on nothing they sent could be read until OTR was
+  restarted. A message's key is now taken only once the message checks out.
+- **Received pictures are opened in a sealed-off process**, as PDFs already
+  were: no permissions, no access to the app's files or keys, no network.
+  Picture formats are read by the phone's own native code, which is where
+  attacks by picture have lived (the 2023 WebP flaw was used through
+  messengers). The sign-up CAPTCHA, which comes from a server that has not
+  proved anything yet, is opened the same way.
+- **Terminal clients: a stored SMP passphrase can no longer be guessed
+  without limit.** Every SMP answered automatically told the asker whether
+  their guess was right, and a new session gave them three more tries.
+  After three wrong answers in a row, auto-respond now pauses for that
+  contact and says so; their next SMP waits for you. Storing the passphrase
+  again turns it back on.
+- **SMP accepts each proof in one form only**, as libotr does.
+- **Checked against every published advisory:** all 904 locked Rust crate
+  versions, the app's Python packages and the Android and desktop
+  libraries. One new advisory (curve25519-dalek, published the same day) is
+  in a crate the app does not build; the lock moved to the fixed version
+  where it can.
+- **Every CI run now sends hostile input to the encryption core**: mutated
+  messages and junk at every entry point a contact's or server's bytes
+  reach. The audit ran about 160 million of these calls without a crash.
+
+## Android 0.7.0-experimental.rc.212-untested — 2026-11-29 — on `dev`, superseded by rc.213
+
+The last build tested on devices is rc.194; rc.207 to rc.211 are not yet
+tested, and this one builds on them. Nothing on screen changes.
+
+- **Four more pieces of background work are held until they finish**, in
+  the terminal XMPP client: starting an SMP check, answering one a peer
+  started once you type the passphrase, rejoining a group room after a
+  drop, and turning down a call. They were started from a callback that
+  let go of them, the case rc.210 missed. The test that guards against it
+  now looks for that case too.
+- **The terminal XMPP client is easier to find your way around.** Its typed
+  commands and `/help` are in `otrv4plus_xmpp_commands.py`, its contacts
+  (`/roster`, `/people`, blocking, `/ping`, `/status`) in
+  `otrv4plus_xmpp_contacts.py`; `docs/DEVELOPMENT.md` lists every module
+  the client is made of. Moved, not changed.
+- **Tests:** two test files left the Android transport's worker thread
+  running after they finished, which made an unrelated test fail when it
+  ran after them; one fixture and one fake were written in ways pytest and
+  slixmpp warn about.
+
+## Android 0.7.0-experimental.rc.211-untested — 2026-11-27 — on `dev`, superseded by rc.212
+
+The last build tested on devices is rc.194; rc.207 to rc.210 are not yet
+tested, and this one builds on them.
+
+- **Ready for the next slixmpp.** The app reached the XMPP library's
+  plugins (rooms, service discovery, forms, avatars, ping, account
+  creation) in a way slixmpp 1.17 deprecates and will remove. It uses the
+  supported way now, which behaves the same for every plugin the app
+  loads.
+
+## Android 0.7.0-experimental.rc.210-untested — 2026-11-27 — on `dev`, superseded by rc.211
+
+The last build tested on devices is rc.194; rc.207 to rc.209 are not yet
+tested, and this one builds on them.
+
+- **Background work can no longer vanish half way.** The clients started
+  37 pieces of background work (sending a file, joining the Welcome room,
+  the call signalling, the Android sync loop and others) without keeping
+  hold of them, and Python is free to discard such work before it
+  finishes. Each is now held until it is done, and one that fails is
+  logged by name, with the kind of error but never its text, which may
+  carry a peer's data.
+- **Tests:** files the tests read are closed when read, and the test
+  fixtures are declared in the order the next pytest release requires.
+
+## Android 0.7.0-experimental.rc.209-untested — 2026-11-27 — on `dev`, superseded by rc.210
+
+The last build tested on devices is rc.194; rc.207 and rc.208 are not yet
+tested, and this one builds on them. Code quality and CI only: nothing on
+screen changes.
+
+- **The Python code is lint-clean, and CI keeps it so.** 61 unused imports,
+  37 unused variables and 10 empty f-strings are gone. One import was
+  load-bearing by accident: the terminal client's log rotation worked only
+  because another module happened to load the code it needed first.
+- **Rust: Clippy runs in CI**, warnings as errors, on the core and the
+  group-chat crate. Both were already clean.
+- **Android: the Kotlin warnings that were only noise are fixed** (redundant
+  casts and `!!`, and a Python-style docstring left in a Kotlin test). Two
+  deprecated Android constants (the call notification's icon and sound
+  type) are left for a change that can be tried on a phone.
+- **CI is less likely to fail for reasons that are not the code.** Maven
+  Central had been refusing the build machines (too many requests): builds
+  on `dev` now keep their downloaded dependencies, and an obsolete run on a
+  work branch is cancelled by the next push.
+
+## Android 0.7.0-experimental.rc.208-untested — 2026-11-23 — on `dev`, superseded by rc.209
+
+The last build tested on devices is rc.194; rc.207 is not yet tested, and
+this one builds on it. Dependency upgrades; nothing on screen changes.
+
+- **Terminal IRC client: a peer could fake a line of the client's own
+  output.** A message containing a line break printed the rest as a line
+  of its own, so it could look like `[otr] SMP verified`; a carriage
+  return could overwrite the start of the line, sender included. This
+  worked inside an encrypted session too. The IRC and XMPP terminal
+  clients had separate copies of the filter that cleans peer text, and
+  the IRC copy let both through. There is one filter now, used by both:
+  line breaks become a space. The Android and desktop apps were not
+  affected.
+- **One source of randomness for every key.** Keys, nonces, salts and the
+  secret numbers SMP uses now all come from one small module that asks the
+  operating system, instead of three different libraries' ways of asking
+  it, spread over sixteen files. What they get is the same: the system's
+  own generator, and the app stops rather than continuing if there is
+  none.
+- **SMP draws its secret numbers itself.** The big-number library dropped
+  the helper SMP used, so the draw is now a few lines in SMP, uniform over
+  the whole range with no bias, and tested.
+- **Rust libraries upgraded:** `rand` 0.10, `getrandom` 0.4, `argon2` 0.6,
+  `num-bigint` 0.5, and every lock file to the latest compatible patch
+  releases. The app now ships nine fewer Rust crates (109 to 100): a whole older
+  generation of the random-number and hashing libraries is gone.
+- **Android test libraries:** kotlinx-coroutines-test 1.11.0, Robolectric
+  4.18.1 (tests only, not in the APK). The APK's build-only `setuptools`
+  is 84.2.1.
+- **Terminal clients: PgUp no longer freezes the screen.** Page Up and
+  Page Down ran while holding the lock the screen redraw also takes, so in
+  the full-screen view, and in paused line mode, the terminal hung. In the
+  IRC client's full-screen view (`/tui`) they also did nothing before
+  that: the view registered its scrolling where the keyboard never looked.
+- **Terminal clients: Backspace in the middle of a hidden passphrase**
+  showed the rest of it in clear. It shows dots, like every other redraw.
+- **Terminal client code split up.** `otrv4+.py` goes from 9,555 lines to
+  about 6,300: I2P, the terminal input line, the full-screen panels, the
+  IRC fragment format, the data message's wire format, settings, logging
+  and the debug switches are each their own module
+  (`docs/DEVELOPMENT.md` lists them). The terminal's state is one object
+  instead of fifteen globals, and nothing is passed between modules
+  through Python's `builtins` any more. Nothing the clients do changes,
+  apart from the fixes above.
+- **Not changed, on purpose:** the Opus codec (a codec update is reviewed
+  on its own), `maturin` (the phone build depends on its exact behaviour),
+  and the desktop app's Kotlin (on hold, see rc.207). AndroidX and the
+  Android build plugin are left to the dependency-update pull requests,
+  which start once this reaches `main`.
+
+## Android 0.7.0-experimental.rc.207-untested — 2026-11-19 — on `dev`, superseded by rc.208
+
+The last build tested on devices is rc.194; rc.206, on `main`, is being
+tested now, and this one builds on it.
+
+- **"Not sent" has a Retry button.** A message the server refused (for
+  example while your account was muted) can be sent again with one tap,
+  on Android and desktop. Nothing is retried by itself: the button is
+  yours, it appears only on your own failed message, and only while the
+  conversation can send. A retry goes out as a new message, so the server
+  sees it as one.
+- **The server's conversation is read-only.** Announcements arrive in a
+  conversation named for your server; its message box is replaced by a
+  line saying replies cannot be sent there, instead of a box whose
+  messages went nowhere.
+- **Restrictions are known at sign-in.** On a server that offers it, the
+  app asks after sign-in whether your account is muted or its file
+  transfers are stopped, and your profile says so (with the end time when
+  there is one), instead of finding out from the first refused message. A
+  server that does not answer changes nothing.
+- **Build toolchain: Kotlin 2.4.21** in the Android app, for CVE-2026-53914
+  (the Kotlin Gradle plugin's build cache; it affected builds, not the app).
+  The desktop app stays on 2.0.21 for now: Kotlin 2.4 refuses the setting
+  its screens rely on to redraw, and changing how they redraw needs trying
+  on a desktop first.
+- **One unused Rust dependency removed** (`dashmap`, and the five crates
+  only it pulled in). Nothing used it; Rust 1.100 warns about it, and the
+  desktop installer refuses a build with warnings.
+- **Dependency updates are proposed automatically** (Dependabot, weekly, to
+  `dev`), and the repository passes the REUSE licence check, now run in CI.
+
+## Android 0.7.0-experimental.rc.206-untested — 2026-11-17 — on `main`, superseded by rc.207
 
 The last build tested on devices is rc.194, on `main`; this one has not
 been on a device. What the apps show when the server's administrator

@@ -396,6 +396,16 @@ class CallBridge:
             return CallState.IDLE
         return call_state_from_engine(getattr(session, "state", "IDLE"))
 
+    def any_active(self) -> bool:
+        """Whether any 1:1 call is past ringing and not yet over, read from
+        the live sessions as `state` is (OtrApp.call_up)."""
+        manager = self._manager
+        if manager is None:
+            return False
+        return any(self.state(peer) in (CallState.CONNECTING, CallState.KEY_CONFIRMING,
+                                        CallState.MEDIA_CONNECTING, CallState.ACTIVE)
+                   for peer in list(getattr(manager, "_calls", {}).keys()))
+
     def duration_seconds(self, peer: str) -> int:
         """How long this call has been ACTIVE, or 0.
 

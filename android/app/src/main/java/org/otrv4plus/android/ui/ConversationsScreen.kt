@@ -324,72 +324,39 @@ private fun AccountBanners(model: ChatViewModel) {
         }
     }
 
-    // Above the conversation list and below the connection state,
-    // because it is about this account rather than about any one
-    // conversation. Every pending request is rendered: a second asker
-    // hidden behind the first is a question the user never gets.
-    for (request in model.pendingSubscriptions) {
-        SubscriptionBanner(
-            request = request,
-            onAllow = { model.answerSubscription(request.peer, true) },
-            onDecline = { model.answerSubscription(request.peer, false) },
-            onIgnore = { model.dismissSubscription(request.peer) },
-            onRevoke = { model.removeContact(request.peer) },
-        )
-    }
-
-    // Secure-group invitations, each answered explicitly. Accepting
-    // joins the room and sends our key over OTRv4+; nothing is
-    // accepted without the user.
-    for (invite in model.groupInvites()) {
-        Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
-            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                Text(
-                    org.otrv4plus.android.chat.GroupText.invite(invite),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onTertiaryContainer,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { model.acceptGroupInvite(invite.room) }) {
-                        Text("Join")
-                    }
-                    TextButton(onClick = { model.declineGroupInvite(invite.room) }) {
-                        Text("Decline")
-                    }
-                }
-            }
+    // Questions waiting for the user -- contact requests, secure-group
+    // invitations, requests to join a room -- above the conversation list,
+    // ONE AT A TIME with a counter (owner, 2026-12-12: "1/10 so users can
+    // progress through each invite ... instead of multiple below each other
+    // taking up the screen"; AskPager). The counter says how many are
+    // waiting, so none hides behind another; each is still answered
+    // explicitly, and nothing is accepted without the user. Status banners
+    // stay outside it.
+    val asks: List<OtrEvent> =
+        model.pendingSubscriptions + model.groupInvites() + model.entryRequests()
+    if (asks.isNotEmpty()) {
+        var shown by rememberSaveable { mutableIntStateOf(0) }
+        val at = org.otrv4plus.android.chat.AskPager.at(shown, asks.size)
+        when (val ask = asks[at]) {
+            is OtrEvent.SubscriptionRequested -> SubscriptionBanner(
+                request = ask,
+                onAllow = { model.answerSubscription(ask.peer, true) },
+                onDecline = { model.answerSubscription(ask.peer, false) },
+                onIgnore = { model.dismissSubscription(ask.peer) },
+                onRevoke = { model.removeContact(ask.peer) },
+            )
+            is OtrEvent.GroupInvited -> GroupInviteBanner(model, ask)
+            is OtrEvent.GroupEntryRequested -> EntryRequestBanner(model, ask)
+            else -> Unit
         }
-    }
-
-    // "X asks to join" (owner, 2026-10-17: request entry instead of
-    // a room password). Invite sends the usual OTRv4+ invitation to
-    // the address they gave; Dismiss hides it.
-    for (request in model.entryRequests()) {
-        Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
-            Column(Modifier.fillMaxWidth().padding(12.dp)) {
-                Text(
-                    org.otrv4plus.android.chat.GroupText.entryRequest(
-                        request.requester, request.room),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-                Text(
-                    org.otrv4plus.android.chat.GroupText.ENTRY_REQUEST_NOTE,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = {
-                        model.answerEntryRequest(request.room, request.requester, true)
-                    }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_ACCEPT) }
-                    TextButton(onClick = {
-                        model.answerEntryRequest(request.room, request.requester, false)
-                    }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_DENY) }
-                    TextButton(onClick = {
-                        model.laterEntryRequest(request.room, request.requester)
-                    }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_LATER) }
-                }
-            }
+        if (asks.size > 1) {
+            AskPagerRow(
+                label = org.otrv4plus.android.chat.AskPager.label(at, asks.size),
+                atStart = at == 0,
+                atEnd = at == asks.size - 1,
+                onPrevious = { shown = org.otrv4plus.android.chat.AskPager.previous(at, asks.size) },
+                onNext = { shown = org.otrv4plus.android.chat.AskPager.next(at, asks.size) },
+            )
         }
     }
 
@@ -510,6 +477,85 @@ private fun NoticeBanner(text: String, onDismiss: () -> Unit) {
  * presence, not the ability to read anything: messages stay plaintext until a
  * DAKE runs, and the conversation screen is where that is said.
  */
+/** Secure-group invitation: accepting joins the room and sends our key over
+ *  OTRv4+; nothing is accepted without the user. */
+@Composable
+private fun GroupInviteBanner(model: ChatViewModel, invite: OtrEvent.GroupInvited) {
+    Surface(color = MaterialTheme.colorScheme.tertiaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text(
+                org.otrv4plus.android.chat.GroupText.invite(invite),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onTertiaryContainer,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { model.acceptGroupInvite(invite.room) }) {
+                    Text("Join")
+                }
+                TextButton(onClick = { model.declineGroupInvite(invite.room) }) {
+                    Text("Decline")
+                }
+            }
+        }
+    }
+}
+
+/** "X asks to join" (owner, 2026-10-17: request entry instead of a room
+ *  password). Invite sends the usual OTRv4+ invitation to the address they
+ *  gave; Later hides it. */
+@Composable
+private fun EntryRequestBanner(model: ChatViewModel, request: OtrEvent.GroupEntryRequested) {
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(12.dp)) {
+            Text(
+                org.otrv4plus.android.chat.GroupText.entryRequest(
+                    request.requester, request.room),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Text(
+                org.otrv4plus.android.chat.GroupText.ENTRY_REQUEST_NOTE,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = {
+                    model.answerEntryRequest(request.room, request.requester, true)
+                }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_ACCEPT) }
+                TextButton(onClick = {
+                    model.answerEntryRequest(request.room, request.requester, false)
+                }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_DENY) }
+                TextButton(onClick = {
+                    model.laterEntryRequest(request.room, request.requester)
+                }) { Text(org.otrv4plus.android.chat.GroupText.ENTRY_LATER) }
+            }
+        }
+    }
+}
+
+/** Under the one question shown: "2/10" and the way to the others. */
+@Composable
+private fun AskPagerRow(
+    label: String,
+    atStart: Boolean,
+    atEnd: Boolean,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onPrevious, enabled = !atStart) { Text("\u2039 Previous") }
+            Text(label, style = MaterialTheme.typography.labelMedium,
+                 color = MaterialTheme.colorScheme.onSurfaceVariant)
+            TextButton(onClick = onNext, enabled = !atEnd) { Text("Next \u203A") }
+        }
+    }
+}
+
 @Composable
 private fun SubscriptionBanner(
     request: OtrEvent.SubscriptionRequested,

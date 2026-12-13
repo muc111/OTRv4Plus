@@ -35,6 +35,7 @@ from source_of import voice_source  # noqa: E402
 from source_of import irc_and_engine_source, open_irc_and_engine  # noqa: E402,F401
 import ast
 import os
+import pathlib
 import secrets
 import sys
 
@@ -82,14 +83,12 @@ class TestTheLeakingMethodsAreGone:
         assert _public(kp) == {"encap_key", "spent", "zeroize"}
         assert len(bytes(kp.encap_key)) == 1568
 
-    def test_an_mldsa_handle_exposes_only_its_public_half(self):
-        h = core.MlDsa87KeyHandle()
-        assert _public(h) == {"public_bytes", "sign", "zeroize", "destroyed"}
-        sig = bytes(h.sign(b"m"))
-        assert core.mldsa87_verify(bytes(h.public_bytes), b"m", sig)
-        h.zeroize()
-        with pytest.raises(RuntimeError):
-            h.sign(b"m")
+    def test_no_long_term_ml_dsa_key_can_be_made_sealed_or_opened(self):
+        """Protocol v3 (rc.214) has no long-term ML-DSA key; rc.215 removed
+        the handle and the sealing functions that served it."""
+        for gone in ("MlDsa87KeyHandle", "seal_mldsa_identity_under",
+                     "unseal_mldsa_identity_under"):
+            assert not hasattr(core, gone), gone
 
 
 # ---------------------------------------------------------------------------
@@ -114,7 +113,7 @@ PRODUCTION = ["client/otrv4+.py", "client/otrv4plus_irc.py", "client/otrv4plus_v
 
 
 def _raw_calls(relpath):
-    src = open(os.path.join(ROOT, relpath), encoding="utf-8").read()
+    src = pathlib.Path(os.path.join(ROOT, relpath)).read_text(encoding="utf-8")
     tree = ast.parse(src)
     found = []
 
@@ -250,13 +249,13 @@ class TestTheRatchetRunsOnHandles:
         assert a._brace_key == bytes(tags["brace"])
 
     def test_the_dake_signing_key_is_a_handle(self):
+        """The only long-term key the handshake signs with (the ring
+        signature's, since v3 dropped ML-DSA) is a Rust handle."""
         otr = _engine()
-        auth = otr.MLDSA87Auth()
-        assert isinstance(auth._priv, core.MlDsa87KeyHandle)
-        sig = auth.sign(b"transcript")
-        assert otr.MLDSA87Auth.verify(auth.pub_bytes, b"transcript", sig)
-        auth.zeroize()
-        assert auth._priv is None
+        profile = otr.ClientProfile()
+        assert isinstance(profile.identity_key, core.Ed448KeyHandle)
+        assert isinstance(profile.prekey, core.X448KeyHandle)
+        assert not hasattr(otr, "MLDSA87Auth")
 
 
 class TestTheRatchetIsBuiltOnlyFromTheDake:
@@ -273,7 +272,7 @@ class TestTheRatchetIsBuiltOnlyFromTheDake:
     def test_no_production_code_constructs_a_ratchet_from_keys(self, relpath):
         if not os.path.exists(os.path.join(ROOT, relpath)):
             pytest.skip("%s not in this checkout" % relpath)
-        tree = ast.parse(open(os.path.join(ROOT, relpath), encoding="utf-8").read())
+        tree = ast.parse(pathlib.Path(os.path.join(ROOT, relpath)).read_text(encoding="utf-8"))
         made = [n.lineno for n in ast.walk(tree)
                 if isinstance(n, ast.Call)
                 and (getattr(n.func, "id", "") or getattr(n.func, "attr", ""))
@@ -298,7 +297,7 @@ class TestAtRestKeysAreReadByRustOnly:
     def test_no_python_opens_a_key_file(self, relpath):
         if not os.path.exists(os.path.join(ROOT, relpath)):
             pytest.skip("%s not in this checkout" % relpath)
-        tree = ast.parse(open(os.path.join(ROOT, relpath), encoding="utf-8").read())
+        tree = ast.parse(pathlib.Path(os.path.join(ROOT, relpath)).read_text(encoding="utf-8"))
         opened = []
         for n in ast.walk(tree):
             if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "open":
@@ -311,17 +310,19 @@ class TestAtRestKeysAreReadByRustOnly:
         store = core.SmpSecretStore(None)
         store.set("a@x", "a long passphrase")
         public = {n for n in dir(store) if not n.startswith("_")}
-        assert public == {"bind_into", "clear", "clear_memory", "has",
-                          "legacy_unreadable", "migrated", "peers",
+        # failures / note_result (rc.215): the auto-respond count, an int.
+        assert public == {"bind_into", "clear", "clear_memory", "failures", "has",
+                          "legacy_unreadable", "migrated", "note_result", "peers",
                           "persistent", "remove", "set"}, public
         assert "a long passphrase" not in repr(store)
+        assert store.failures("a@x") == 0 and store.note_result("a@x", False) == 1
         dek_api = {n for n in dir(core.FileDek) if not n.startswith("_")}
         assert dek_api == {"destroyed", "load_or_create", "open", "seal", "zeroize"}, dek_api
 
     def test_the_termux_dek_handle_has_no_raw_key(self):
         import otrv4plus_identity as I
         assert not hasattr(I._FileDekHandle, "raw_key_for_rust")
-        src = open(os.path.join(ROOT, "client", "otrv4plus_identity.py"), encoding="utf-8").read()
+        src = pathlib.Path(os.path.join(ROOT, "client", "otrv4plus_identity.py")).read_text(encoding="utf-8")
         assert "FileDek.load_or_create" in src
         assert "token_bytes(32)" not in src, "the DEK is generated in Python again"
 

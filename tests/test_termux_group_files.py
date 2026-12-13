@@ -27,6 +27,7 @@ pytest.importorskip("slixmpp")
 import otrv4plus_groups as OG  # noqa: E402
 import otrv4plus_xmpp as X  # noqa: E402
 from android_bridge.events import FileTransferChanged  # noqa: E402
+from source_of import client_source  # noqa: E402
 
 ROOM = "mls@conference.x.i2p"
 
@@ -109,7 +110,7 @@ class TestTheMetadataQuestion:
         assert chose == [] and gone == [1]
 
     def test_it_is_answered_before_any_other_y_n(self):
-        src = open(X.__file__, encoding="utf-8").read()
+        src = client_source()
         line = src.index("answer_metadata(line):")
         assert line < src.index("consent_for = self._pending_consent_peer()")
         assert line < src.index("groups.answer_prompt(line)")

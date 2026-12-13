@@ -47,18 +47,18 @@ from __future__ import annotations
 
 import otrv4plus_repo  # noqa: F401  (android_bridge importable from client/)
 import asyncio
+import otrv4plus_tasks as _tasks
 import os
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
-import otrv4plus_fragment as _fragment
 import otrv4plus_muc as _muc
 from android_bridge.events import (ErrorOccurred, FileTransferChanged,
                                    GroupChanged, GroupInvite, KeysPublished,
                                    RoomMessageReceived, SecurityState,
                                    security_state_from_level)
 from android_bridge.groups import (ROOM_PREFIX, SIGNAL_PREFIX, GroupError,
-                                   SecureGroups, is_group_signal, is_room_frame)
+                                   SecureGroups, is_group_signal)
 
 __all__ = ["TermuxGroups", "HELP", "is_group_signal", "ROOM_PREFIX",
            "SIGNAL_PREFIX"]
@@ -439,8 +439,9 @@ class TermuxGroups:
             self._activate(ev.peer, only_if_idle=True)
             self._sound("message")
         elif isinstance(ev, KeysPublished):
-            # Publish Group Keys was pressed and the keys are out: the apps
-            # remove the group's earlier messages. The terminal keeps none.
+            # Publish Group Keys was pressed in an app before rc.214 and the
+            # keys are out: the apps remove the group's earlier messages. The
+            # terminal keeps none.
             p("[group %s] %s published %s group keys; earlier messages are "
               "removed in the apps (this terminal keeps none)"
               % (ev.peer[:64], ev.by or "you", "their" if ev.by else "your"))
@@ -462,7 +463,9 @@ class TermuxGroups:
                               "verify_started", "verify_running", "verify_progress",
                               "verify_finished", "member_verify_failed",
                               "group_verified", "call_paused", "call_resumed",
-                              "replaced"):
+                              "replaced", "call_ringing_unverified", "verify_stale",
+                              "call_reconnecting", "call_reconnected",
+                              "call_connection_lost"):
                 p("[group %s] %s%s%s" % (ev.peer[:64], change, detail, epoch))
             if change == "joined":
                 self._flush_prejoin(ev.peer)
@@ -503,7 +506,7 @@ class TermuxGroups:
                     p("[group call %s] %s is calling: joining (you are both "
                       "verified). /pause to mute yourself, /hangup to leave."
                       % (ev.peer[:64], caller))
-                    asyncio.ensure_future(self._call(ev.peer, start=False))
+                    _tasks.spawn(self._call(ev.peer, start=False))
                 else:
                     # A bare y/n answers it (owner, 2026-10-14: "less typing").
                     self._ask("call", ev.peer)
@@ -516,6 +519,15 @@ class TermuxGroups:
                   "/pause again to talk" % ev.peer[:64])
             elif change == "call_resumed":
                 p("[group call %s] talking again" % ev.peer[:64])
+            elif change == "call_reconnecting":
+                p("[group call %s] connection to the server lost: reconnecting. "
+                  "The call stays up; it ends if nothing comes back within %d s."
+                  % (ev.peer[:64], int(getattr(self._calls, "RECONNECT_GRACE", 120))))
+            elif change == "call_reconnected":
+                p("[group call %s] reconnected: back in the call" % ev.peer[:64])
+            elif change == "call_connection_lost":
+                p("[group call %s] the connection did not come back and nobody "
+                  "could be heard: the call ended" % ev.peer[:64])
             elif change == "verify_started":
                 if (ev.detail or "") != self.groups.account:
                     self._ask("verify", ev.peer)
@@ -553,6 +565,14 @@ class TermuxGroups:
             elif change == "call_refused_unverified":
                 p("[group call %s] %s tried to join but is not SMP-verified by "
                   "you: not in your call" % (ev.peer[:64], (ev.detail or "")[:96]))
+            elif change == "call_ringing_unverified":
+                p("[group call %s] %s is calling, but is not verified by you: you "
+                  "cannot join until the group is verified (/group verify)"
+                  % (ev.peer[:64], (ev.detail or "")[:96]))
+            elif change == "verify_stale":
+                p("[group %s] %s's key changed (invited again or a new device) "
+                  "while being verified: not verified -- verify again"
+                  % (ev.peer[:64], (ev.detail or "")[:96]))
             elif change == "idle_removed":
                 p("[group %s] removed after 72 hours without a key update "
                   "(device away): %s. Re-invite them over OTRv4+ "
@@ -736,6 +756,13 @@ class TermuxGroups:
                 emit=self._on_event, clock=self._clock)
         return self._calls
 
+    def connection_lost(self) -> None:
+        """Our stream to the server dropped: a group call says it is
+        reconnecting and is joined again when its room is
+        (GroupCalls.connection_lost, room_back)."""
+        if self._calls is not None:
+            self._calls.connection_lost()
+
     async def _call(self, room: str, *, start: bool) -> None:
         # Terminal-only (microphone, speaker, its own SAM session); loaded by
         # name so the APK, which ships this module but has no terminal
@@ -747,6 +774,18 @@ class TermuxGroups:
             self._print("[group call] this group has more than %d members: "
                         "large groups are text only" % calls.MAX_PARTICIPANTS)
             return
+        active = calls.active()
+        if active is not None and active != room:
+            try:
+                # A call up in another group that nobody reaches ends first,
+                # and its media with it: a session announced in one group is
+                # never carried into another's call, nor its audio started
+                # twice (GroupCalls.make_room_for).
+                calls.make_room_for(room, start=start)
+            except ValueError:
+                pass                # someone is in it: the start/join says so
+            if calls.active() is None:
+                self._close_media()
         if self._media is None:
             self._print("[group call] building an I2P datagram tunnel "
                         "(this can take a minute)...")
@@ -776,6 +815,12 @@ class TermuxGroups:
                 "no_call": "nobody is calling in that group",
                 "group_too_large": "large groups are text only (calls take at "
                                    "most %d members)" % calls.MAX_PARTICIPANTS,
+                "call_ringing": "a call is already ringing in this group: "
+                                "/group answer it instead",
+                "caller_not_verified": "the caller is not SMP-verified by you: "
+                                       "verify the group first (/group verify)",
+                "call_keys_unavailable": "the call's keys could not be made for "
+                                         "this epoch; call again",
             }.get(str(exc), str(exc)))
             return
         try:
@@ -806,12 +851,22 @@ class TermuxGroups:
             self._calls.tick()
         except Exception:
             pass
-        if was is not None and self._calls.active() is None:
-            # Ended underneath us: the group is no longer on this device
-            # (GroupCalls.tick). Microphone and speaker go with it.
-            self._print("[group call] the call ended: %s is no longer on this "
-                        "device (deleted, left or removed)." % was[:64])
-            self._hangup()
+        if self._calls.active() is None and (
+                was is not None or getattr(self._media, "audio_running", False)):
+            # Ended underneath us -- in this tick or between two: its group
+            # no longer on this device, nobody left in it, or a newer call in
+            # the group took its place (GroupCalls). Microphone and speaker go
+            # with it. A newer call's ring stays, to be answered.
+            room = was or ""
+            newer = [r for r in self._calls.ringing() if not room or r["room"] == room]
+            if newer:
+                self._print("[group call] the call ended; a newer call in the group "
+                            "is ringing: /group answer %s" % newer[0]["room"].split("@", 1)[0])
+                self._close_media()
+            else:
+                self._print("[group call] the call ended (its group is gone, "
+                            "nobody else is in it, or the connection was lost).")
+                self._hangup()
             return
         self._warn_mic_silent()
         if self._media is not None:
@@ -903,6 +958,16 @@ class TermuxGroups:
             self._print("[group call] you are not in a group call")
             return
         self._calls.pause()
+
+    def _close_media(self) -> None:
+        """The microphone, speaker and I2P session, without touching the
+        calls (a ring may be waiting to be answered)."""
+        if self._media is not None:
+            self._media.close()
+            self._media = None
+        if self._call_tick is not None:
+            self._call_tick.cancel()
+            self._call_tick = None
 
     def _hangup(self) -> None:
         calls = self._calls
@@ -1061,7 +1126,7 @@ class TermuxGroups:
         loop = getattr(self.host, "loop", None)
         if loop is None:
             return
-        loop.call_later(delay, lambda: asyncio.ensure_future(
+        loop.call_later(delay, lambda: _tasks.spawn(
             self._rejoin_one(room, attempt)))
 
     def on_room_rejected(self, room: str, condition: str = "") -> bool:
@@ -1399,11 +1464,11 @@ class TermuxGroups:
             else:
                 self.files.decline(self._prompt_file)
         elif kind == "invite":
-            asyncio.ensure_future(self.command(
+            _tasks.spawn(self.command(
                 "%s %s" % ("accept" if yes else "decline", room)))
         elif kind == "call":
             if yes:
-                asyncio.ensure_future(self._call(room, start=False))
+                _tasks.spawn(self._call(room, start=False))
             else:
                 self._print("[group call %s] not joining; /group answer %s "
                             "while it still rings" % (room[:64], room[:64]))

@@ -37,7 +37,7 @@ android {
         // devices. Left at 26, with the biometric path feature-detected.
         minSdk = 26
         targetSdk = 35
-        versionCode = 207
+        versionCode = 218
         // rc.3 -> rc.4: capability-gated automatic OTRv4+ (XEP-0030/0115,
         // per resource), one People list with server discovery where
         // Prosody offers it, file phases/ETA/three-way metadata choice and
@@ -94,7 +94,7 @@ android {
         // "untested" (owner, 2026-10-30): main holds the build tested on
         // phones and a laptop -- rc.194 since 2026-11-10 -- and every build
         // after it says "-untested" until it is tested too.
-        versionName = "0.7.0-experimental.rc.206-untested+core.$rustCoreVersion"
+        versionName = "0.7.0-experimental.rc.217-untested+core.$rustCoreVersion"
 
         // Which build this is, surfaced in the diagnostic report.
         //
@@ -113,10 +113,11 @@ android {
 
         ndk {
             // arm64-v8a is the production target. x86_64 is kept for emulator
-            // work. armeabi-v7a is deliberately NOT enabled yet: the Rust core
-            // pins pqcrypto-mlkem/mldsa to the portable C reference to avoid
-            // SIGILL on some aarch64 NEON paths, and the 32-bit build has never
-            // been exercised. Adding it is a Phase 3 task with its own testing.
+            // work. armeabi-v7a is deliberately NOT enabled yet: the 32-bit
+            // build has never been exercised. (The earlier reason, a pin of
+            // the PQClean C code against SIGILL on some NEON paths, left with
+            // that code in v10.32.) Adding it is a Phase 3 task with its own
+            // testing.
             abiFilters += listOf("arm64-v8a", "x86_64")
         }
     }
@@ -138,8 +139,8 @@ android {
     // tens of megabytes per install, which matters and is recoverable later.
     // abiFilters is the guard that keeps armeabi-v7a out of a build, and the
     // reason for that guard is in the block below: the 32-bit build has never
-    // been exercised and the pqcrypto pin exists to avoid SIGILL. Trading a
-    // safety property for an install-size win is the wrong way round.
+    // been exercised. Trading a safety property for an install-size win is
+    // the wrong way round.
     //
     // Revisit in Phase 3, when armeabi-v7a is decided either way: at that
     // point the ABI set is settled and splits can express it alone.
@@ -200,9 +201,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
 
     packaging {
         // WHAT THIS DOES NOT DO: remove anyone's attribution.
@@ -258,6 +256,14 @@ android {
                 all { it.testLogging { exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL } }
             }
         }
+    }
+}
+
+// Kotlin 2.2 made `android { kotlinOptions { } }` an error; this is its
+// replacement, with the same target as compileOptions above.
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 
@@ -380,7 +386,8 @@ chaquopy {
         // from Rust/ for this ABI:
         //     maturin build --release --target aarch64-linux-android
         // and placed where staticProxy/pip can see it. Building it needs the
-        // Android NDK, because pqcrypto-mlkem/mldsa compile C reference code.
+        // Android NDK: it links with the NDK's toolchain, and the APK's Opus
+        // codec (feature android-opus, opusic-sys) compiles libopus, in C.
     }
 
     sourceSets {
@@ -429,6 +436,25 @@ val syncPythonSources by tasks.registering(Copy::class) {
             //   print(sorted(seen))
             //   EOF
             "otrv4plus_address.py",
+            // I2P: SAM client and short-name aliases, split out of otrv4+.py.
+            "otrv4plus_i2p.py",
+            // Untrusted text on the terminal (both clients).
+            "otrv4plus_sanitise.py",
+            // The raw-mode terminal: input line, prompt, scrollback.
+            "otrv4plus_tty.py",
+            // The full-screen UI: tabs, panels, pager.
+            "otrv4plus_panels.py",
+            // The terminal clients' debug switches.
+            "otrv4plus_debug.py",
+            // The IRC fragment format (imported by otrv4+.py).
+            "otrv4plus_irc_fragment.py",
+            // Settings, and the log and protocol trace.
+            "otrv4plus_config.py",
+            "otrv4plus_logging.py",
+            // The data message's wire format and TLV handlers.
+            "otrv4plus_wire.py",
+            // Background tasks that are kept alive until they finish.
+            "otrv4plus_tasks.py",
             "otrv4plus_admin.py",
             // N1: the process-wide egress rule (sys.addaudithook), imported
             // by android_bridge.connection at module scope.
@@ -454,6 +480,8 @@ val syncPythonSources by tasks.registering(Copy::class) {
             "otrv4plus_xmpp_trust.py",
             "otrv4plus_xmpp_trade.py",
             "otrv4plus_xmpp_files.py",
+            "otrv4plus_xmpp_commands.py",
+            "otrv4plus_xmpp_contacts.py",
             "otrv4plus_host.py",
             "otrv4plus_tunnels.py",
             "otrv4plus_xmpp_presence.py",
@@ -562,7 +590,19 @@ val syncPythonSources by tasks.registering(Copy::class) {
     // Never package the TUI, the IRC client or the WeeChat plugin. (The
     // test-only SMP shim, which re-implements the SMP KDF in pure Python,
     // lives in tests/, which is never copied.)
-    exclude("otrv4plus_tui.py", "otrv4plus_irc.py", "otrv4plus_irc_*.py", "weechat_otrv4plus.py")
+    //
+    // The IRC client's modules BY NAME, never `otrv4plus_irc_*.py`. An
+    // exclude here overrides the include list above, and that glob also
+    // matched otrv4plus_irc_fragment.py, which otrv4+.py imports at module
+    // scope: rc.217 left it out and could not start ("cannot import
+    // otrv4plus_irc_fragment", engine initialized: false).
+    // tests/test_apk_python_sources.py fails if an exclude matches anything
+    // the include list ships.
+    exclude(
+        "otrv4plus_tui.py", "weechat_otrv4plus.py",
+        "otrv4plus_irc.py", "otrv4plus_irc_net.py", "otrv4plus_irc_pacing.py",
+        "otrv4plus_irc_protocol.py", "otrv4plus_irc_ui.py", "otrv4plus_irc_util.py",
+    )
 }
 
 tasks.named("preBuild") { dependsOn(syncPythonSources) }
@@ -913,12 +953,12 @@ dependencies {
     // nothing from Android, so its tests run as plain JVM unit tests.
     testImplementation("org.jetbrains.kotlin:kotlin-test")
     testImplementation("org.jetbrains.kotlin:kotlin-test-junit")
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     if (renderScreens) {
         // Robolectric draws the real Compose screens on the JVM; ui-test
         // captures them. Test-only, and only with -Pscreens: the shipped
         // runtime classpaths (and the licence guard over them) are unchanged.
-        testImplementation("org.robolectric:robolectric:4.14.1")
+        testImplementation("org.robolectric:robolectric:4.18.1")
         testImplementation(composeBom)
         testImplementation("androidx.compose.ui:ui-test-junit4")
         debugImplementation("androidx.compose.ui:ui-test-manifest")

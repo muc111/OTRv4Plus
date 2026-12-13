@@ -17,6 +17,7 @@ import ast
 import hashlib
 import inspect
 import os
+import pathlib
 import sys
 import tempfile
 import time
@@ -44,8 +45,8 @@ class Wire:
 
     Deliberately NOT the XMPP client: the engine takes its pump as a
     parameter, and proving that means driving it with something that is not
-    XMPP.  If this test ever needs slixmpp, the transport independence the
-    module claims has been lost.
+    XMPP.  If this test ever needs slixmpp, the engine has started to depend
+    on what carries its messages.
     """
 
     def __init__(self):
@@ -133,14 +134,14 @@ class TestAWholeTransfer:
         landed = os.listdir(ft.state_dir())
         landed = [f for f in landed if not f.startswith(".")]
         assert landed == ["video.mp4"]
-        got = open(os.path.join(ft.state_dir(), "video.mp4"), "rb").read()
+        got = pathlib.Path(os.path.join(ft.state_dir(), "video.mp4")).read_bytes()
         assert got == blob
         assert hashlib.sha256(got).digest() == hashlib.sha256(blob).digest()
 
     @pytest.mark.parametrize("size", [0, 1, 100, 20_000, 200_000])
     def test_sizes_from_empty_to_multi_chunk(self, wired, size):
         _incoming, blob = _run(wired, size)
-        got = open(os.path.join(ft.state_dir(), "video.mp4"), "rb").read()
+        got = pathlib.Path(os.path.join(ft.state_dir(), "video.mp4")).read_bytes()
         assert got == blob
 
     def test_the_offer_reaches_the_peer_before_any_data(self, wired):
@@ -503,7 +504,7 @@ class TestTheFeatureIsXmppOnly:
             path = os.path.join(ROOT, "client", name)
             if os.path.islink(path):
                 continue
-            if "otrv4plus_filetransfer" in open(path, encoding="utf-8").read():
+            if "otrv4plus_filetransfer" in pathlib.Path(path).read_text(encoding="utf-8"):
                 importers.append(name)
         # The XMPP client is otrv4plus_xmpp.py and the otrv4plus_xmpp_*.py
         # modules its class is mixed from; nothing else may touch it.
@@ -524,14 +525,22 @@ class TestTheFeatureIsXmppOnly:
 # --------------------------------------------------------------------------
 
 class BulkTransport(ft.ChunkTransport):
-    """A second transport, standing in for the future torrent/SAM one.
+    """A transport that carries chunks OUTSIDE the OTR channel.  For engine
+    isolation tests only: this is NOT a valid application-level flow, and it
+    violates SPEC §9A.6.
 
-    Control still goes over the OTR-shaped channel.  Chunks bypass it
-    entirely: raw sealed bytes are handed straight to the peer's
-    `deliver_chunk`, with no base64, no control framing and no size limit
-    inherited from a stanza.  That is exactly the shape a bulk transport
-    takes, and the point of these tests is that the engine above it does not
-    change at all.
+    SPEC §9A.6 requires every file-transfer message, chunks included, to
+    travel inside the OTR channel as a double-ratchet data message and over no
+    other path.  This transport breaks that on purpose: control still goes
+    over the OTR-shaped channel, but chunks are handed straight to the peer's
+    `deliver_chunk` as raw sealed bytes, with no ratchet, no base64, no control
+    framing and no stanza limit.  No client may carry chunks this way; the
+    conforming transport is `OtrChunkTransport` (client/otrv4plus_filetransfer.py).
+
+    Its one use is to isolate the engine: a file that arrives intact over a
+    path sharing nothing with the OTR one shows that the FileKey, the format,
+    the hashes and the receiver's checks do not depend on how chunks are
+    framed.  It is not a design for a second transport.
     """
 
     chunk_bytes = 64 * 1024          # the format maximum, not a stanza limit
@@ -560,11 +569,15 @@ class BulkTransport(ft.ChunkTransport):
 
 
 class TestTheEngineIsTransportIndependent:
-    """The seam the torrent phase depends on.
+    """Engine isolation: the file-transfer engine does not depend on how its
+    chunks are framed.  Not an application-level flow.
 
-    If these pass, swapping the transport is a transport change and nothing
-    else -- the FileKey, the format, the hashes, the filename handling, the
-    temporary-file lifecycle and the atomic commit are all above the line.
+    The tests that use the `bulk` fixture drive the engine through
+    `BulkTransport`, which carries chunks outside the OTR channel and so
+    violates SPEC §9A.6; no client may do that.  They show only that the
+    FileKey, the format, the hashes, the filename handling, the
+    temporary-file lifecycle and the atomic commit sit above the transport
+    and are unchanged by it.
     """
 
     @pytest.fixture
@@ -584,7 +597,8 @@ class TestTheEngineIsTransportIndependent:
 
     def test_a_bulk_transport_delivers_the_same_file(self, bulk):
         """The whole lifecycle over a transport that shares no framing with
-        the OTR one."""
+        the OTR one (`BulkTransport`: engine isolation only; it violates SPEC
+        §9A.6, so this is not an application flow)."""
         wire, a_ratchet, b_ratchet = bulk
         path, blob = _source_file(200_000, "clip.bin")
         transfer = wire.alice.offer_file("bob", path, a_ratchet)
@@ -592,7 +606,7 @@ class TestTheEngineIsTransportIndependent:
         # accept() sends ACCEPT, which the sender answers by pumping.  No
         # manual pump: this is the real sequence.
         wire.bob.accept(incoming.offer.transfer_id, b_ratchet)
-        got = open(os.path.join(ft.state_dir(), "clip.bin"), "rb").read()
+        got = pathlib.Path(os.path.join(ft.state_dir(), "clip.bin")).read_bytes()
         assert got == blob
         assert hashlib.sha256(got).digest() == hashlib.sha256(blob).digest()
 
@@ -610,10 +624,10 @@ class TestTheEngineIsTransportIndependent:
             % sender.control_frames)
 
     def test_the_transport_chooses_the_chunk_size(self, bulk):
-        """A bulk transport can use the full format chunk; the OTR one
-        cannot.  The size is a transport parameter, never a cryptographic
-        one, so the same file produces different chunk counts and identical
-        bytes."""
+        """The chunk size is a parameter of the framing, never a
+        cryptographic one: the non-conforming `BulkTransport` uses the
+        format's 64 KiB maximum and the OTR transport 16 KiB, so the same file
+        produces different chunk counts and identical bytes."""
         wire, a_ratchet, _b = bulk
         path, _ = _source_file(200_000)
         transfer = wire.alice.offer_file("bob", path, a_ratchet)

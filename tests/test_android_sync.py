@@ -38,7 +38,9 @@ class FakeStanza:
 
     def send(self, timeout=None):
         self.client.sent.append(self.xml)
-        if self.xml.tag.endswith("iq"):
+        # A get or set waits for the server's answer. A reply (result or
+        # error) does not: slixmpp sends it at once and nothing awaits it.
+        if self.xml.tag.endswith("iq") and self.xml.get("type") in ("get", "set"):
             return self.client.answer(self.xml)
         return None
 

@@ -11,12 +11,14 @@ was never called, and could not have been: it verified over the raw
 transcript while every deployed client signs KDF_1(0x05, DAKE1 || DAKE2).
 
 Now Rust signs and verifies over that Auth-I message, from the transcript it
-recorded itself. These tests pin three things:
+recorded itself. Since protocol v3 (rc.214) DAKE3 is the type byte and the
+ring signature alone: v2's ML-DSA-87 flag and signature are gone, and a
+DAKE3 carrying them is refused. These tests pin three things:
 
-  * WIRE COMPATIBILITY, both ways, with a peer still running the old code:
-    a DAKE3 signed the old way verifies here, and a DAKE3 from here verifies
-    the old way (`tests/fixtures/dake_recorded_v1.json` is also checked in
-    Rust, `dake::dake3_tests`).
+  * THE RING SIGNATURE IS THE ONE EVERY BUILD MAKES: one signed in Python
+    over the Auth-I message verifies here, and one from here verifies with
+    `py_ring_verify` (`tests/fixtures/dake_recorded_v1.json`, recorded from
+    a v2 build, is checked in Rust, `dake::dake3_tests`).
   * AUTHORITY: the Rust state machine, not a Python mirror, reaches
     ESTABLISHED, and refuses what it must.
   * NO PYTHON DAKE3 CRYPTO in production source.
@@ -64,31 +66,29 @@ def _auth_i(d1, d2):
 
 
 class TestWireCompatibility:
-    def test_an_old_style_dake3_is_accepted(self):
-        """A pre-R1 initiator (e.g. an older Termux build) signs in Python
-        over KDF_1(0x05, DAKE1||DAKE2) with its handle. This responder,
-        verifying in Rust, must accept it."""
+    def test_a_ring_signature_made_in_python_is_accepted(self):
+        """A ring signature over KDF_1(0x05, DAKE1||DAKE2), made with the
+        identity handle outside the DAKE engine, is the DAKE3 Rust expects."""
         a, b, d1, d2 = _pair()
         msg = _auth_i(d1, d2)
         ident = a.client_profile.identity_key
         sigma = RingSignature.sign(ident, bytes(a.client_profile.identity_pub_bytes),
                                    bytes(b.client_profile.identity_pub_bytes), msg)
-        raw = bytes([0x37]) + sigma + b"\x01" + a._mldsa_auth.sign(msg)
+        raw = bytes([0x37]) + sigma
         assert b.process_dake3(_wire(raw))
         assert b.state == DAKEState.ESTABLISHED
         assert b._rust.get_phase() == "ESTABLISHED"
 
-    def test_a_new_dake3_verifies_the_old_way(self):
-        """An older responder verifies with py_ring_verify and ML-DSA over the
-        same Auth-I message. What Rust signs now must pass that."""
+    def test_a_new_dake3_is_the_ring_signature_alone(self):
+        """What Rust sends passes py_ring_verify over the same Auth-I
+        message, and nothing follows it: no long-term signature (v3)."""
         a, b, d1, d2 = _pair()
         raw = _raw(a.generate_dake3())
         msg = _auth_i(d1, d2)
-        assert raw[0] == 0x37 and raw[229] == 0x01 and len(raw) == 1 + 228 + 1 + 4627
+        assert raw[0] == 0x37 and len(raw) == 1 + 228
         assert otrv4_core.py_ring_verify(bytes(a.client_profile.identity_pub_bytes),
                                          bytes(b.client_profile.identity_pub_bytes),
                                          msg, raw[1:229])
-        assert otrv4_core.mldsa87_verify(a._mldsa_auth.pub_bytes, msg, raw[230:])
 
 
 class TestRustDecides:
@@ -99,15 +99,17 @@ class TestRustDecides:
         assert b._rust.get_phase() == "ESTABLISHED"
         assert b.state == DAKEState.ESTABLISHED
 
-    def test_a_stripped_ml_dsa_signature_is_refused(self):
+    @pytest.mark.parametrize("tail", [b"\x00", b"\x01" + bytes(4627)])
+    def test_a_v2_shaped_dake3_is_refused(self, tail):
+        """v2 followed the ring signature with an ML-DSA flag (and, when 1,
+        a signature). v3 takes the ring signature alone, exactly."""
         a, b, _, _ = _pair()
         raw = _raw(a.generate_dake3())
-        stripped = raw[:229] + b"\x00"
-        assert not b.process_dake3(_wire(stripped))
+        assert not b.process_dake3(_wire(raw + tail))
         assert b.state == DAKEState.FAILED
         assert b._rust.get_phase() != "ESTABLISHED"
 
-    @pytest.mark.parametrize("pos", [1, 200, 231, -1])
+    @pytest.mark.parametrize("pos", [1, 200, 228, -1])
     def test_a_tampered_dake3_is_refused(self, pos):
         a, b, _, _ = _pair()
         raw = bytearray(_raw(a.generate_dake3()))

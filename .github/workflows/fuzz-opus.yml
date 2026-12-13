@@ -1,0 +1,112 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+#
+# Nightly fuzzing of the Opus DECODER the Android app ships (fuzz/: target
+# `opus_decode` over Rust/opus-codec and libopus). See fuzz/README.md.
+#
+# WHEN IT RUNS: every night, and on demand. Never on a push or a pull
+# request, so it can never hold up a merge. A scheduled or dispatched
+# workflow only runs from the default branch, so this one starts once it is
+# on `main`; it then fuzzes `dev`, where code changes first.
+#
+# WHY NOT fuzz.yml: that workflow is the core's harnesses, and its tests
+# (tests/test_rust_ci_triggers.py) hold it to one weekly schedule and jobs of
+# an hour at most. This job is nightly and fuzzes for an hour on its own.
+#
+# WHAT IT KEEPS: the corpus, from one night to the next (a cache: it is
+# restored before the run and saved after it, whatever the result); a
+# crash's reproducer, as an artifact; and a failure opens an issue (or adds
+# to the open one).
+#
+# What a green run means: an hour of libFuzzer found nothing. Not that the
+# decoder is free of bugs.
+name: Fuzz the Opus decoder
+
+on:
+  schedule:
+    - cron: "23 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  opus_decode:
+    name: opus_decode, one hour
+    runs-on: ubuntu-latest
+    # An hour of fuzzing, plus installing cargo-fuzz (cached) and building
+    # libopus with the sanitizer.
+    timeout-minutes: 80
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The schedule fuzzes `dev`; a manual run, the branch it was
+          # started on.
+          ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
+      - uses: dtolnay/rust-toolchain@nightly
+      # The same cargo-fuzz as the core's fuzzing (fuzz.yml), and its cache.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-fuzz
+          key: cargo-fuzz-0.13.2
+      - name: Install cargo-fuzz 0.13.2
+        run: command -v cargo-fuzz || cargo install cargo-fuzz --locked --version 0.13.2
+      - name: Restore the corpus
+        uses: actions/cache/restore@v4
+        with:
+          path: fuzz/corpus/opus_decode
+          key: opus-decode-corpus-${{ github.run_id }}
+          restore-keys: opus-decode-corpus-
+      - name: Fuzz for an hour
+        # libopus is C, built by opusic-sys through CMake. cargo-fuzz
+        # instruments the Rust code only; these flags give the C code the
+        # same coverage feedback and AddressSanitizer, so the fuzzer is
+        # guided inside the decoder and a memory error there stops the run.
+        env:
+          CC: clang
+          CFLAGS: -fsanitize=fuzzer-no-link,address
+        run: |
+          mkdir -p fuzz/corpus/opus_decode
+          cargo +nightly fuzz run --fuzz-dir fuzz opus_decode \
+            fuzz/corpus/opus_decode fuzz/seeds/opus_decode \
+            -- -max_total_time=3600 -max_len=16384 -rss_limit_mb=4096 \
+            -print_final_stats=1
+      - name: Save the corpus
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: fuzz/corpus/opus_decode
+          key: opus-decode-corpus-${{ github.run_id }}
+      - name: Keep the reproducer
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: opus-decode-crash-${{ github.run_id }}
+          path: fuzz/artifacts/opus_decode/
+          if-no-files-found: ignore
+      - name: Open an issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ARTIFACT: opus-decode-crash-${{ github.run_id }}
+        run: |
+          title="Nightly fuzzing: opus_decode failed"
+          body="The nightly run of fuzz/opus_decode failed: $RUN_URL
+          The reproducer, if the run got that far, is the artifact $ARTIFACT.
+          Replay it with: cargo +nightly fuzz run --fuzz-dir fuzz opus_decode <file>
+          (CC=clang CFLAGS=-fsanitize=fuzzer-no-link,address, as the job sets)."
+          open=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open \
+            --search "\"$title\" in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "$body"
+          fi

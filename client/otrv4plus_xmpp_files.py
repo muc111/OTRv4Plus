@@ -8,6 +8,7 @@ keys are otrv4plus_filetransfer.py; this is the `/sendfile`, `/voice` and
 the quick y/n answers files and calls share."""
 import otrv4plus_repo  # noqa: F401  (android_bridge importable from client/)
 import asyncio
+import otrv4plus_tasks as _tasks
 import os
 import time
 
@@ -50,10 +51,23 @@ class FilesMixin:
         a transfer.  If OTR is unavailable the frame is dropped rather than
         downgraded.
 
-        This is the ONLY thing tying the transfer engine to XMPP.  Replacing
-        it with a SAM-stream writer is the whole of a future transport swap.
+        This is the ONLY thing tying the transfer engine to XMPP.  Chunks go
+        through it too: SPEC §9A.6 says bulk MUST travel inside the OTR
+        channel, so a writer that sent them anywhere else would not conform.
+
+        Only into an ENCRYPTED session, checked first, as group setup does:
+        with no session `handle_outgoing_message` starts a handshake and
+        returns its DAKE1, so a signal sent then was reported as sent while
+        only a handshake went (audit 2026-12-01, finding 4). The real engine
+        always has `has_encrypted_session`; a stand-in without it keeps the
+        old path.
         """
         body = FILE_PREFIX + verb + ((":" + payload) if payload else "")
+        has = getattr(self.otr, "has_encrypted_session", None)
+        if callable(has) and not has(peer):
+            print("[file] dropped — no encrypted OTR session (file transfer "
+                  "is never sent in the clear)")
+            return False
         try:
             frame, should_send = self.otr.handle_outgoing_message(peer, body)
         except Exception as exc:
@@ -108,7 +122,7 @@ class FilesMixin:
                 sent = max(1, self._file_fragments_sent)
                 await asyncio.sleep(sent / _FILE_FRAGMENTS_PER_SEC)
 
-        asyncio.ensure_future(_run())
+        _tasks.spawn(_run())
 
     def _file_peer_verified(self, peer: str) -> bool:
         """File transfer requires the same cryptographic gate voice does.
@@ -205,13 +219,13 @@ class FilesMixin:
                         pass
 
             def go(strip: bool):
-                asyncio.ensure_future(self._offer_file(
+                _tasks.spawn(self._offer_file(
                     peer, chosen, strip, group=group, picked=not path,
                     discard=discard))
 
             self.confirm_metadata(chosen, go, on_cancel=discard)
 
-        asyncio.ensure_future(_run())
+        _tasks.spawn(_run())
 
     def _cmd_voice(self, peer, args: str) -> None:
         """/voice [synthetic|natural] -- record (synthetic by default); /voice again (or
@@ -312,7 +326,7 @@ class FilesMixin:
                 except OSError:
                     pass
 
-            asyncio.ensure_future(self._offer_file(
+            _tasks.spawn(self._offer_file(
                 peer, path, False, group=group, picked=False, discard=discard))
         else:
             print("usage: /voice [synthetic|natural] | stop | play | send | cancel")
@@ -483,7 +497,7 @@ class FilesMixin:
             "call",
             on_yes=lambda: (None if self._voice_blocked_by_tofu(peer) else
                             asyncio.ensure_future(vm.answer_call(peer))),
-            on_no=lambda: asyncio.ensure_future(vm.reject_call(peer)),
+            on_no=lambda: _tasks.spawn(vm.reject_call(peer)),
             still_open=still_open)
 
     # -- viewing and playing received files -----------------------------------

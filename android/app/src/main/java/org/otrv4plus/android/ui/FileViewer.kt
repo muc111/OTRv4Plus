@@ -6,7 +6,6 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.media.MediaPlayer
 import android.widget.MediaController
 import android.widget.VideoView
@@ -129,7 +128,7 @@ fun FileViewerDialog(
         val k = kind
         if (plain != null && k != null) {
             facts = withContext(Dispatchers.IO) {
-                runCatching { readViewerFacts(plain, name, k, pdfFindings) }
+                runCatching { readViewerFacts(plain, name, k, pdfFindings, pictureSize(context, plain, k)) }
                     .getOrDefault(ViewerFacts(emptyList(), null))
             }
         }
@@ -233,22 +232,22 @@ fun FileViewerDialog(
     }
 }
 
+/** A picture's size from its header, read in ImageDecodeService (isolated). */
+private suspend fun pictureSize(context: Context, path: String, kind: SafeView.Kind): Pair<Int, Int>? =
+    if (kind != SafeView.Kind.IMAGE) null
+    else IsolatedImage(context.applicationContext).use { it.bounds(File(path)) }
+
 @Composable
 private fun ImageBody(path: String) {
+    val context = LocalContext.current
+    // Decoded in ImageDecodeService's isolated process, never in this one.
+    val decoder = remember(path) { IsolatedImage(context.applicationContext) }
+    DisposableEffect(decoder) { onDispose { decoder.close() } }
     var bitmap by remember(path) { mutableStateOf<Bitmap?>(null) }
     var failed by remember(path) { mutableStateOf(false) }
     LaunchedEffect(path) {
         bitmap = withContext(Dispatchers.IO) {
-            runCatching {
-                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                BitmapFactory.decodeFile(path, bounds)
-                var sample = 1
-                while (bounds.outWidth / sample > SafeView.IMAGE_MAX_SIDE ||
-                       bounds.outHeight / sample > SafeView.IMAGE_MAX_SIDE) sample *= 2
-                BitmapFactory.decodeFile(path, BitmapFactory.Options().apply {
-                    inSampleSize = sample
-                })
-            }.getOrNull()
+            decoder.decodeFile(File(path), SafeView.IMAGE_MAX_SIDE)
         }
         failed = bitmap == null
     }

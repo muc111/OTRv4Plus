@@ -18,7 +18,7 @@ records: they describe the code as it was when they were written.
 - [VOICE_NOTES.md](VOICE_NOTES.md): voice notes and the synthetic voice
 - [VOICE_MASK_CALLS.md](VOICE_MASK_CALLS.md): the "Mask my voice" button in calls
 - [TRADE.md](TRADE.md): the Monero courier
-- [FEATURES.md](FEATURES.md), [ROADMAP.md](ROADMAP.md), [WHY.md](WHY.md)
+- [FEATURES.md](FEATURES.md), [ROADMAP.md](ROADMAP.md), [WHY.md](WHY.md), [HISTORY.md](HISTORY.md)
 
 ## Android
 
@@ -46,6 +46,7 @@ records: they describe the code as it was when they were written.
 - [PQC_DECISIONS.md](PQC_DECISIONS.md): post-quantum choices for the deniability work, with rationale
 - [AUDIT_2026-11.md](AUDIT_2026-11.md): whole-codebase audit and release readiness before rc.203, what it fixed and what still blocks a release
 - [RED_TEAM_2026-11.md](RED_TEAM_2026-11.md): the attacker's view after that audit: what a hostile server, network, peer or local app can do, what was fixed in rc.204, and what an app cannot defend
+- [SECURITY_AUDIT_2026-11-29.md](SECURITY_AUDIT_2026-11-29.md): the encryption (ratchet, SMP, handshake, deniability), crashes and memory corruption a peer can reach, CVEs in every dependency, and native code a sender reaches; fixed in rc.213
 - [RELEASE_SIGNING.md](RELEASE_SIGNING.md): creating the release signing key, backing it up, and giving it to CI as repository secrets (the owner's one-time step)
 - [AUDIT_SUMMARY.md](AUDIT_SUMMARY.md): the audit and hardening pass of 2026-10-26, what it removed and what it fixed
 - [AUDIT_CLAIM_MATRIX.md](AUDIT_CLAIM_MATRIX.md): every protection claimed, its code, its test, its residual

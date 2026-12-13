@@ -679,7 +679,8 @@ command -v cargo >/dev/null || die "cargo not found. Install Rust: $PKG_HINT_RUS
 command -v rustc >/dev/null || die "rustc not found. Install Rust: $PKG_HINT_RUST"
 rustc_at_least "$RUST_MIN" \
     || die "$(rustc --version) is older than $RUST_MIN, which the core needs. Update Rust: $PKG_HINT_RUST"
-# The core's PQClean code (and maturin's zstd, when it is compiled) is C.
+# rustc links through the system C compiler, and maturin's zstd, when it is
+# compiled, is C. (The core built here has no C code since PQClean left in v10.32.)
 command -v cc >/dev/null || command -v clang >/dev/null || command -v gcc >/dev/null \
     || die "no C compiler (cc/clang/gcc) found. Install one: $PKG_HINT_CC"
 command -v python3 >/dev/null || die "Python 3 not found. Install it: $PKG_HINT_PY"
@@ -927,9 +928,9 @@ shopt -u nullglob
 remove_outside_cores
 # A regular wheel, installed the way `maturin develop` installs one (pip
 # --no-deps --force-reinstall), but not editable: the editable path adds every
-# native link-search directory to the rpath, which here is only
-# pqcrypto-internals' target/ directory -- its C code is a static archive, so
-# the rpath would do nothing except embed a build-machine path in the module.
+# native link-search directory to the rpath. There are none today (the
+# PQClean C code that added one left in v10.32), and one would do nothing
+# except embed a build-machine path in the module.
 WHEEL_DIR="$(mktemp -d)"
 CLEANUP_PATHS+=("$WHEEL_DIR")
 cargo_clean_output "$MATURIN" build --release --features mls \

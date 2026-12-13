@@ -35,6 +35,7 @@ press Connect again.
 """
 
 import asyncio
+import pathlib
 import threading
 import time
 
@@ -382,6 +383,7 @@ class TestAClosedTransportStaysClosed:
         deleting this guard leaves them all still passing. It did -- planting
         that fault changed nothing until this test existed.
         """
+        before = set(worker_threads())    # another test's are not this one's
         h = Harness(completes=True)
         h.transport.connect()
         h.transport.close()
@@ -389,7 +391,7 @@ class TestAClosedTransportStaysClosed:
             h.transport._ensure_loop()
         assert caught.value.code == "closed"
         time.sleep(0.05)
-        assert not worker_threads(), "_ensure_loop started one anyway"
+        assert set(worker_threads()) <= before, "_ensure_loop started one anyway"
 
     def test_close_is_idempotent(self, no_leaked_threads):
         h = Harness(completes=True)
@@ -759,7 +761,7 @@ class TestNoFailureFallsBackToADirectConnection:
         for dirpath, _, files in os.walk(root):
             for f in files:
                 if f.endswith(".kt"):
-                    src = open(os.path.join(dirpath, f), encoding="utf-8").read()
+                    src = pathlib.Path(os.path.join(dirpath, f)).read_text(encoding="utf-8")
                     assert "use_i2p" not in src and "useI2p" not in src, f
         assert ConnectionProfile(jid="a@b.i2p", server="b.i2p").route.kind == "i2p_sam"
         assert ConnectionProfile(jid="a@07f.de").route.kind == "clearnet_tls"

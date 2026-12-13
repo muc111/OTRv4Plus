@@ -124,10 +124,6 @@ class TestItIsATeardownNotAGoodbye:
             self.sent = []
             self.final_revelation = []
 
-        def send_disconnect(self):
-            self.sent.append("disconnect")
-            return "?OTRv4 disconnect"
-
         def close_with_revelation(self, announce=False):
             self.sent.append(("close", announce))
 
@@ -142,14 +138,10 @@ class TestItIsATeardownNotAGoodbye:
         glare we are about to answer the peer's DAKE1 as responder -- saying
         we disconnected first is the opposite of what is happening."""
         mgr = _manager()
-        said = []
-        mgr._disconnect_callbacks = said
         session = self._Recording()
         mgr.sessions["bob"] = session
         assert mgr.end_session("bob") is True
-        assert "disconnect" not in session.sent
         assert ("close", True) not in session.sent, "the reset announced itself"
-        assert said == []
 
     def test_the_trust_database_is_not_touched(self):
         """A pinned fingerprint is long-term identity. Forgetting it on reset
@@ -161,17 +153,14 @@ class TestItIsATeardownNotAGoodbye:
         mgr.dake_engines["bob"] = object()
         assert mgr.end_session("bob") is True
 
-    def test_the_graceful_path_still_announces(self):
-        """SessionManager.end_session is the goodbye path and keeps its TLV;
-        this is a different method for a different job."""
-        import threading
-        mgr = otr.SessionManager.__new__(otr.SessionManager)
-        mgr.lock = threading.RLock()
-        mgr.sessions = {"bob": self._Recording()}
-        mgr._disconnect_callbacks = []
-        mgr.logger = type("L", (), {"debug": lambda *a, **k: None})()
-        mgr.end_session("bob")
-        assert mgr._disconnect_callbacks == [("bob", "?OTRv4 disconnect")]
+    def test_the_graceful_path_announces(self):
+        """Sign-out and quit pass `announce`: the closing message says
+        DISCONNECTED. Same method, different job."""
+        mgr = _manager()
+        session = self._Recording()
+        mgr.sessions["bob"] = session
+        assert mgr.end_session("bob", "logout", announce=True) is True
+        assert ("close", True) in session.sent
         assert "bob" not in mgr.sessions
 
 

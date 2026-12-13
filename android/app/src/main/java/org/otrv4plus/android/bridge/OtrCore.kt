@@ -968,7 +968,45 @@ data class GroupCallState(
     /** In the call, not paused, and our microphone has sent only silence
      *  for a few seconds: muted outside the app (otrv4plus_groupcall). */
     val micSilent: Boolean = false,
+    /** In the call, and our connection to the server is gone: the call
+     *  waits for it to come back (GroupCalls.connection_lost). */
+    val reconnecting: Boolean = false,
+    /** Participants whose line reports say they hear too little of us
+     *  (GroupCallBridge._line_status). */
+    val notHeardBy: List<String> = emptyList(),
+    /** Participants we hear too little of. */
+    val hardToHear: List<String> = emptyList(),
+    /** Participants whose reports and audio both stopped: their connection
+     *  is down. */
+    val connectionLost: List<String> = emptyList(),
+    /** Our side of the call is being rebuilt (new tunnels). */
+    val repairing: Boolean = false,
 )
+
+/**
+ * What the call screens say about the line (owner, 2026-12-12: say who cannot
+ * hear whom, and that it is being repaired); "" when there is nothing to say.
+ */
+fun callLineText(state: GroupCallState): String {
+    if (!state.inCall) return ""
+    val parts = mutableListOf<String>()
+    if (state.notHeardBy.isNotEmpty()) {
+        parts += "Poor line: ${state.notHeardBy.joinToString()} can't hear you well."
+    }
+    if (state.hardToHear.isNotEmpty()) {
+        parts += "Poor line: you can hear ${state.hardToHear.joinToString()} only in part."
+    }
+    if (state.connectionLost.isNotEmpty()) {
+        parts += "${state.connectionLost.joinToString()}: connection lost, waiting for " +
+            "them to come back."
+    }
+    if (state.repairing) parts += "Repairing the call's connection\u2026"
+    return parts.joinToString(" ")
+}
+
+/** What the call screens say when [GroupCallState.reconnecting]. */
+const val CALL_RECONNECTING_TEXT = "Connection lost: reconnecting. You stay in the call; it " +
+    "ends if the connection is not back within 2 minutes and nobody can be heard."
 
 /** What the call screens say when [GroupCallState.micSilent]. */
 const val MIC_SILENT_TEXT = "Your microphone is sending silence, so nobody hears you. It may " +
@@ -1057,6 +1095,15 @@ sealed interface OtrEvent {
      */
     data class MessageBlocked(val peer: String, val messageId: String,
                               val reason: String) : OtrEvent
+
+    /**
+     * What the server's administrator restricts on this account, as the
+     * server answered at sign-in (android_bridge/restrictions.py). [text] is
+     * the sentence to show, "" when nothing is restricted. Times are unix
+     * seconds, 0 for "until lifted", -1 for "not restricted".
+     */
+    data class AccountRestricted(val text: String, val mutedUntil: Long,
+                                 val noFilesUntil: Long, val filesDisabled: Boolean) : OtrEvent
 
     /** [peer] has seen our messages up to [messageId] (XEP-0333). */
     data class MessageDisplayed(val peer: String, val messageId: String) : OtrEvent

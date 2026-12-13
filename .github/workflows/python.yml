@@ -52,6 +52,13 @@ env:
   # PEP 701 f-strings in `otrv4+.py`. Not a preference — 3.11 cannot parse it.
   PYTHON_VERSION: "3.12"
 
+# A newer push to the same branch makes an older run pointless: on claude/**
+# branches it is cancelled. Never on main or dev, where a run may be
+# publishing; there a newer run waits its turn instead.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
+
 jobs:
   # In seconds, and before anything is built. The suite checks licence
   # headers too (tests/test_spdx_headers_on_new_files.py), about eleven
@@ -70,6 +77,18 @@ jobs:
           fetch-depth: 0
       - name: New files carry the header, and the right one
         run: python3 .github/scripts/check-licence-headers.py
+      # Every licence named has its text in LICENSES/, and none is idle
+      # (docs/LICENCE_TEXTS.md). Pinned, so a new rule cannot fail a push.
+      - name: REUSE compliance
+        run: |
+          python3 -m pip install --quiet "reuse==6.3.0"
+          reuse lint
+      # Undefined names, dead imports and variables (ruff.toml says what and
+      # why). Pinned, like reuse above.
+      - name: Lint (pyflakes rules)
+        run: |
+          python3 -m pip install --quiet "ruff==0.17.6"
+          ruff check --no-cache .
 
   tests:
     name: The suite that asserts the protocol rules
@@ -211,6 +230,14 @@ jobs:
           print("otrv4_core at", otrv4_core.__file__)
           PY
 
+      # FIRST, on its own, before the suite's thirteen minutes: whether the
+      # APK's Python starts at all (tests/test_apk_starts.py, which
+      # conftest.py also runs first in the suite). rc.217 did not start on a
+      # phone and every test here passed, because the suite imports client/
+      # from the repository rather than what the APK packages.
+      - name: The APK's Python starts
+        run: python -m pytest tests/test_apk_starts.py -q -rs
+
       # tests/test_real_prosody.py signs the hardened client in to a real
       # server, and runs prosody/install-server-limits.sh against one. The
       # stream guard and the SCRAM checks are otherwise tested only against
@@ -267,7 +294,8 @@ jobs:
           pip install --force-reinstall --no-deps ../dist-release/*.whl
           cd .. && python -m pytest -q -rs tests/test_release_guard.py \
             tests/test_gated_build_is_uniform.py \
-            tests/test_dake3_rust_authority.py tests/test_android_diagnostics.py
+            tests/test_dake3_rust_authority.py tests/test_android_diagnostics.py \
+            tests/test_apk_starts.py
 
       # The other half of every gated pair. The test-only-kdf and
       # legacy-dake-keys surfaces (vault read-back, seed injection, the legacy

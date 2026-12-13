@@ -4,46 +4,54 @@
 //
 // Security model
 // ==============
-// The classical OTRv4 SMP (four-step Schnorr ZKP over a 3072-bit safe prime)
-// is preserved verbatim and remains wire-compatible with any implementation
-// that understands the PQ extension flag (SMP_VERSION_PQ = 0x02).
+// The classical OTRv4 SMP (four-step Schnorr ZKPs over the 3072-bit RFC 3526
+// safe prime, generator 2, order q = (p-1)/2) with every proof OTRv4 has
+// (wire 0x04, rc.216), and alongside it a PQ binding layer (docs/SPEC.md
+// §6.7):
 //
-// On top of the classical layer, this module adds a PQ binding layer:
+//   SMP1  Initiator makes an ML-KEM-1024 key pair and an ML-DSA-87 key pair
+//           for this run.  Sends: version || classical fields ||
+//           mlkem_ek (1568) || mldsa_pk (2592).  Nothing signs SMP1.
 //
-//   SMP1  Initiator generates ML-KEM-1024 keypair.  Sends:
-//           classical fields || PQ_FLAG=0x02 || mlkem_ek (1568 bytes)
-//           The KEM public key is hashed into the secret derivation so that
-//           Pa, Qa, Pb, Qb all commit to the PQ layer.
+//   SMP2  Responder encapsulates to mlkem_ek -> kem_ss, and derives
+//           pq_binding_key = KDF_1(PQ_BRACE_KEY, PQ_BINDING_DOMAIN || kem_ss
+//           || transcript tag after SMP1, 32).  Makes its own ML-DSA-87 key
+//           pair and signs version || classical || mlkem_ct || mldsa_pk.
+//           Sends that || mldsa_sig (4627).
 //
-//   SMP2  Responder encapsulates to the KEM key → kem_ss.
-//           Derives pq_binding_key = KDF(PQ_BRACE_KEY, kem_ss || transcript).
-//           Signs the canonical SMP2 wire body with ML-DSA-87 under pq_binding_key
-//           (as additional data in the DSA context).
-//           Sends: classical fields || mlkem_ct (1568 bytes) || mldsa_sig (4627 bytes)
+//   SMP3  Initiator decapsulates -> kem_ss, derives the same pq_binding_key
+//           (from the same SMP1-only tag), verifies SMP2's signature.
+//           Signs version || classical.  Sends that || mldsa_sig.
 //
-//   SMP3  Initiator decapsulates → kem_ss.  Derives same pq_binding_key.
-//           Verifies ML-DSA-87 over SMP2.  Signs SMP3 wire body.
-//           Sends: classical fields || mldsa_sig (4627 bytes)
+//   SMP4  Responder verifies SMP3's signature, signs version || classical,
+//           makes the final equality check; the initiator verifies SMP4's
+//           signature and makes its own.
 //
-//   SMP4  Responder verifies ML-DSA-87 over SMP3.  Signs SMP4 wire body.
-//           Final equality check exactly as OTRv4 spec.
-//           Initiator verifies ML-DSA-87 over SMP4.
-//           Sends: classical fields || mldsa_sig (4627 bytes)
+// Every signature is pure ML-DSA-87, empty FIPS 204 context, over
+// len(pq_binding_key) (4 bytes BE) || pq_binding_key || the message.
 //
-// A quantum adversary must break BOTH:
-//   - The 3072-bit discrete log (Shor) to forge ZKPs, AND
-//   - ML-KEM-1024 (to recover kem_ss and derive pq_binding_key), AND
-//   - ML-DSA-87 (to forge the per-step signatures)
-//
-// A classical adversary who breaks ML-DSA-87 or ML-KEM-1024 still faces the
-// classical ZKPs.  Neither layer alone is sufficient.
+// What the PQ layer is worth.  Its keys are fresh per run and travel
+// unsigned (the initiator's in SMP1, the responder's in SMP2), so they
+// authenticate no one: they tie a run's four messages to each other and to
+// its SMP1.  Whoever can rewrite SMP messages substitutes its own keys and
+// holds both ends' pq_binding_key without breaking ML-KEM-1024 or ML-DSA-87.
+// An attacker who is not an endpoint is kept out by the session SMP runs in
+// (its TLVs travel inside ratchet-encrypted data messages: X448 and
+// ML-KEM-1024 both have to fall); inside it, the equality proof rests on the
+// 3072-bit discrete logarithm.  Against an endpoint (a man in the middle of
+// the handshake) that can take 3072-bit discrete logarithms, SMP is only as
+// strong as the passphrase (SPEC §6.7).  An earlier version of this comment
+// said a quantum adversary had to break the discrete logarithm, ML-KEM-1024
+// and ML-DSA-87 all three; review of 2026-12-03 corrected it.
 //
 // Wire format
 // ===========
 // All messages are prefixed with a single VERSION byte:
 //   0x01 = classical SMP only (backward compat, no PQ)
 //   0x02 = hybrid PQ SMP, iterated SHAKE-256 secret stretch
-//   0x03 = hybrid PQ SMP, Argon2id secret stretch  (default since v10.13.0)
+//   0x03 = hybrid PQ SMP, Argon2id secret stretch  (v10.13.0 to rc.215)
+//   0x04 = as 0x03, SMP3 with the Pa/Qa proof and both R proofs two-base
+//          (rc.216).  The only version a build sends or accepts.
 //
 // 0x02 and 0x03 have IDENTICAL message layouts.  They differ only in
 // set_secret: 0x02 stretches the passphrase alone through 50,000 SHAKE-256
@@ -61,8 +69,9 @@
 // =============
 // All secret scalars (a2, a3, b2, b3, r*, secret) live in SecretVec with
 // ZeroizeOnDrop.  The KEM secret key and ML-DSA signing key live in
-// SecretBytes with ZeroizeOnDrop.  The pq_binding_key is a SecretBytes<32>
-// that is wiped immediately after use in each step.
+// SecretBytes with ZeroizeOnDrop.  The pq_binding_key is a SecretBytes<32>,
+// kept for the run (SMP2 to SMP4 sign and verify under it) and wiped when it
+// ends (PqBundle::wipe) or is destroyed.
 //
 // The destroy() method overwrites all secret fields and sets phase = Aborted.
 // fail_and_zeroize() calls destroy() on the third failure; before that it
@@ -77,7 +86,6 @@ use sha3::digest::Update;
 // SimpleHmac: hmac 0.13's Hmac needs a block-level core sha3 0.12 no longer
 // exposes; SimpleHmac is the same HMAC (RFC 2104) over any Digest.
 use hmac::{KeyInit, Mac, SimpleHmac as Hmac};
-use rand::rngs::OsRng;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -122,11 +130,27 @@ const SMP_VERSION_PQ:        u8 = 0x02;
 // 0x03 uses Argon2id (memory-hard) with the session id and both fingerprints
 // carried in the SALT, so no precomputation survives across sessions.
 const SMP_VERSION_PQ_ARGON2: u8 = 0x03;
+// rc.216 (review of 2026-11-30). As 0x03 (Argon2id, hybrid PQ), with the two
+// proofs OTRv4's SMP has and 0x03 did not: in SMP3 the proof that Pa and Qa
+// share one exponent and carry the sender's secret (cP, D5, D6), and for Ra
+// and Rb a proof that the exponent is the one in the sender's g3 share. The
+// responder's equality check reads Pa, Qa and Ra; under 0x03 an initiator who
+// did not know the secret could choose them so that it passed, and the
+// responder showed the run as verified. Every new run is 0x04, and a peer on
+// anything else is refused as a version mismatch.
+const SMP_VERSION_PROVEN: u8 = 0x04;
 
-// Both 0x02 and 0x03 carry the ML-KEM / ML-DSA payloads.  Only 0x01 does not.
+// 0x02 and later carry the ML-KEM / ML-DSA payloads.  Only 0x01 does not.
 #[inline]
 fn is_pq(version: u8) -> bool {
     version == SMP_VERSION_PQ || version == SMP_VERSION_PQ_ARGON2
+        || version == SMP_VERSION_PROVEN
+}
+
+// Argon2id stretches the passphrase from 0x03 on.
+#[inline]
+fn uses_argon2(version: u8) -> bool {
+    version == SMP_VERSION_PQ_ARGON2 || version == SMP_VERSION_PROVEN
 }
 
 // Argon2id parameters for the SMP passphrase stretch (wire version 0x03).
@@ -281,10 +305,13 @@ pub enum SmpPhase {
 
 // ─── transcript accumulator ───────────────────────────────────────────────────
 //
-// HMAC-SHA3-512 keyed with the session_id (truncated/padded to 64 bytes).
-// Every message's wire bytes are fed in order: SMP1, SMP2, SMP3, SMP4.
-// The running HMAC tag is used as additional data in ML-DSA-87 signing so
-// that each step's signature binds to the full conversation history.
+// HMAC-SHA3-512 keyed with the session_id itself, zero-padded (or cut) to
+// 64 bytes; not a hash of it (SPEC §6.10).  Every message's wire bytes are
+// fed in order: SMP1, SMP2, SMP3, SMP4.  One tag is used: the one after
+// SMP1, which goes into pq_binding_key (derive_binding_key) on both sides.
+// The later tags enter no key or signature.  An earlier version of this
+// comment said the running tag went into every ML-DSA-87 signature; no
+// build has done that, and changing it now would change the wire.
 
 struct SmpTranscript {
     mac:       Hmac<Sha3_512>,
@@ -594,6 +621,7 @@ pub struct SmpState {
     #[zeroize(skip)] g3a: Option<Vec<u8>>,
     #[zeroize(skip)] g2b: Option<Vec<u8>>,
     #[zeroize(skip)] g3b: Option<Vec<u8>>,
+    #[zeroize(skip)] g2:  Option<Vec<u8>>,
     #[zeroize(skip)] g3:  Option<Vec<u8>>,
     #[zeroize(skip)] pa:  Option<Vec<u8>>,
     #[zeroize(skip)] qa:  Option<Vec<u8>>,
@@ -630,7 +658,7 @@ impl SmpState {
             a2: e(), a3: e(), b2: e(), b3: e(),
             r2: e(), r3: e(), r4: e(), r5: e(), r6: e(),
             r2b: e(), r3b: e(), r4b: e(), r5b: e(), r6b: e(),
-            g2a: None, g3a: None, g2b: None, g3b: None, g3: None,
+            g2a: None, g3a: None, g2b: None, g3b: None, g2: None, g3: None,
             pa: None, qa: None, pb: None, qb: None,
             phase: SmpPhase::Idle,
             held_smp1: None,
@@ -642,7 +670,7 @@ impl SmpState {
             lifecycle: SmpLifecycle::new(),
             transcript: None,
             pq: PqBundle::none(),
-            version: SMP_VERSION_PQ_ARGON2,   // default: hybrid PQ + Argon2id
+            version: SMP_VERSION_PROVEN,      // hybrid PQ + Argon2id + full proofs
         }
     }
 
@@ -663,7 +691,7 @@ impl SmpState {
         self.r2b = e(); self.r3b = e(); self.r4b = e(); self.r5b = e(); self.r6b = e();
         self.transcript = None;
         self.g2a = None; self.g3a = None; self.g2b = None;
-        self.g3b = None; self.g3 = None;
+        self.g3b = None; self.g2 = None; self.g3 = None;
         self.pa = None; self.qa = None; self.pb = None; self.qb = None;
         self.session_id = None; self.our_fp = None; self.peer_fp = None;
         self.held_smp1 = None;
@@ -700,7 +728,7 @@ impl SmpState {
         self.r2b = e(); self.r3b = e(); self.r4b = e(); self.r5b = e(); self.r6b = e();
         self.transcript = None;
         self.g2a = None; self.g3a = None; self.g2b = None;
-        self.g3b = None; self.g3 = None;
+        self.g3b = None; self.g2 = None; self.g3 = None;
         self.pa = None; self.qa = None; self.pb = None; self.qb = None;
         self.held_smp1 = None;
         self.question = None;
@@ -813,6 +841,22 @@ impl SmpState {
         (c_b, d)
     }
 
+    /// A proof's challenge or response as the peer sent it must be a value
+    /// in [0, q) in at most the size of q (audit 2026-11-29, H1), as libotr
+    /// requires of exponents. Without this a response padded with extra
+    /// leading bytes still verified (`pad_be_384` keeps the low 384 bytes),
+    /// so one proof had many accepted encodings. That gave a forger nothing
+    /// (the value used is the same), but nothing in SMP should accept a
+    /// field it would never send.
+    fn check_scalar(bytes: &[u8]) -> Result<()> {
+        if bytes.len() > SMP_SCALAR_BYTES
+            || num_bigint::BigUint::from_bytes_be(bytes) >= *SMP_ORDER
+        {
+            return Err(OtrError::SmpRange);
+        }
+        Ok(())
+    }
+
     fn verify_zkp(version: u8, c_bytes: &[u8], d_bytes: &[u8], base_val: &[u8]) -> Result<()> {
         Self::verify_zkp_custom_base(version, c_bytes, d_bytes, base_val, &SMP_GEN)
     }
@@ -824,6 +868,8 @@ impl SmpState {
         base_val: &[u8],
         base:     &num_bigint::BigUint,
     ) -> Result<()> {
+        Self::check_scalar(c_bytes)?;
+        Self::check_scalar(d_bytes)?;
         let c  = num_bigint::BigUint::from_bytes_be(c_bytes);
         let bv = num_bigint::BigUint::from_bytes_be(base_val);
         let gd = Self::mod_exp(base, d_bytes, &SMP_PRIME);
@@ -837,10 +883,134 @@ impl SmpState {
         }
     }
 
+    /// The proof that P = g3^r and Q = g1^r g2^x for one exponent r and the
+    /// sender's secret x (OTRv4's SMP: cP, D5, D6). Bob's, version 5,
+    /// is in SMP2 (Pb, Qb); Alice's, version 6, in SMP3 (Pa, Qa). `r5` and
+    /// `r6` are fresh exponents. From 0x04 the challenge also covers P and
+    /// Q themselves, not only the commitments.
+    #[allow(clippy::too_many_arguments)]
+    fn compute_pq_proof(
+        version: u8, r5: &[u8], r6: &[u8], r: &[u8], x: &[u8],
+        p_val: &[u8], q_val: &[u8],
+        g2: &num_bigint::BigUint, g3: &num_bigint::BigUint,
+    ) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+        let t1 = Self::mod_exp(g3, r5, &SMP_PRIME);
+        let t2 = (Self::mod_exp(&SMP_GEN, r5, &SMP_PRIME)
+                  * Self::mod_exp(g2, r6, &SMP_PRIME)) % &*SMP_PRIME;
+        let cp = Self::pq_challenge(version, &t1, &t2, p_val, q_val).to_bytes_be();
+        let d5 = zkp_response(r5, &cp, r);
+        let d6 = zkp_response(r6, &cp, x);
+        (cp, d5, d6)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn verify_pq_proof(
+        version: u8, cp: &[u8], d5: &[u8], d6: &[u8], p_val: &[u8], q_val: &[u8],
+        g2: &num_bigint::BigUint, g3: &num_bigint::BigUint,
+    ) -> Result<()> {
+        Self::check_scalar(cp)?;
+        Self::check_scalar(d5)?;
+        Self::check_scalar(d6)?;
+        let p_n = num_bigint::BigUint::from_bytes_be(p_val);
+        let q_n = num_bigint::BigUint::from_bytes_be(q_val);
+        let t1 = (Self::mod_exp(g3, d5, &SMP_PRIME)
+                  * Self::mod_exp(&p_n, cp, &SMP_PRIME)) % &*SMP_PRIME;
+        let t2 = (Self::mod_exp(&SMP_GEN, d5, &SMP_PRIME)
+                  * Self::mod_exp(g2, d6, &SMP_PRIME) % &*SMP_PRIME
+                  * Self::mod_exp(&q_n, cp, &SMP_PRIME)) % &*SMP_PRIME;
+        let check = Self::pq_challenge(version, &t1, &t2, p_val, q_val);
+        let cp_n = num_bigint::BigUint::from_bytes_be(cp);
+        if crate::secure_mem::ct_eq(&cp_n.to_bytes_be(), &check.to_bytes_be()) {
+            Ok(())
+        } else if version == 5 {
+            Err(OtrError::Smp("Pb/Qb ZKP verification failed"))
+        } else {
+            Err(OtrError::Smp("Pa/Qa ZKP verification failed"))
+        }
+    }
+
+    fn pq_challenge(
+        version: u8, t1: &num_bigint::BigUint, t2: &num_bigint::BigUint,
+        p_val: &[u8], q_val: &[u8],
+    ) -> num_bigint::BigUint {
+        let mut commitment = Self::fe_bytes(t1);
+        commitment.extend_from_slice(&Self::fe_bytes(t2));
+        let mut statement = Self::fe_bytes(&num_bigint::BigUint::from_bytes_be(p_val));
+        statement.extend_from_slice(&Self::fe_bytes(&num_bigint::BigUint::from_bytes_be(q_val)));
+        Self::zkp_challenge(version, &commitment, &statement)
+    }
+
+    /// The proof for R = (Qa/Qb)^x that x is the exponent of the sender's g3
+    /// share, g3x = g1^x: log_g1(g3x) == log_base(R) (OTRv4's SMP: cR,
+    /// D7). Alice's, version 7, is in SMP3 (Ra, x = a3); Bob's, version 8, in
+    /// SMP4 (Rb, x = b3). A proof of knowledge of log_base(R) alone, which
+    /// is what 0x03 had, lets the sender use any exponent it likes.
+    fn compute_eq_proof(
+        version: u8, r7: &[u8], x: &[u8], g3x: &[u8],
+        base: &num_bigint::BigUint, r_val: &[u8],
+    ) -> (Vec<u8>, Vec<u8>) {
+        let t1 = Self::mod_exp(&SMP_GEN, r7, &SMP_PRIME);
+        let t2 = Self::mod_exp(base, r7, &SMP_PRIME);
+        let c = Self::eq_challenge(version, &t1, &t2, g3x, base, r_val).to_bytes_be();
+        let d = zkp_response(r7, &c, x);
+        (c, d)
+    }
+
+    fn verify_eq_proof(
+        version: u8, c: &[u8], d: &[u8], g3x: &[u8],
+        base: &num_bigint::BigUint, r_val: &[u8],
+    ) -> Result<()> {
+        Self::check_scalar(c)?;
+        Self::check_scalar(d)?;
+        let g3x_n = num_bigint::BigUint::from_bytes_be(g3x);
+        let r_n   = num_bigint::BigUint::from_bytes_be(r_val);
+        let t1 = (Self::mod_exp(&SMP_GEN, d, &SMP_PRIME)
+                  * Self::mod_exp(&g3x_n, c, &SMP_PRIME)) % &*SMP_PRIME;
+        let t2 = (Self::mod_exp(base, d, &SMP_PRIME)
+                  * Self::mod_exp(&r_n, c, &SMP_PRIME)) % &*SMP_PRIME;
+        let check = Self::eq_challenge(version, &t1, &t2, g3x, base, r_val);
+        let c_n = num_bigint::BigUint::from_bytes_be(c);
+        if crate::secure_mem::ct_eq(&c_n.to_bytes_be(), &check.to_bytes_be()) {
+            Ok(())
+        } else {
+            Err(OtrError::Smp("R ZKP verification failed"))
+        }
+    }
+
+    fn eq_challenge(
+        version: u8, t1: &num_bigint::BigUint, t2: &num_bigint::BigUint,
+        g3x: &[u8], base: &num_bigint::BigUint, r_val: &[u8],
+    ) -> num_bigint::BigUint {
+        let mut commitment = Self::fe_bytes(t1);
+        commitment.extend_from_slice(&Self::fe_bytes(t2));
+        let mut statement = Self::fe_bytes(&num_bigint::BigUint::from_bytes_be(g3x));
+        statement.extend_from_slice(&Self::fe_bytes(base));
+        statement.extend_from_slice(&Self::fe_bytes(&num_bigint::BigUint::from_bytes_be(r_val)));
+        Self::zkp_challenge(version, &commitment, &statement)
+    }
+
+    /// A secret exponent, uniform in [2, q) where q is [`SMP_ORDER`].
+    ///
+    /// Rejection sampling over exactly the bit length of q - 2: a draw below
+    /// q - 2 is kept and shifted up by 2, anything else is drawn again. No
+    /// reduction, so no modulo bias. The top bit of q - 2 is set, so each
+    /// draw is kept with probability above 1/2. The raw bytes are wiped
+    /// whether the draw is kept or not.
     fn random_exponent() -> SecretVec {
-        use num_bigint::RandBigInt;
-        let v = OsRng.gen_biguint_range(&num_bigint::BigUint::from(2u8), &SMP_ORDER);
-        SecretVec::from_slice(&Self::fixed_bytes(&v, SMP_SCALAR_BYTES))
+        use num_bigint::BigUint;
+        static SPAN: LazyLock<BigUint> = LazyLock::new(|| &*SMP_ORDER - 2u8);
+        let bits = SPAN.bits() as usize;
+        let mut raw = zeroize::Zeroizing::new(vec![0u8; bits.div_ceil(8)]);
+        let spare_bits = raw.len() * 8 - bits;
+        loop {
+            crate::os_random::fill(&mut raw);
+            raw[0] &= 0xff >> spare_bits;
+            let draw = BigUint::from_bytes_be(&raw);
+            if draw < *SPAN {
+                let exponent = draw + 2u8;
+                return SecretVec::from_slice(&Self::fixed_bytes(&exponent, SMP_SCALAR_BYTES));
+            }
+        }
     }
 
     // ─── wire encode / decode ────────────────────────────────────────────────
@@ -902,20 +1072,19 @@ impl SmpState {
         Ok(())
     }
 
-    // ─── secret derivation ───────────────────────────────────────────────────
+    // ─── secret derivation (SPEC §6.4) ───────────────────────────────────────
     //
-    // Hybrid derivation when PQ is active:
-    //   Step 1: 50k-round SHAKE-256 iterated KDF over raw_secret.
-    //   Step 2: HMAC-SHA3-512 session + fingerprint binding.
-    //   Step 3: Mix in the ML-KEM public key (initiator's mlkem_ek) so that
-    //           Pa, Qa, Pb, Qb all commit to the PQ layer from the start.
-    //   Step 4: Reduce mod order.
+    //   Step 1: stretch the passphrase: Argon2id salted with the session id
+    //           and both identity keys (0x03, 0x04), or the legacy 50,000
+    //           rounds of SHAKE-256 (0x01, 0x02).
+    //   Step 2: HMAC-SHA3-512 keyed with SHA3-512(session_id) over both
+    //           identity keys (in byte order) and the stretched state.
+    //   Step 3: the 64-byte result as a scalar (it is below q; zero becomes 1).
     //
-    // This means a quantum adversary who recovers the classical secret scalar
-    // from Pa/Qa/Pb/Qb still cannot verify or forge without the ML-KEM key.
-    //
-    // In classical-only mode (version == SMP_VERSION_CLASSICAL) the mlkem_ek
-    // mix-in is skipped for backward compatibility.
+    // No ML-KEM material enters the scalar, on any version.  An earlier
+    // version of this comment said the initiator's ML-KEM key was mixed in
+    // and that this kept a quantum adversary who recovered the scalar from
+    // being able to use it; neither was ever true (see set_secret).
 
     // Wire version 0x02 and earlier: 50,000 rounds of SHAKE-256 over the
     // passphrase alone.
@@ -1041,7 +1210,7 @@ impl SmpState {
         // version, and the two are NOT interchangeable -- they produce
         // different scalars from the same passphrase, which is exactly why
         // this needed a version byte.
-        let mut state = if self.version == SMP_VERSION_PQ_ARGON2 {
+        let mut state = if uses_argon2(self.version) {
             Self::stretch_argon2id(raw_secret, session_id, first_fp, second_fp)
         } else {
             Self::stretch_shake_legacy(raw_secret)
@@ -1075,7 +1244,7 @@ impl SmpState {
         let mut binding = mac.finalize().into_bytes();
         state.zeroize();
 
-        // Step 4: the binding as a scalar mod q. It is an HMAC-SHA3-512
+        // Step 3: the binding as a scalar mod q. It is an HMAC-SHA3-512
         // output -- 64 bytes, below 2^512 and so far below q (3071 bits) --
         // so "mod q" leaves it unchanged; it is padded straight into the
         // 384-byte scalar. Review F2: this went through a `num_bigint`
@@ -1284,7 +1453,7 @@ impl SmpState {
         let wire_version = smp1_data.try_byte(0)?;
         if wire_version != self.version {
             return Err(self.fail_and_zeroize(OtrError::Smp(
-                "SMP version mismatch: the other device is running a different OTRv4Plus build.  SMP 0x03 (Argon2id) and 0x02 derive different secrets from the same passphrase, so this is not a wrong passphrase -- both devices must be updated together."
+                "SMP version mismatch: the other device is running a different OTRv4Plus build.  This build speaks SMP 0x04 only (rc.216: earlier versions let a peer forge the result), so this is not a wrong passphrase -- both devices must be updated together."
             )));
         }
 
@@ -1319,11 +1488,8 @@ impl SmpState {
                 pq_off + MLKEM_EK_SIZE..pq_off + MLKEM_EK_SIZE + MLDSA_PUB_SIZE,
             )?;
 
-            // Store peer's KEM key and ML-DSA public key
-            self.pq.mlkem_ek      = Some(ek_bytes.to_vec());
-            self.pq.peer_mldsa_pk = Some(pk_bytes.to_vec());
-
-            // Generate responder's ML-DSA-87 keypair
+            // The responder's own ML-DSA-87 keypair, carrying the peer's KEM
+            // key and ML-DSA public key.
             self.pq = {
                 let mut bundle = PqBundle::generate_responder()
                     .map_err(|_| self.fail_and_zeroize(
@@ -1367,20 +1533,12 @@ impl SmpState {
         let qb   = (gr4b * g2s) % &*SMP_PRIME;
         let qb_b = Self::fe_bytes(&qb);
 
-        let r1_commit   = Self::mod_exp(&g3, self.r5b.expose(), &SMP_PRIME);
-        let r1_commit_b = Self::fe_bytes(&r1_commit);
-        let g_r5b       = Self::mod_exp(&SMP_GEN, self.r5b.expose(), &SMP_PRIME);
-        let g2_r6b      = Self::mod_exp(&g2, self.r6b.expose(), &SMP_PRIME);
-        let r2_commit_b = Self::fe_bytes(&((g_r5b * g2_r6b) % &*SMP_PRIME));
-
-        let mut ch_input = r1_commit_b.clone();
-        ch_input.extend_from_slice(&r2_commit_b);
-        let cp = Self::zkp_challenge(5, &r1_commit_b, &ch_input);
-
-        // d5 = r5 - cp*r4, d6 = r6 - cp*secret (mod q), in constant time.
-        let cp_b = cp.to_bytes_be();
-        let d5 = zkp_response(self.r5b.expose(), &cp_b, self.r4b.expose());
-        let d6 = zkp_response(self.r6b.expose(), &cp_b, self.secret.expose());
+        // Pb and Qb share r4b, and Qb carries our secret (cP, D5, D6;
+        // d5 = r5 - cp*r4, d6 = r6 - cp*secret mod q, in constant time).
+        let (cp_b, d5, d6) = Self::compute_pq_proof(
+            5, self.r5b.expose(), self.r6b.expose(), self.r4b.expose(),
+            self.secret.expose(), &pb_b, &qb_b, &g2, &g3,
+        );
 
         self.g2a   = Some(g2a.to_vec());
         self.g3a   = Some(g3a.to_vec());
@@ -1388,12 +1546,13 @@ impl SmpState {
         self.g3b   = Some(g3b_b.clone());
         self.pb    = Some(pb_b.clone());
         self.qb    = Some(qb_b.clone());
+        self.g2    = Some(Self::fe_bytes(&g2));
         self.g3    = Some(Self::fe_bytes(&g3));
         self.phase = SmpPhase::AwaitingMsg3;
 
         let classical_out = Self::encode_group_elems(&[
             &g2b_b, &c2b, &d2b, &g3b_b, &c3b, &d3b,
-            &pb_b, &qb_b, &cp.to_bytes_be(), &d5, &d6,
+            &pb_b, &qb_b, &cp_b, &d5, &d6,
         ]);
 
         let mut wire = vec![self.version];
@@ -1442,7 +1601,7 @@ impl SmpState {
     //
     // Wire format (SMP_VERSION_PQ):
     //   0x02                   (1 byte version)
-    //   classical_fields       (pa, qa, ra, cr, d7)
+    //   classical_fields       (pa, qa, cp, d5, d6, ra, cr, d7; from 0x04)
     //   mldsa_sig              (4627 bytes over version||classical)
 
     pub fn process_smp2_generate_smp3(&mut self, smp2_data: &[u8]) -> Result<Vec<u8>> {
@@ -1457,7 +1616,7 @@ impl SmpState {
         let wire_version = smp2_data.try_byte(0)?;
         if wire_version != self.version {
             return Err(self.fail_and_zeroize(OtrError::Smp(
-                "SMP version mismatch: the other device is running a different OTRv4Plus build.  SMP 0x03 (Argon2id) and 0x02 derive different secrets from the same passphrase, so this is not a wrong passphrase -- both devices must be updated together.",
+                "SMP version mismatch: the other device is running a different OTRv4Plus build.  This build speaks SMP 0x04 only (rc.216: earlier versions let a peer forge the result), so this is not a wrong passphrase -- both devices must be updated together.",
             )));
         }
 
@@ -1534,34 +1693,15 @@ impl SmpState {
         let g2 = Self::mod_exp(&g2b_big, self.a2.expose(), &SMP_PRIME);
         let g3 = Self::mod_exp(&g3b_big, self.a3.expose(), &SMP_PRIME);
 
-        let cp_n = num_bigint::BigUint::from_bytes_be(cp);
-        let d5_n = num_bigint::BigUint::from_bytes_be(d5);
-        let d6_n = num_bigint::BigUint::from_bytes_be(d6);
-        let pb_n = num_bigint::BigUint::from_bytes_be(pb);
+        // Pb and Qb share one exponent and carry the responder's secret.
+        Self::verify_pq_proof(5, cp, d5, d6, pb, qb, &g2, &g3)
+            .map_err(|e| self.fail_and_zeroize(e))?;
         let qb_n = num_bigint::BigUint::from_bytes_be(qb);
-
-        // Verify combined (Pb, Qb) ZKP
-        let r1_recon = (
-            Self::mod_exp(&g3, &d5_n.to_bytes_be(), &SMP_PRIME)
-            * Self::mod_exp(&pb_n, &cp_n.to_bytes_be(), &SMP_PRIME)
-        ) % &*SMP_PRIME;
-        let g_d5  = Self::mod_exp(&SMP_GEN, &d5_n.to_bytes_be(), &SMP_PRIME);
-        let g2_d6 = Self::mod_exp(&g2, &d6_n.to_bytes_be(), &SMP_PRIME);
-        let qb_cp = Self::mod_exp(&qb_n, &cp_n.to_bytes_be(), &SMP_PRIME);
-        let r2_recon = (g_d5 * g2_d6 % &*SMP_PRIME * qb_cp) % &*SMP_PRIME;
-
-        let r1_b = Self::fe_bytes(&r1_recon);
-        let r2_b = Self::fe_bytes(&r2_recon);
-        let mut ch_input = r1_b.clone();
-        ch_input.extend_from_slice(&r2_b);
-        let cp_check = Self::zkp_challenge(5, &r1_b, &ch_input);
-
-        if !crate::secure_mem::ct_eq(&cp_n.to_bytes_be(), &cp_check.to_bytes_be()) {
-            return Err(self.fail_and_zeroize(OtrError::Smp("Pb/Qb ZKP verification failed")));
-        }
 
         self.r4 = Self::random_exponent();
         self.r5 = Self::random_exponent();
+        self.r6 = Self::random_exponent();
+        let r7 = Self::random_exponent();
 
         let pa   = Self::mod_exp(&g3, self.r4.expose(), &SMP_PRIME);
         let pa_b = Self::fe_bytes(&pa);
@@ -1570,24 +1710,37 @@ impl SmpState {
         let qa   = (gr4 * g2x) % &*SMP_PRIME;
         let qa_b = Self::fe_bytes(&qa);
 
+        // Pa and Qa share r4, and Qa carries our secret (cP, D5, D6). The
+        // responder's equality check reads them.
+        let (cp_a, d5_a, d6_a) = Self::compute_pq_proof(
+            6, self.r5.expose(), self.r6.expose(), self.r4.expose(),
+            self.secret.expose(), &pa_b, &qa_b, &g2, &g3,
+        );
+
         let qa_n   = num_bigint::BigUint::from_bytes_be(&qa_b);
         let qb_inv = Self::mod_inv(&qb_n);
         let base_ra = (qa_n * qb_inv) % &*SMP_PRIME;
         let ra      = Self::mod_exp(&base_ra, self.a3.expose(), &SMP_PRIME);
         let ra_b    = Self::fe_bytes(&ra);
 
-        let (cr, d7) = Self::compute_zkp_custom_base(
-            7, self.r5.expose(), self.a3.expose(), &ra_b, &base_ra,
+        // Ra is (Qa/Qb) to the exponent of our g3a share (cR, D7).
+        let g3a_b = self.g3a.clone().ok_or(OtrError::Smp("no g3a stored"))?;
+        let (cr, d7) = Self::compute_eq_proof(
+            7, r7.expose(), self.a3.expose(), &g3a_b, &base_ra, &ra_b,
         );
 
         self.pa    = Some(pa_b.clone());
         self.qa    = Some(qa_b.clone());
         self.qb    = Some(qb.to_vec());
         self.pb    = Some(pb.to_vec());
+        self.g2    = Some(Self::fe_bytes(&g2));
         self.g3    = Some(Self::fe_bytes(&g3));
+        self.g3b   = Some(g3b.to_vec());
         self.phase = SmpPhase::AwaitingMsg4;
 
-        let classical_out = Self::encode_group_elems(&[&pa_b, &qa_b, &ra_b, &cr, &d7]);
+        let classical_out = Self::encode_group_elems(&[
+            &pa_b, &qa_b, &cp_a, &d5_a, &d6_a, &ra_b, &cr, &d7,
+        ]);
 
         let mut wire = vec![self.version];
         wire.extend_from_slice(&classical_out);
@@ -1621,16 +1774,17 @@ impl SmpState {
         let wire_version = smp3_data.try_byte(0)?;
         if wire_version != self.version {
             return Err(self.fail_and_zeroize(OtrError::Smp(
-                "SMP version mismatch: the other device is running a different OTRv4Plus build.  SMP 0x03 (Argon2id) and 0x02 derive different secrets from the same passphrase, so this is not a wrong passphrase -- both devices must be updated together.",
+                "SMP version mismatch: the other device is running a different OTRv4Plus build.  This build speaks SMP 0x04 only (rc.216: earlier versions let a peer forge the result), so this is not a wrong passphrase -- both devices must be updated together.",
             )));
         }
 
         let payload = smp3_data.try_slice_from(1)?;
 
-        let (fields, classical_end) = Self::decode_group_elems(payload, 5)
+        let (fields, classical_end) = Self::decode_group_elems(payload, 8)
             .map_err(|e| self.fail_and_zeroize(e))?;
-        let (pa, qa, ra, cr, d7) = (
-            &fields[0], &fields[1], &fields[2], &fields[3], &fields[4],
+        let (pa, qa, cp, d5, d6, ra, cr, d7) = (
+            &fields[0], &fields[1], &fields[2], &fields[3],
+            &fields[4], &fields[5], &fields[6], &fields[7],
         );
 
         Self::validate_group_elem(pa)
@@ -1658,13 +1812,27 @@ impl SmpState {
         let qb = self.qb.as_ref().ok_or(OtrError::Smp("no Qb stored"))?.clone();
         let pb = self.pb.as_ref().ok_or(OtrError::Smp("no Pb stored"))?.clone();
 
+        let g2  = num_bigint::BigUint::from_bytes_be(
+            self.g2.as_ref().ok_or(OtrError::Smp("no g2 stored"))?);
+        let g3  = num_bigint::BigUint::from_bytes_be(
+            self.g3.as_ref().ok_or(OtrError::Smp("no g3 stored"))?);
+        let g3a = self.g3a.clone().ok_or(OtrError::Smp("no g3a stored"))?;
+        let g3b = self.g3b.clone().ok_or(OtrError::Smp("no g3b stored"))?;
+
+        // Pa and Qa share one exponent and carry the initiator's secret. The
+        // equality check below reads them: without this proof an initiator
+        // who did not know the secret could choose them so that it passed.
+        Self::verify_pq_proof(6, cp, d5, d6, pa, qa, &g2, &g3)
+            .map_err(|e| self.fail_and_zeroize(e))?;
+
         let qa_n   = num_bigint::BigUint::from_bytes_be(qa);
         let qb_n   = num_bigint::BigUint::from_bytes_be(&qb);
         let pb_n   = num_bigint::BigUint::from_bytes_be(&pb);
         let qb_inv = Self::mod_inv(&qb_n);
         let base_ra = (qa_n * qb_inv) % &*SMP_PRIME;
 
-        Self::verify_zkp_custom_base(7, cr, d7, ra, &base_ra)
+        // Ra is (Qa/Qb) to the exponent of the initiator's g3a share.
+        Self::verify_eq_proof(7, cr, d7, &g3a, &base_ra, ra)
             .map_err(|e| self.fail_and_zeroize(e))?;
 
         self.r6b = Self::random_exponent();
@@ -1672,8 +1840,8 @@ impl SmpState {
         let rb   = Self::mod_exp(&base_ra, self.b3.expose(), &SMP_PRIME);
         let rb_b = Self::fe_bytes(&rb);
 
-        let (cr2, d8) = Self::compute_zkp_custom_base(
-            8, self.r6b.expose(), self.b3.expose(), &rb_b, &base_ra,
+        let (cr2, d8) = Self::compute_eq_proof(
+            8, self.r6b.expose(), self.b3.expose(), &g3b, &base_ra, &rb_b,
         );
 
         let pa_n       = num_bigint::BigUint::from_bytes_be(pa);
@@ -1721,7 +1889,7 @@ impl SmpState {
         let wire_version = smp4_data.try_byte(0)?;
         if wire_version != self.version {
             return Err(self.fail_and_zeroize(OtrError::Smp(
-                "SMP version mismatch: the other device is running a different OTRv4Plus build.  SMP 0x03 (Argon2id) and 0x02 derive different secrets from the same passphrase, so this is not a wrong passphrase -- both devices must be updated together.",
+                "SMP version mismatch: the other device is running a different OTRv4Plus build.  This build speaks SMP 0x04 only (rc.216: earlier versions let a peer forge the result), so this is not a wrong passphrase -- both devices must be updated together.",
             )));
         }
 
@@ -1763,7 +1931,9 @@ impl SmpState {
         let pa_n  = num_bigint::BigUint::from_bytes_be(&pa);
         let base  = (qa_n * Self::mod_inv(&qb_n)) % &*SMP_PRIME;
 
-        Self::verify_zkp_custom_base(8, cr2, d8, rb, &base)
+        // Rb is (Qa/Qb) to the exponent of the responder's g3b share.
+        let g3b = self.g3b.clone().ok_or(OtrError::Smp("no g3b stored"))?;
+        Self::verify_eq_proof(8, cr2, d8, &g3b, &base, rb)
             .map_err(|e| self.fail_and_zeroize(e))?;
 
         let pa_over_pb = (pa_n * Self::mod_inv(&pb_n)) % &*SMP_PRIME;
@@ -1951,6 +2121,20 @@ impl PySmp {
 mod tests {
     use super::*;
 
+    #[test]
+    fn random_exponents_are_in_range_and_distinct() {
+        use num_bigint::BigUint;
+        let two = BigUint::from(2u8);
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..64 {
+            let e = SmpState::random_exponent();
+            assert_eq!(e.expose().len(), SMP_SCALAR_BYTES);
+            let v = BigUint::from_bytes_be(e.expose());
+            assert!(v >= two && v < *SMP_ORDER);
+            assert!(seen.insert(e.expose().to_vec()), "a repeated exponent");
+        }
+    }
+
     // ── Review F2 (2026-11-11): the constant-time response is the old one ────
     /// The `num_bigint` formula `zkp_response` replaced, kept here as the
     /// reference the wire format must still match.
@@ -1962,7 +2146,6 @@ mod tests {
 
     #[test]
     fn constant_time_response_matches_the_old_one_byte_for_byte() {
-        use rand::RngCore;
         let q = SMP_ORDER.to_bytes_be();
         let q_minus_1 = (&*SMP_ORDER - 1u8).to_bytes_be();
         let ones = vec![0xFFu8; 384];
@@ -1970,7 +2153,7 @@ mod tests {
         let mut edge: Vec<Vec<u8>> = vec![zero.clone(), vec![1], q.clone(), q_minus_1.clone(), ones.clone(), vec![0u8; 384]];
         for _ in 0..60 {
             let mut v = vec![0u8; 384];
-            OsRng.fill_bytes(&mut v);
+            crate::os_random::fill(&mut v);
             edge.push(v);
         }
         // c is a challenge: always reduced mod q.
@@ -1978,7 +2161,7 @@ mod tests {
             .into_iter()
             .chain((0..5).map(|_| {
                 let mut h = [0u8; 64];
-                OsRng.fill_bytes(&mut h);
+                crate::os_random::fill(&mut h);
                 (num_bigint::BigUint::from_bytes_be(&h) % &*SMP_ORDER).to_bytes_be()
             }))
             .collect();
@@ -1993,10 +2176,9 @@ mod tests {
 
     #[test]
     fn the_secret_scalar_is_the_padded_binding_as_before() {
-        use rand::RngCore;
         for _ in 0..50 {
             let mut binding = [0u8; 64];
-            OsRng.fill_bytes(&mut binding);
+            crate::os_random::fill(&mut binding);
             let old = SmpState::fixed_bytes(
                 &(num_bigint::BigUint::from_bytes_be(&binding) % &*SMP_ORDER), SMP_SCALAR_BYTES);
             let mut new = vec![0u8; SMP_SCALAR_BYTES];
@@ -2139,6 +2321,56 @@ mod tests {
         }
     }
 
+    /// H1 (audit 2026-11-29): a response is accepted as its value below q,
+    /// in at most 384 bytes. `d + q` used to verify exactly as `d` does (g
+    /// has order q, so g^(d+q) = g^d), and so did `d` behind 385 bytes of
+    /// zero padding; both are refused. Leading zero bytes within 384 bytes
+    /// are still accepted, as the same value (`check_scalar` reads the
+    /// value): this test was called "exactly one accepted encoding" until
+    /// the maths review of 2026-12-03 found that claim one step too strong.
+    /// Nothing is gained by it: the value, and so the proof, is unchanged,
+    /// and the peer signs what it sends. Asserted below, so a change to it
+    /// is seen.
+    #[test]
+    fn a_proof_response_is_refused_above_q_or_past_384_bytes() {
+        let (sid, fa, fb) = (b"sid-h1", b"fp-a", b"fp-b");
+        let (mut a, _) = classical_pair();
+        a.set_secret(b"same secret", sid, fa, fb);
+        let m1 = a.generate_smp1(None).expect("smp1");
+        let (fields, end) = SmpState::decode_group_elems(&m1[1..], 6).expect("decode");
+        assert_eq!(end, m1.len() - 1, "a classical SMP1 is six fields");
+
+        let rebuild = |d2: Vec<u8>| {
+            let mut f: Vec<Vec<u8>> = fields.clone();
+            f[2] = d2;
+            let refs: Vec<&[u8]> = f.iter().map(|v| v.as_slice()).collect();
+            let mut out = vec![m1[0]];
+            out.extend_from_slice(&SmpState::encode_group_elems(&refs));
+            out
+        };
+        let answer = |msg: &[u8]| {
+            let (_, mut b) = classical_pair();
+            b.set_secret(b"same secret", sid, fb, fa);
+            b.process_smp1_generate_smp2(msg)
+        };
+
+        assert!(answer(&rebuild(fields[2].clone())).is_ok(), "the honest SMP1");
+        let d2 = num_bigint::BigUint::from_bytes_be(&fields[2]);
+        let plus_q = (d2 + &*SMP_ORDER).to_bytes_be();
+        assert!(plus_q.len() <= SMP_SCALAR_BYTES);
+        assert!(answer(&rebuild(plus_q)).is_err(), "d + q verified like d");
+        let mut padded = vec![0u8; SMP_SCALAR_BYTES + 1 - fields[2].len()];
+        padded.extend_from_slice(&fields[2]);
+        assert!(answer(&rebuild(padded)).is_err(), "a padded d verified");
+        // Residual, asserted: one leading zero byte, within 384 bytes, on the
+        // challenge (64 bytes; a response is usually the full 384 already).
+        let mut f: Vec<Vec<u8>> = fields.clone();
+        f[1] = [&[0u8][..], &fields[1][..]].concat();
+        let refs: Vec<&[u8]> = f.iter().map(|v| v.as_slice()).collect();
+        let longer = [&[m1[0]][..], &SmpState::encode_group_elems(&refs)[..]].concat();
+        assert!(answer(&longer).is_ok(), "the same challenge, one zero byte longer");
+    }
+
     #[test]
     fn a_failed_run_forgets_its_secret_on_both_sides() {
         let (sid, fa, fb) = (b"sid-retry-0", b"fp-a", b"fp-b");
@@ -2257,7 +2489,7 @@ mod tests {
 
         let mut a = SmpState::new(true);
         let mut b = SmpState::new(false);
-        // Both default to SMP_VERSION_PQ_ARGON2 (0x03).
+        // Both default to SMP_VERSION_PROVEN (0x04).
 
         // Initiator sets secret first (mlkem_ek will be set in generate_smp1)
         a.set_secret(secret, sid, fp_a, fp_b);
@@ -2278,6 +2510,82 @@ mod tests {
         assert!(ok, "matching secret must verify (PQ hybrid)");
         assert!(a.is_verified());
         assert!(b.is_verified());
+    }
+
+    /// SPEC §6.4, §6.7 and §6.10, rebuilt from the text alone: the 1:1
+    /// session_id (ssid and 24 zero bytes), the transcript key (that
+    /// session_id zero-padded to 64 bytes, not a hash of it), the 21-byte
+    /// domain, KDF usage 0x20, and the signed input (4-byte length ||
+    /// pq_binding_key || wire bytes, pure ML-DSA-87, empty FIPS 204 context).
+    /// Review of 2026-12-03: the spec said a 12-byte domain and a
+    /// SHA3-512(ssid) transcript key, which no build has ever used; an
+    /// implementation written from it would not have interoperated.
+    #[test]
+    fn the_pq_binding_is_what_the_spec_says() {
+        let mut sid = [0u8; 32];
+        sid[..8].copy_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+        let (fp_a, fp_b) = ([0xAAu8; 57], [0xBBu8; 57]);
+        let mut a = SmpState::new(true);
+        let mut b = SmpState::new(false);
+        a.set_secret(b"spec", &sid, &fp_a, &fp_b);
+        b.set_secret(b"spec", &sid, &fp_b, &fp_a);
+        let m1 = a.generate_smp1(None).expect("smp1");
+        let m2 = b.process_smp1_generate_smp2(&m1).expect("smp2");
+
+        // transcript_tag = HMAC-SHA3-512(pad64(session_id), smp1_wire_bytes)
+        let mut pad64 = [0u8; 64];
+        pad64[..32].copy_from_slice(&sid);
+        let mut mac = <Hmac<Sha3_512> as KeyInit>::new_from_slice(&pad64).expect("key");
+        Update::update(&mut mac, &m1);
+        let tag = mac.finalize().into_bytes();
+
+        // kem_ss, as the initiator decapsulates it from SMP2's ct.
+        let (_, end) = SmpState::decode_group_elems(&m2[1..], 11).expect("decode");
+        let ct_at = 1 + end;
+        let pk_at = ct_at + MLKEM_CT_SIZE;
+        let sig_at = pk_at + MLDSA_PUB_SIZE;
+        let dk = a.pq.mlkem_sk.as_ref().expect("initiator dk").expose().to_vec();
+        let kem_ss = mlkem_decapsulate(&dk, &m2[ct_at..pk_at]).expect("decapsulate");
+
+        // pq_binding_key = KDF_1(0x20, domain || kem_ss || transcript_tag, 32)
+        let spec_key = |domain: &[u8], tag: &[u8]| {
+            let mut ikm = domain.to_vec();
+            ikm.extend_from_slice(kem_ss.expose());
+            ikm.extend_from_slice(tag);
+            kdf::kdf_1(0x20, &ikm, 32)
+        };
+        let domain = b"OTRv4+SMP-PQ-BIND-v1\x00";
+        assert_eq!(domain.len() + 32 + 64, 117, "SPEC §6.7: the KDF input is 117 bytes");
+        let binding = spec_key(domain, &tag);
+        assert_eq!(
+            binding.as_slice(),
+            b.pq.pq_binding_key.as_ref().expect("responder key").expose_slice(),
+        );
+
+        // What the spec used to say gives another key.
+        let old_tag = {
+            let mut m = <Hmac<Sha3_512> as KeyInit>::new_from_slice(&Sha3_512::digest(&sid[..8]))
+                .expect("key");
+            Update::update(&mut m, &m1);
+            m.finalize().into_bytes()
+        };
+        assert_ne!(spec_key(b"OTRv4+SMP-PQ", &old_tag), binding);
+
+        // signed_input = INT(32) || pq_binding_key || wire_bytes
+        let mut signed = 32u32.to_be_bytes().to_vec();
+        signed.extend_from_slice(&binding);
+        signed.extend_from_slice(&m2[..sig_at]);
+        assert!(crate::mldsa::raw_verify(
+            &m2[pk_at..sig_at], &signed, &m2[sig_at..sig_at + MLDSA_SIG_SIZE]));
+
+        // The initiator derives the same key from the same SMP1-only tag.
+        let m3 = a.process_smp2_generate_smp3(&m2).expect("smp3");
+        assert_eq!(
+            binding.as_slice(),
+            a.pq.pq_binding_key.as_ref().expect("initiator key").expose_slice(),
+        );
+        let m4 = b.process_smp3_generate_smp4(&m3).expect("smp4");
+        assert!(a.process_smp4(&m4).expect("final"));
     }
 
     // ── PQC_DECISIONS.md (e): SMP's ML-DSA-87 keys are made fresh for each
@@ -2475,10 +2783,14 @@ mod tests {
         st.secret.expose().to_vec()
     }
 
+    /// Every new run is 0x04 (Argon2id, hybrid PQ, the OTRv4 proofs): the
+    /// version a forged SMP3 cannot pass. Nothing earlier is spoken.
     #[test]
     fn argon2_is_the_default_for_new_sessions() {
-        assert_eq!(SmpState::new(true).version, SMP_VERSION_PQ_ARGON2);
-        assert_eq!(SmpState::new(false).version, SMP_VERSION_PQ_ARGON2);
+        for s in [SmpState::new(true), SmpState::new(false)] {
+            assert_eq!(s.version, SMP_VERSION_PROVEN);
+            assert!(uses_argon2(s.version) && is_pq(s.version));
+        }
     }
 
     #[test]
@@ -2490,7 +2802,7 @@ mod tests {
 
         let mut a = SmpState::new(true);
         let mut b = SmpState::new(false);
-        assert_eq!(a.version, SMP_VERSION_PQ_ARGON2);
+        assert_eq!(a.version, SMP_VERSION_PROVEN);
 
         a.set_secret(secret, sid, fp_a, fp_b);
         let m1 = a.generate_smp1(None).expect("argon2 smp1");
@@ -2769,5 +3081,231 @@ mod tests {
         assert_eq!(ARGON2_M_COST_KIB, 65_536);
         assert_eq!(ARGON2_T_COST, 3);
         assert_eq!(ARGON2_P_COST, 4);
+    }
+}
+
+#[cfg(test)]
+mod hostile_smp_tests {
+    //! Review of 2026-11-30 (rc.216).
+    //!
+    //! First, the defect 0x04 fixes: under 0x03 an initiator who did not know
+    //! the secret could make the responder verify. SMP3 carried no proof for
+    //! Pa and Qa, and the proof for Ra did not tie it to g3a, so Mallory could
+    //! send Qa = Qb g1^t, Pa = Pb g3^t and Ra = (Qa/Qb)^a3 = g3a^t, and the
+    //! responder's Ra^b3 == Pa/Pb held.
+    //!
+    //! Then the checks a mutation run showed no test guarding: the group
+    //! element range and subgroup checks and the zero-knowledge proofs. The
+    //! classical wire (0x01) is used so that only the check under test
+    //! stands in the way. On the PQ wire an outsider's change is caught by
+    //! the ML-DSA signature too, but a peer signs whatever it sends, and
+    //! against a peer these checks are all there is.
+    use super::*;
+    use num_bigint::BigUint;
+
+    const SID: &[u8] = b"sid-hostile";
+    const FA: &[u8] = b"fp-a";
+    const FB: &[u8] = b"fp-b";
+
+    /// (initiator, responder), classical wire; `alice` and `bob` are the
+    /// passphrases each typed.
+    fn pair_with(alice: &[u8], bob: &[u8]) -> (SmpState, SmpState) {
+        let mut a = SmpState::new(true);
+        let mut b = SmpState::new(false);
+        a.version = SMP_VERSION_CLASSICAL;
+        b.version = SMP_VERSION_CLASSICAL;
+        a.set_secret(alice, SID, FA, FB);
+        b.set_secret(bob, SID, FB, FA);
+        (a, b)
+    }
+
+    fn pair() -> (SmpState, SmpState) { pair_with(b"the same secret", b"the same secret") }
+
+    fn fields(msg: &[u8], n: usize) -> Vec<Vec<u8>> {
+        let (f, end) = SmpState::decode_group_elems(&msg[1..], n).expect("decode");
+        assert_eq!(end, msg.len() - 1, "a classical message of {n} fields");
+        f
+    }
+
+    fn build(version: u8, f: &[Vec<u8>]) -> Vec<u8> {
+        let refs: Vec<&[u8]> = f.iter().map(|v| v.as_slice()).collect();
+        let mut out = vec![version];
+        out.extend_from_slice(&SmpState::encode_group_elems(&refs));
+        out
+    }
+
+    /// `msg` (of `n` fields) with field `i` replaced.
+    fn with_field(msg: &[u8], n: usize, i: usize, value: Vec<u8>) -> Vec<u8> {
+        let mut f = fields(msg, n);
+        f[i] = value;
+        build(msg[0], &f)
+    }
+
+    /// (x + 1) mod q: another value that is still a scalar.
+    fn next_scalar(x: &[u8]) -> Vec<u8> {
+        ((BigUint::from_bytes_be(x) + 1u8) % &*SMP_ORDER).to_bytes_be()
+    }
+
+    fn big(b: &[u8]) -> BigUint { BigUint::from_bytes_be(b) }
+
+    fn smp_error(r: &Result<Vec<u8>>, text: &str) -> bool {
+        matches!(r, Err(OtrError::Smp(m)) if m.contains(text))
+    }
+
+    // ── the forged verification ──────────────────────────────────────────
+
+    /// Mallory, the initiator, has the wrong passphrase. She reads Bob's
+    /// SMP2 as anyone would and builds SMP3 to pass his equality check.
+    fn mallory_vs_bob() -> (SmpState, SmpState, Vec<u8>) {
+        let (mut a, mut b) = pair_with(b"mallory does not know it", b"the real secret");
+        let m1 = a.generate_smp1(None).expect("smp1");
+        let m2 = b.process_smp1_generate_smp2(&m1).expect("smp2");
+        (a, b, m2)
+    }
+
+    #[test]
+    fn an_initiator_without_the_secret_cannot_make_the_responder_verify() {
+        let (mut a, mut b, m2) = mallory_vs_bob();
+        let honest = a.process_smp2_generate_smp3(&m2).expect("smp3");
+        let f2 = fields(&m2, 11);
+        let (g3b, pb, qb) = (big(&f2[3]), big(&f2[6]), big(&f2[7]));
+        let p = &*SMP_PRIME;
+        let a3 = a.a3.expose().to_vec();
+        let g3 = SmpState::mod_exp(&g3b, &a3, p);
+        let g2 = big(a.g2.as_ref().expect("g2"));
+        let t = SmpState::random_exponent();
+        let qa = (&qb * SmpState::mod_exp(&SMP_GEN, t.expose(), p)) % p;
+        let pa = (&pb * SmpState::mod_exp(&g3, t.expose(), p)) % p;
+        let base = (&qa * SmpState::mod_inv(&qb)) % p;
+        let ra = SmpState::mod_exp(&base, &a3, p);
+        let (pa_b, qa_b, ra_b) = (SmpState::fe_bytes(&pa), SmpState::fe_bytes(&qa),
+                                  SmpState::fe_bytes(&ra));
+        assert_eq!(SmpState::mod_exp(&ra, b.b3.expose(), p), (&pa * SmpState::mod_inv(&pb)) % p,
+                   "the forged values pass the equality check: only the proofs stop them");
+        // Ra's own proof is honest (Mallory knows a3); for Pa and Qa she has
+        // no exponent, so her best is a proof made with her own values.
+        let g3a = a.g3a.clone().expect("g3a");
+        let (cr, d7) = SmpState::compute_eq_proof(
+            7, SmpState::random_exponent().expose(), &a3, &g3a, &base, &ra_b);
+        let (cp, d5, d6) = SmpState::compute_pq_proof(
+            6, SmpState::random_exponent().expose(), SmpState::random_exponent().expose(),
+            t.expose(), a.secret.expose(), &pa_b, &qa_b, &g2, &g3);
+        let forged = build(honest[0], &[pa_b.clone(), qa_b.clone(), cp, d5, d6,
+                                        ra_b.clone(), cr.clone(), d7.clone()]);
+        let r = b.process_smp3_generate_smp4(&forged);
+        assert!(smp_error(&r, "Pa/Qa"), "{:?}", r.as_ref().map(|_| ()));
+        assert!(!b.is_verified());
+
+        // 0x03's SMP3 shape, with no proof for Pa and Qa at all.
+        let (_a, mut b, _) = mallory_vs_bob();
+        let old_shape = build(honest[0], &[pa_b, qa_b, ra_b, cr, d7]);
+        assert!(b.process_smp3_generate_smp4(&old_shape).is_err());
+        assert!(!b.is_verified());
+    }
+
+    /// A run up to and including SMP `upto` (1 to 4): both states and the
+    /// messages so far. A failed step fails the run, so each variant of a
+    /// message is tried on a run of its own.
+    struct Run { a: SmpState, b: SmpState, m: Vec<Vec<u8>> }
+
+    fn run_to(upto: usize) -> Run {
+        let (mut a, mut b) = pair();
+        let mut m = vec![a.generate_smp1(None).expect("smp1")];
+        if upto >= 2 { m.push(b.process_smp1_generate_smp2(&m[0]).expect("smp2")); }
+        if upto >= 3 { m.push(a.process_smp2_generate_smp3(&m[1]).expect("smp3")); }
+        if upto >= 4 { m.push(b.process_smp3_generate_smp4(&m[2]).expect("smp4")); }
+        Run { a, b, m }
+    }
+
+    /// Ra must be (Qa/Qb) to the exponent in g3a, and Rb to the one in g3b.
+    #[test]
+    fn an_r_under_another_exponent_is_refused() {
+        let p = &*SMP_PRIME;
+        let other_exponent_r = |x: &Run, version: u8, g3x: Vec<u8>| {
+            let qa = big(&fields(&x.m[2], 8)[1]);
+            let qb = big(x.b.qb.as_ref().expect("qb"));
+            let base = (qa * SmpState::mod_inv(&qb)) % p;
+            let e = SmpState::random_exponent();
+            let r = SmpState::fe_bytes(&SmpState::mod_exp(&base, e.expose(), p));
+            let (c, d) = SmpState::compute_eq_proof(
+                version, SmpState::random_exponent().expose(), e.expose(), &g3x, &base, &r);
+            (r, c, d)
+        };
+
+        let mut x = run_to(3);
+        let (ra, cr, d7) = other_exponent_r(&x, 7, x.a.g3a.clone().expect("g3a"));
+        let mut f = fields(&x.m[2], 8);
+        f[5] = ra; f[6] = cr; f[7] = d7;
+        let r = x.b.process_smp3_generate_smp4(&build(x.m[2][0], &f));
+        assert!(smp_error(&r, "R ZKP"), "Ra: {:?}", r.as_ref().map(|_| ()));
+        assert!(!x.b.is_verified());
+
+        let mut x = run_to(4);
+        let (rb, cr2, d8) = other_exponent_r(&x, 8, x.b.g3b.clone().expect("g3b"));
+        let forged = build(x.m[3][0], &[rb, cr2, d8]);
+        assert!(matches!(x.a.process_smp4(&forged),
+                         Err(OtrError::Smp(m)) if m.contains("R ZKP")), "Rb");
+        assert!(!x.a.is_verified());
+    }
+
+    #[test]
+    fn a_pa_qa_or_pb_qb_proof_that_does_not_verify_is_refused() {
+        for i in [8usize, 9, 10] {                     // cP, D5, D6 of Pb/Qb
+            let mut x = run_to(2);
+            let bad = with_field(&x.m[1], 11, i, next_scalar(&fields(&x.m[1], 11)[i]));
+            let r = x.a.process_smp2_generate_smp3(&bad);
+            assert!(smp_error(&r, "Pb/Qb"), "SMP2 field {i}: {:?}", r.as_ref().map(|_| ()));
+        }
+        for i in [2usize, 3, 4] {                      // cP, D5, D6 of Pa/Qa
+            let mut x = run_to(3);
+            let bad = with_field(&x.m[2], 8, i, next_scalar(&fields(&x.m[2], 8)[i]));
+            let r = x.b.process_smp3_generate_smp4(&bad);
+            assert!(smp_error(&r, "Pa/Qa"), "SMP3 field {i}: {:?}", r.as_ref().map(|_| ()));
+            assert!(!x.b.is_verified());
+        }
+        let mut x = run_to(3);
+        x.b.process_smp3_generate_smp4(&x.m[2]).expect("the genuine SMP3");
+        assert!(x.b.is_verified());
+    }
+
+    // ── element range, subgroup and the share proofs ──────────────────────
+
+    /// 1 is in the subgroup (1^q = 1) and a "proof" for it needs no secret,
+    /// so only the range check refuses it. p - 2 is in range but not in the
+    /// subgroup (p = 7 mod 8: -1 is a non-residue, 2 a residue), so only the
+    /// subgroup check refuses it.
+    #[test]
+    fn an_smp1_element_outside_the_group_is_refused_as_out_of_range() {
+        let (mut a, _) = pair();
+        let m1 = a.generate_smp1(None).expect("smp1");
+        let (p, q) = (&*SMP_PRIME, SMP_ORDER.to_bytes_be());
+        let one = BigUint::from(1u8);
+        let minus_two = p - 2u8;
+        assert_eq!(SmpState::mod_exp(&one, &q, p), one, "1 is in the subgroup");
+        assert_ne!(SmpState::mod_exp(&minus_two, &q, p), one, "p - 2 is not");
+        for (what, v) in [("1", one.to_bytes_be()), ("p-2", minus_two.to_bytes_be()),
+                          ("0", vec![0u8]), ("p-1", (p - 1u8).to_bytes_be()),
+                          ("p", p.to_bytes_be())] {
+            for i in [0usize, 3] {                     // g2a, g3a
+                let (_, mut b) = pair();
+                let r = b.process_smp1_generate_smp2(&with_field(&m1, 6, i, v.clone()));
+                assert!(matches!(r, Err(OtrError::SmpRange)), "{what} as field {i}");
+            }
+        }
+        let (_, mut b) = pair();
+        b.process_smp1_generate_smp2(&m1).expect("the genuine SMP1");
+    }
+
+    #[test]
+    fn a_share_proof_that_does_not_verify_is_refused() {
+        let (mut a, _) = pair();
+        let m1 = a.generate_smp1(None).expect("smp1");
+        for i in [1usize, 2, 4, 5] {                   // c2, d2, c3, d3
+            let (_, mut b) = pair();
+            let bad = with_field(&m1, 6, i, next_scalar(&fields(&m1, 6)[i]));
+            let r = b.process_smp1_generate_smp2(&bad);
+            assert!(smp_error(&r, "ZKP verification failed"), "field {i}: {:?}",
+                    r.as_ref().map(|_| ()));
+        }
     }
 }

@@ -19,6 +19,7 @@ real OtrApp engines doing a real DAKE.
 from source_of import transport_source  # noqa: E402
 import asyncio
 import os
+import pathlib
 import sys
 import tempfile
 import types
@@ -182,6 +183,11 @@ class _Client(dict):
         self.sent = []
         self.boundjid = types.SimpleNamespace(resource="me", bare=ALICE)
 
+    @property
+    def plugin(self):
+        """slixmpp's plugin table: this fake is one."""
+        return self
+
     def send_message(self, mto=None, mbody=None, mtype=None):
         self.sent.append((str(mto), mbody))
 
@@ -272,11 +278,11 @@ class TestTheWire:
 
     def test_we_advertise_the_feature(self):
         t = _transport({})
-        t._client["xep_0115"] = types.SimpleNamespace(
+        t._client.plugin["xep_0115"] = types.SimpleNamespace(
             caps_node="", update_caps=lambda **kw: None)
         t._advertise(t._client)
         assert caps.FEATURE in t._client.disco.features
-        assert t._client["xep_0115"].caps_node == caps.CAPS_NODE
+        assert t._client.plugin["xep_0115"].caps_node == caps.CAPS_NODE
 
 
 # -- the app, with two real engines -----------------------------------------------
@@ -428,7 +434,7 @@ class TestAutomaticOtr:
 class TestBothClientsAgree:
 
     def test_the_termux_client_advertises_the_same_feature(self):
-        src = open(os.path.join(ROOT, "client", "otrv4plus_xmpp.py"), encoding="utf-8").read()
+        src = pathlib.Path(os.path.join(ROOT, "client", "otrv4plus_xmpp.py")).read_text(encoding="utf-8")
         assert "_caps.FEATURE" in src and "add_feature" in src
 
     def test_the_android_transport_registers_entity_capabilities(self):

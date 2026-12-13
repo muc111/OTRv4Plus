@@ -268,3 +268,41 @@ def test_an_older_app_is_still_removed_by_the_commit():
     assert "removed_us" in e.changes(), "an older one by the removal commit"
     [(_op, _room, seen, _log)] = rooms.calls
     assert all(ended and not secure for ended, secure in seen.values())
+
+
+# -- which deletion notices went, and which came (diagnostics, 2026-12-07) --------
+#
+# Device reports, 2026-12-03: neither member recorded the creator's word in the
+# group, the removal or the room's destroy, and nothing on either side showed
+# which had been sent. Every one is now recorded, sent or not.
+
+def _groups_events():
+    from android_bridge.trace import TRACE
+    return [(e["event"], e["fields"].get("reason")) for e in TRACE.events()
+            if e["component"] == "groups"]
+
+
+def test_the_creators_word_in_the_group_is_recorded_sent_or_not():
+    from android_bridge.trace import TRACE
+    TRACE.clear()
+    w, (a, b) = _group(2)
+    assert not b.groups.announce_deleted(ROOM)          # not the creator
+    assert ("deleted_announce_skipped", "not_creator") in _groups_events()
+    assert a.groups.announce_deleted(ROOM)
+    assert ("deleted_announced", None) in _groups_events()
+    TRACE.clear()
+
+
+def test_the_otr_notice_is_recorded_taken_or_refused():
+    from android_bridge.groups import GROUP_DELETED_SIGNAL
+    from android_bridge.trace import TRACE
+    TRACE.clear()
+    w, (a, b, c) = _group(3)
+    w.pair(b.jid, c.jid)
+    w.private(b.jid, c.jid, GROUP_DELETED_SIGNAL + ROOM)   # b is not the creator
+    assert ("deleted_notice_refused", "not_the_creator") in _groups_events()
+    assert c.groups.is_secure(ROOM)
+    w.private(a.jid, c.jid, GROUP_DELETED_SIGNAL + ROOM)
+    assert ("deleted_by_notice", None) in _groups_events()
+    assert not c.groups.is_secure(ROOM)
+    TRACE.clear()

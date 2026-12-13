@@ -12,8 +12,6 @@ use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use aes_gcm::aead::Aead;
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, ZeroizeOnDrop};
-use rand::rngs::OsRng;
-use rand::RngCore;
 
 use crate::kdf::{kdf_chain, kdf_root, kdf_brace_rotate, kdf_mkmac, mkmac_fingerprint};
 use crate::header::{RatchetHeader, RatchetError};
@@ -560,7 +558,7 @@ impl DoubleRatchet {
         let aad = self.aad(&header_bytes, &item);
 
         let mut nonce_bytes = [0u8; 12];
-        OsRng.fill_bytes(&mut nonce_bytes);
+        crate::os_random::fill(&mut nonce_bytes);
 
         let cipher = Aes256Gcm::new_from_slice(&enc_key)
             .map_err(|e| RatchetError::Protocol(format!("AES key error: {e}")))?;
@@ -615,9 +613,11 @@ impl DoubleRatchet {
             )));
         }
 
-        if self.dh_pub_remote.is_none() {
-            self.dh_pub_remote = Some(header.dh_pub);
-        }
+        // The peer's first ratchet key is recorded below, after the message
+        // authenticates. Recording it here let one forged message, sent
+        // before the first genuine one, pin a key the peer never had: every
+        // genuine message after it was then routed as a new DH step, failed,
+        // and the session could not receive again (audit 2026-11-29, F1).
 
         // Skipped-key path: peek, authenticate, and only then consume. The
         // previous code removed the key before decrypting, so a forged
@@ -663,7 +663,11 @@ impl DoubleRatchet {
         let mut scratch_ck = self.chain_key_recv;
         let mut pending_skipped = PendingSkipped::with_capacity(skip_count);
         for n in self.msg_num_recv..header.msg_num {
-            let (mut next_ck, mut enc_key, _) = kdf_chain(&scratch_ck);
+            // The MKmac kdf_chain also returns is not needed here (the
+            // skipped store re-derives it from MKenc), but it is key material:
+            // wiped, not dropped as it is.
+            let (mut next_ck, mut enc_key, mut mkmac) = kdf_chain(&scratch_ck);
+            mkmac.zeroize();
             scratch_ck.zeroize();
             scratch_ck = next_ck;
             next_ck.zeroize();
@@ -671,7 +675,8 @@ impl DoubleRatchet {
             enc_key.zeroize();
         }
 
-        let (mut next_ck, mut enc_key, _) = kdf_chain(&scratch_ck);
+        let (mut next_ck, mut enc_key, mut mkmac) = kdf_chain(&scratch_ck);
+        mkmac.zeroize();   // re-derived from recv_enc_key once authenticated
         scratch_ck.zeroize();
 
         let recv_enc_key = enc_key;
@@ -706,6 +711,9 @@ impl DoubleRatchet {
         self.chain_key_recv = next_ck;
         next_ck.zeroize();
 
+        if self.dh_pub_remote.is_none() {
+            self.dh_pub_remote = Some(header.dh_pub);   // F1: only once authenticated
+        }
         self.msg_num_recv = header.msg_num.checked_add(1)
             .ok_or_else(|| RatchetError::Protocol("Message counter overflow".into()))?;
         self.seen.insert(&header.dh_pub, header.msg_num);
@@ -901,14 +909,16 @@ impl DoubleRatchet {
         new_recv_chain.zeroize();
         let mut pending_skipped = PendingSkipped::with_capacity(header.msg_num);
         for n in 0..header.msg_num {
-            let (mut next, mut mk, _) = kdf_chain(&scratch_ck);
+            let (mut next, mut mk, mut mkmac) = kdf_chain(&scratch_ck);
+            mkmac.zeroize();   // key material: wiped, not dropped (see above)
             scratch_ck.zeroize();
             scratch_ck = next;
             next.zeroize();
             pending_skipped.push(n, mk);
             mk.zeroize();
         }
-        let (mut next_recv_ck, mut enc_key, _) = kdf_chain(&scratch_ck);
+        let (mut next_recv_ck, mut enc_key, mut mkmac) = kdf_chain(&scratch_ck);
+        mkmac.zeroize();   // re-derived from recv_enc_key once authenticated
         scratch_ck.zeroize();
         let mut recv_enc_key = enc_key;
 
@@ -1924,6 +1934,28 @@ mod tests {
         assert_eq!(deliver(&mut b, &third).unwrap(), b"third");
     }
 
+    /// Audit 2026-11-29, F1: the first message a session receives fixes the
+    /// peer's ratchet key, and a forgery sent before it used to fix it
+    /// instead. The forgery was rejected, but the key it named stayed, so the
+    /// genuine first message (under the peer's real key) was taken for a DH
+    /// step it never made, failed, and so did everything after it.
+    #[test]
+    fn a_forged_first_message_does_not_fix_the_peers_key() {
+        let (mut a, mut b) = pair();
+        let good = a.encrypt(b"first").unwrap();
+
+        let mut forged = a.encrypt(b"x").unwrap();
+        forged.header[..56].copy_from_slice(&[0x5A; 56]);   // a key Alice never had
+        assert!(deliver(&mut b, &forged).is_err(), "forgery must be rejected");
+        assert!(b.dh_pub_remote.is_none(), "a rejected message named the peer's key");
+        assert!(b.is_new_dh(&good.header),
+                "with no key yet, the router sends the first message the same-DH way");
+
+        assert_eq!(deliver(&mut b, &good).unwrap(), b"first");
+        assert_eq!(b.dh_pub_remote, Some([0xAA; 56]), "fixed by the message that authenticated");
+        assert!(!b.is_new_dh(&a.encrypt(b"second").unwrap().header));
+    }
+
     /// RT-1, the skip_keys variant: a forged message claiming a distant
     /// msg_num used to advance the chain by that many steps and move
     /// msg_num_recv forward, after which every genuine message was rejected
@@ -2267,6 +2299,42 @@ mod pq_ratchet {
         (a, b)
     }
 
+    // ── Review of 2026-11-30 (rc.216): the two receive checks of a DH step
+    // that a mutation run showed no test guarding. Each test fails if its
+    // check is removed.
+
+    /// A frame that already arrived, replayed after the conversation moved
+    /// on to later keys, is named a replay before anything is derived (it
+    /// would fail later as undecryptable, after a DH step's worth of work).
+    #[test]
+    fn a_replay_of_an_earlier_dh_step_is_named_a_replay() {
+        let (mut a, mut b) = started(false);
+        let first = send(&mut a, b"one");
+        assert_eq!(recv(&mut b, &first).expect("one"), b"one");
+        let m = send(&mut b, b"reply");
+        assert_eq!(recv(&mut a, &m).expect("reply"), b"reply");
+        let m = send(&mut a, b"two");
+        assert_eq!(recv(&mut b, &m).expect("two"), b"two");
+        assert!(b.r.is_new_dh(&first.header), "it is taken as a DH step");
+        assert!(matches!(recv(&mut b, &first), Err(RatchetError::ReplayDetected(_))));
+    }
+
+    /// A DH step whose header claims more skipped messages than the limit is
+    /// refused before a single key is derived: unauthenticated, the claim
+    /// would otherwise cost up to 2^32 derivations and an allocation to match.
+    #[test]
+    fn a_dh_step_claiming_too_many_skipped_messages_is_refused_first() {
+        let (mut a, mut b) = started(false);
+        let m = send(&mut a, b"x");
+        assert!(b.r.is_new_dh(&m.header));
+        let hdr = RatchetHeader::decode(&m.header).expect("header");
+        let mut forged = m.clone();
+        forged.header = RatchetHeader::new(hdr.dh_pub, hdr.prev_chain_len, MAX_SKIP + 1)
+            .encode().to_vec();
+        assert!(matches!(recv(&mut b, &forged), Err(RatchetError::MaxSkipExceeded(_))));
+        assert_eq!(recv(&mut b, &m).expect("the genuine one"), b"x");
+    }
+
     #[test]
     fn a_conversation_rotates_a_fresh_post_quantum_secret_every_round_trip() {
         let (mut a, mut b) = started(true);
@@ -2454,6 +2522,43 @@ mod l1_retirement {
         assert!(published(&send(&mut b, b"reply")).contains(&r.mac_key));
     }
 
+    /// The release-keys guarantee (SPEC §5.8), at the layer that decides it:
+    /// nothing that authenticates a 1:1 message is the sender's alone. The
+    /// receiver derives the very keys the sender used, so the receiver could
+    /// have made a different message at the same position that passes the
+    /// same check; and once the receiver publishes the MAC key, anyone
+    /// holds it. Whatever a third party is shown, keys included, the real
+    /// sender and the other party produce frames it cannot tell apart.
+    #[test]
+    fn after_release_a_third_party_cannot_tell_the_sender_from_the_other_party() {
+        use aes_gcm::aead::Payload;
+        let (mut a, mut b) = started();
+        // The keys of Alice's next message, as Bob's side holds them before
+        // it arrives: derived from Bob's own receiving chain.
+        let (_, bob_enc, bob_mac) = kdf_chain(&b.r.chain_key_recv);
+        let real = send(&mut a, b"what alice said");
+        assert_eq!(real.mac_key, bob_mac.to_vec(),
+                   "Alice's MAC key for it is the one Bob derives");
+        // Bob makes a frame of his own at that position, under those keys
+        // and the same header, with a nonce of his choosing.
+        let nonce = [0x5au8; 12];
+        let aad = b.r.aad(&real.header, &real.kem_item);
+        let sealed = Aes256Gcm::new_from_slice(&bob_enc).expect("key")
+            .encrypt(&Nonce::from(nonce), Payload { msg: b"what bob made up", aad: &aad })
+            .expect("seal");
+        let (ct, tag) = sealed.split_at(sealed.len() - 16);
+        let tag: [u8; 16] = tag.try_into().expect("tag");
+        // The receiver's own check accepts it exactly as it accepts Alice's,
+        // and it carries the very MAC key Alice's frame carries.
+        let made = b.r.decrypt_same_dh(&real.header, ct, &nonce, &tag, &real.kem_item)
+            .expect("the other party's frame passes the receiver's check");
+        assert_eq!(made.plaintext, b"what bob made up");
+        assert_eq!(made.mac_key, real.mac_key);
+        // Release: Bob's next message publishes that MAC key; from then on
+        // anyone can compute the outer MAC of either frame.
+        assert!(published(&send(&mut b, b"reply")).contains(&real.mac_key));
+    }
+
     #[test]
     fn a_sender_never_publishes_its_own_keys_not_even_across_dh_steps() {
         let (mut a, mut b) = started();
@@ -2608,6 +2713,34 @@ mod l1_retirement {
             assert!(!first.contains(&m.mac_key.to_vec()), "provable while part 2 is missing");
             assert!(!b.r.holds_mac_key(&m.mac_key), "and held nowhere in the ratchet");
         }
+    }
+
+    /// The residual of a long file transfer received without a reply (SPEC
+    /// §5.8; docs/SECURITY_ISSUES.md L1): every chunk is a received message,
+    /// so it retires one key; the queue keeps MAX_RETIRED and past it the
+    /// oldest is wiped unpublished. Bob receives one message more than that
+    /// and sends nothing in between, as a file's receiver does; even his
+    /// close then publishes every key but the first, which is held nowhere.
+    #[test]
+    fn residual_past_max_retired_unanswered_the_oldest_key_is_never_published() {
+        use std::collections::HashSet;
+        let (mut a, mut b) = pair();
+        let sent: Vec<_> = (0..=MAX_RETIRED).map(|i| {
+            let m = send(&mut a, format!("c{i}").as_bytes());
+            recv(&mut b, &m).expect("received");
+            m
+        }).collect();
+        assert_eq!(b.r.retired_count(), MAX_RETIRED, "the queue is bounded");
+        b.r.retire_all();
+        let mut out = HashSet::new();
+        while b.r.retired_count() > 0 {
+            out.extend(published(&b.r.encrypt_final(b"").expect("final")));
+        }
+        assert!(!out.contains(&sent[0].mac_key.to_vec()), "the oldest key was never published");
+        assert!(!b.r.holds_mac_key(&sent[0].mac_key), "and it is held nowhere");
+        assert!(sent[1..].iter().all(|m| out.contains(&m.mac_key.to_vec())),
+                "every later key is published at the close");
+        assert_eq!(out.len(), MAX_RETIRED);
     }
 
     #[test]

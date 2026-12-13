@@ -32,6 +32,7 @@ traffic are never handed to anything.
 from __future__ import annotations
 
 import asyncio
+import otrv4plus_tasks as _tasks
 import logging
 import os
 import time
@@ -243,7 +244,7 @@ class SyncMixin:
     def _csi(self):
         client = getattr(self, "_client", None)
         try:
-            plugin = client["xep_0352"]
+            plugin = client.plugin["xep_0352"]
             return plugin if getattr(plugin, "enabled", False) else None
         except Exception:
             return None
@@ -386,7 +387,7 @@ class SyncMixin:
             return
         try:
             if self._on_loop_thread():
-                loop.create_task(self._sync_after_session())
+                _tasks.spawn(self._sync_after_session(), loop=loop)
             else:
                 asyncio.run_coroutine_threadsafe(self._sync_after_session(), loop)
         except Exception:
@@ -394,7 +395,7 @@ class SyncMixin:
 
     async def _features(self, jid: str) -> List[str]:
         try:
-            info = await self._client["xep_0030"].get_info(jid=jid, timeout=60)
+            info = await self._client.plugin["xep_0030"].get_info(jid=jid, timeout=60)
             return [str(f) for f in info["disco_info"]["features"]]
         except Exception:
             return []

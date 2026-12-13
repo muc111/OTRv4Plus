@@ -40,7 +40,7 @@ not retain (`android_bridge/app.py`, `bind_smp_secret`).
 |---|---|---|---|
 | X448 (DAKE, ratchet DH, voice) | `ed448-goldilocks-plus` | `key_handles.rs`, `ratchet.rs`, `dake.rs`, `voice.rs` | `X448KeyHandle` (no private getter); DH outputs never |
 | ML-KEM-1024 (DAKE, brace KEM, voice) | `ml-kem` | `mlkem.rs`, `dake.rs`, `ratchet.rs`, `voice.rs` | `MlKem1024Keypair`; shared secrets never |
-| ML-DSA-87 (DAKE authentication) | `ml-dsa` | `mldsa.rs` | `MlDsa87KeyHandle`; signatures and public keys |
+| ML-DSA-87 (SMP binding; not in the DAKE since v3) | `ml-dsa` | `mldsa.rs` | per-run keys inside `smp.rs`; signatures and public keys |
 | Ed448 (identity, profile signatures, ring signature) | `ed448-goldilocks-plus` | `key_handles.rs`, `ring_sig.rs` | `Ed448KeyHandle` (no seed getter) |
 | OTRv4 KDF, SHAKE-256 / SHA3 | `sha3` | `kdf.rs`, `dake.rs`, `ratchet.rs` | derived keys never |
 | AES-256-GCM (messages, media, files, at-rest) | `aes-gcm` | `ratchet.rs`, `voice.rs`, `filetransfer.rs`, `aead.rs`, `identity.rs` | ciphertext; keys only for at-rest storage (see residuals) |
@@ -51,7 +51,7 @@ not retain (`android_bridge/app.py`, `bind_smp_secret`).
 | File-transfer keys and chunk AEAD | `aes-gcm`, `sha3` (via `kdf.rs`) | `filetransfer.rs` | handles, envelopes, ciphertext |
 | Identity sealing (Termux XMPP only) | `aes-gcm` | `identity.rs`, `at_rest.rs` (`FileDek`) | sealed record bytes; the DEK is a Rust `FileDek` |
 | At-rest SMP auto-respond store (Termux) | `aes-gcm`, `sha3`, `argon2` (legacy files only) | `at_rest.rs` (`SmpSecretStore`) | booleans and peer names; no passphrase getter |
-| Randomness for keys | `rand`, `rand_core`, `getrandom` | all of the above (`OsRng`) | — |
+| Randomness for keys | `getrandom` (the OS CSPRNG) | `os_random.rs`, the only source every module above draws from (`fill`, `try_fill`); `rand` is used only for the voice masks' non-secret pitch and formant draws, seeded from it | — |
 | Zeroisation | `zeroize` | `secure_mem.rs` (`SecretBytes`) and every key type | explicit `zeroize()` / `discard()` methods |
 
 There is no second implementation of any of these in shipped code. The last

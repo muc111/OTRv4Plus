@@ -78,15 +78,20 @@ internal class ChaquopyGroups(private val handles: BridgeHandles) : SecureGroups
     override fun groupCallState(room: String): GroupCallState {
         val result = call("group_call_state", room) ?: return GroupCallState()
         val value = listValue(result) ?: return GroupCallState()
-        val people = runCatching {
-            value.callAttr("get", "participants")?.asList()?.map { it.toString() }
+        fun names(key: String): List<String> = runCatching {
+            value.callAttr("get", key)?.asList()?.map { it.toString() }
         }.getOrNull() ?: emptyList()
         return GroupCallState(
             inCall = flag(value, "in_call"),
             paused = flag(value, "paused"),
-            participants = people,
+            participants = names("participants"),
             ringingFrom = entry(value, "ringing_from"),
             micSilent = flag(value, "mic_silent"),
+            reconnecting = flag(value, "reconnecting"),
+            notHeardBy = names("not_heard_by"),
+            hardToHear = names("hard_to_hear"),
+            connectionLost = names("connection_lost"),
+            repairing = flag(value, "repairing"),
         )
     }
 
@@ -146,19 +151,6 @@ internal class ChaquopyGroups(private val handles: BridgeHandles) : SecureGroups
         return outcomeOf(result)
     }
 
-    /** "Make Group Deniable" (F4): see SecureGroups.make_deniable. */
-    override fun makeGroupDeniable(room: String): RoomOutcome {
-        val result = call("make_group_deniable", room) ?: return notPrepared()
-        return outcomeOf(result)
-    }
-
-    /** Who our earlier group keys wait for (F4): see SecureGroups.keys_waiting. */
-    override fun groupKeysWaiting(room: String): List<String> {
-        val result = call("group_publication_waiting", room) ?: return emptyList()
-        if (!outcomeOf(result).ok) return emptyList()
-        return listValue(result)?.asList()?.map { it.toString() } ?: emptyList()
-    }
-
     override fun leaveSecureGroup(room: String): RoomOutcome {
         val result = call("leave_secure_group", room) ?: return notPrepared()
         return outcomeOf(result)
@@ -213,8 +205,6 @@ interface SecureGroupsApi {
     fun removeFailedGroupMembers(room: String): RoomOutcome
     fun verifyGroupMembers(room: String): RoomOutcome
     fun deleteSecureGroup(room: String): RoomOutcome
-    fun makeGroupDeniable(room: String): RoomOutcome
-    fun groupKeysWaiting(room: String): List<String>
     fun leaveSecureGroup(room: String): RoomOutcome
     fun groupMembers(room: String): Pair<RoomOutcome, List<GroupMember>>
     fun secureGroups(): List<String>

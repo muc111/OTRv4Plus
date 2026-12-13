@@ -41,6 +41,7 @@ log line or a diagnostic report, so `__repr__` is written by hand and
 from __future__ import annotations
 
 import asyncio
+import otrv4plus_tasks as _tasks
 import concurrent.futures as _futures
 import threading
 import time
@@ -163,6 +164,28 @@ KEEPALIVE_PING_FAILS = 2
 #: Android sessions and not Termux ones: Termux in an active conversation
 #: never reached the probe at all.
 KEEPALIVE_QUIET_S = 180
+
+# While a call is up (`set_in_call`), the stream is checked sooner.
+#
+# Device report, 2026-12-12: a phone's stream went quiet 25 s into a group
+# call and was found dead 104 s later -- when I2P streaming itself gave up,
+# not the keepalive, whose first probe would have come after
+# KEEPALIVE_QUIET_S. The call was silent all that time: nothing could be
+# said in its room, and the reconnect that rebuilt the phone's tunnels came
+# late. In a call with anyone in it a working stream is never quiet this
+# long: the others' line reports reach us through the server every 10 s
+# (GroupCalls.LINE_GAP).
+#
+#: How quiet the stream may be, in a call, before the server is asked.
+CALL_QUIET_S = 20
+#: How long the server has to answer, in a call. An I2P round trip is
+#: seconds; this is several of them.
+CALL_PING_TIMEOUT_S = 25
+#: Unanswered probes, in a call, before the stream is declared dead. One:
+#: quiet for CALL_QUIET_S and no answer for CALL_PING_TIMEOUT_S is a dead
+#: stream, and the call loses nothing by the reconnect -- its audio does not
+#: pass through the server, and it is joined again when its room is.
+CALL_PING_FAILS = 1
 
 #: The two unrelated CancelledError classes, as a tuple to catch on. They are
 #: genuinely different types -- `asyncio.CancelledError is
@@ -662,6 +685,22 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         self._reassembler = _fragment.Reassembler()
         #: The keepalive task, so a reconnect cannot leave two running.
         self._keepalive_task: Any = None
+        #: Whether a call is up on this device (`set_in_call`): the
+        #: keepalive checks the stream sooner while one is (CALL_*).
+        self._in_call: Callable[[], bool] = lambda: False
+
+    def set_in_call(self, probe: Callable[[], bool]) -> None:
+        """[probe]() says whether a call (1:1 or group) is up. While one is,
+        the keepalive asks the server after CALL_QUIET_S of quiet and takes
+        a stream that does not answer down after one probe (CALL_*)."""
+        self._in_call = probe
+
+    def _call_up(self) -> bool:
+        """`set_in_call`'s answer; a probe that fails counts as no call."""
+        try:
+            return bool(self._in_call())
+        except Exception:
+            return False
 
     # -- what this object says about itself -----------------------------------
 
@@ -1226,6 +1265,9 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         # Carbons on, then the archive since this device last looked
         # (android_bridge.sync). In the background: nothing waits for it.
         self._start_sync()
+        # What the server's administrator has restricted on this account,
+        # where the server can say (restrictions.py). In the background.
+        self._start_restrictions_query()
 
     # -- keepalive ------------------------------------------------------------
 
@@ -1299,9 +1341,13 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         answered).
 
         Silent while it is working.
+
+        **Sooner while a call is up** (`set_in_call`): the server is asked once
+        the stream has been quiet CALL_QUIET_S, it has CALL_PING_TIMEOUT_S to
+        answer, and one unanswered probe takes the stream down (CALL_*).
         """
         failures = 0
-        next_probe = asyncio.get_event_loop().time() + KEEPALIVE_PING_S
+        last_probe = asyncio.get_event_loop().time()
         try:
             while True:
                 await asyncio.sleep(KEEPALIVE_WHITESPACE_S)
@@ -1324,45 +1370,50 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                 # worth probing. This gate is the terminal client's and was
                 # missing here -- which is why the broken ping killed Android
                 # sessions and never Termux ones.
-                if self._stream_quiet_for() < KEEPALIVE_QUIET_S:
+                in_call = self._call_up()
+                quiet_limit = CALL_QUIET_S if in_call else KEEPALIVE_QUIET_S
+                if self._stream_quiet_for() < quiet_limit:
                     if failures:
                         _log.info("keepalive: the stream is delivering again")
                     failures = 0
                     continue
 
                 now = asyncio.get_event_loop().time()
-                if now < next_probe:
+                if now - last_probe < (CALL_QUIET_S if in_call else KEEPALIVE_PING_S):
                     continue
-                next_probe = now + KEEPALIVE_PING_S
+                last_probe = now
 
-                if await self._probe_stream():
+                timeout = CALL_PING_TIMEOUT_S if in_call else KEEPALIVE_PING_TIMEOUT_S
+                if await self._probe_stream(timeout):
                     if failures:
                         _log.info("keepalive: the stream answered again")
                     failures = 0
                     continue
-                if self._stream_quiet_for() < KEEPALIVE_QUIET_S:
+                if self._stream_quiet_for() < quiet_limit:
                     # The reply never came, but something else arrived while
                     # we waited. The path works and the ping was merely slow,
                     # which over three I2P hops is ordinary, not a fault.
                     failures = 0
                     continue
                 failures += 1
-                _log.info("keepalive: no answer (%d/%d)",
-                          failures, KEEPALIVE_PING_FAILS)
+                needed = CALL_PING_FAILS if in_call else KEEPALIVE_PING_FAILS
+                _log.info("keepalive: no answer (%d/%d)", failures, needed)
                 _TRACE.record("keepalive", "probe_unanswered", "warning",
                               failures=failures,
-                              threshold=KEEPALIVE_PING_FAILS,
+                              threshold=needed,
+                              in_call=in_call,
                               quiet_for=round(self._stream_quiet_for()))
-                if failures >= KEEPALIVE_PING_FAILS:
-                    await self._declare_stream_dead()
+                if failures >= needed:
+                    await self._declare_stream_dead(failures, in_call)
                     return
         except asyncio.CancelledError:
             raise
         except Exception:
             _log.warning("the keepalive loop stopped unexpectedly")
 
-    async def _probe_stream(self) -> bool:
-        """Round-trip liveness against our own server. True if it answered.
+    async def _probe_stream(self, timeout: float = KEEPALIVE_PING_TIMEOUT_S) -> bool:
+        """Round-trip liveness against our own server. True if it answered
+        within [timeout] seconds.
 
         Uses `otrv4plus_ping.round_trip`, shared with the terminal client. Three
         outcomes, kept distinct:
@@ -1376,15 +1427,14 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         if client is None:
             return False
         try:
-            ping = client["xep_0199"]
+            ping = client.plugin["xep_0199"]
         except Exception:
             # The plugin is not loaded, so there is no round trip to make.
             # Reporting "alive" is right: this must not manufacture a
             # disconnect out of a missing plugin.
             return True
         try:
-            return await _ping.round_trip(
-                ping, client.boundjid.host, KEEPALIVE_PING_TIMEOUT_S)
+            return await _ping.round_trip(ping, client.boundjid.host, timeout)
         except _ping.PingUnsupported:
             _log.warning("no usable XEP-0199 ping; "
                          "treating the stream as alive")
@@ -1392,7 +1442,8 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         except _CANCELLED:
             raise
 
-    async def _declare_stream_dead(self) -> None:
+    async def _declare_stream_dead(self, failures: int = KEEPALIVE_PING_FAILS,
+                                   in_call: bool = False) -> None:
         """Take a dead stream down so the app stops believing it is connected.
 
         Uses `_abandon`, which ends slixmpp's retry loop (`abort()`) and gives back
@@ -1405,7 +1456,8 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         # action, and until now nothing on the device could tell them apart.
         _TRACE.record("keepalive", "stream_declared_dead", "error",
                       quiet_for=round(self._stream_quiet_for()),
-                      consecutive_failures=KEEPALIVE_PING_FAILS,
+                      consecutive_failures=failures,
+                      in_call=in_call,
                       server=self._profile.effective_server)
         await self._abandon()
         self._emit_state("disconnected")
@@ -1755,19 +1807,19 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
     def _advertise(self, client) -> None:
         """Add the OTRv4Plus feature to our disco#info (and so our caps)."""
         try:
-            client["xep_0030"].add_feature(_caps.FEATURE)
+            client.plugin["xep_0030"].add_feature(_caps.FEATURE)
         except Exception:
             _log.warning("could not advertise OTRv4Plus in service discovery")
             return
         try:
-            caps = client["xep_0115"]
+            caps = client.plugin["xep_0115"]
             caps.caps_node = _caps.CAPS_NODE
             # Async: it computes the new hash and, with broadcast, sends our
             # presence again carrying it. The first presence may carry the
             # old hash; the re-broadcast corrects it.
             result = caps.update_caps()
             if asyncio.iscoroutine(result) or asyncio.isfuture(result):
-                asyncio.ensure_future(result)
+                _tasks.spawn(result)
         except Exception:
             # Without XEP-0115 peers still find the feature by asking our
             # disco#info directly; they only lose the cache.
@@ -1786,7 +1838,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         """Ask one resource's disco#info whether it speaks OTRv4Plus."""
         bare = _caps.split_jid(full_jid)[0]
         try:
-            info = await self._client["xep_0030"].get_info(
+            info = await self._client.plugin["xep_0030"].get_info(
                 jid=full_jid, timeout=CALL_TIMEOUT)
             features = [str(f) for f in info["disco_info"]["features"]]
             self._caps.disco_result(full_jid, features)
@@ -1806,9 +1858,11 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
     async def _send(self, peer: str, payload: str, message_id: str = "") -> None:
         """One stanza per fragment, through the shared wire format.
 
-        A DAKE2 is about 11.7 KB after base64 (1568 bytes of ML-KEM ciphertext,
-        a 2592-byte ML-DSA-87 public key and a 4627-byte signature), above the
-        ~8 KB that `otrv4plus_fragment.MAX_FRAGMENT` keeps I2P messages under.
+        A DAKE1 or DAKE2 is about 3.6 KB after base64 (1568 bytes of ML-KEM
+        key or ciphertext and the signed profile), and a data message carrying
+        a ratchet ML-KEM key or ciphertext is close to it; anything above the
+        ~8 KB that `otrv4plus_fragment.MAX_FRAGMENT` keeps I2P messages under
+        is split.
 
         `fragment` returns `[payload]` unchanged for anything at or below the
         threshold, so an ordinary message still goes out exactly as it did.
@@ -1879,7 +1933,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             queue = getattr(client, "waiting_queue", None)
             if queue is not None:
                 await asyncio.wait_for(queue.join(), budget)
-            ping = client["xep_0199"]
+            ping = client.plugin["xep_0199"]
             return bool(await _ping.round_trip(
                 ping, client.boundjid.host, max(0.1, deadline - loop.time())))
         except _CANCELLED:
@@ -2219,7 +2273,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         return self._room_call(self._discover_services())
 
     async def _discover_services(self):
-        disco = self._client["xep_0030"]
+        disco = self._client.plugin["xep_0030"]
         domain = str(self._client.boundjid.domain)
         items = await disco.get_items(jid=domain, timeout=CALL_TIMEOUT)
         out = []
@@ -2285,7 +2339,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
     async def _discover_online_users(self):
         client = self._client
         domain = str(client.boundjid.domain)
-        items = await client["xep_0030"].get_items(
+        items = await client.plugin["xep_0030"].get_items(
             jid=domain, node=self.COMMANDS_NODE, timeout=CALL_TIMEOUT)
         offered = [str(node) for _jid, node, _name in
                    items["disco_items"].get_items()]
@@ -2296,7 +2350,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
 
     async def _run_online_users_command(self, domain: str):
         """Execute the XEP-0133 command; submit its form with its own defaults."""
-        commands = self._client["xep_0050"]
+        commands = self._client.plugin["xep_0050"]
         first = await commands.send_command(
             domain, self.ONLINE_USERS_NODE, action="execute",
             timeout=CALL_TIMEOUT)
@@ -2305,7 +2359,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             return users
         # A form to fill: accept its defaults (Prosody asks for max_items).
         form = first["command"]["form"]
-        submit = self._client["xep_0004"].make_form(ftype="submit")
+        submit = self._client.plugin["xep_0004"].make_form(ftype="submit")
         for var, field in form.get_fields().items():
             value = field["value"]
             if var == "max_items":
@@ -2380,6 +2434,9 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                                  lambda p: self._presence(p, True))
         client.add_event_handler("presence_unavailable",
                                  lambda p: self._presence(p, False))
+        # A joined room's later presences -- its destroy among them -- come
+        # through the MUC plugin's event only (`_on_groupchat_presence`).
+        client.add_event_handler("groupchat_presence", self._on_groupchat_presence)
         client.add_event_handler("disconnected", self._on_disconnected)
         client.add_event_handler("stream_error", self._on_live_stream_error)
 
@@ -2489,6 +2546,54 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         we sent because of a restriction on this account (restrictions.py)."""
         self._on_restricted = handler
 
+    def set_account_restrictions_handler(self, handler) -> None:
+        """`handler(found)` with restrictions.parse_query's answer, once per
+        sign-in, from a server that answers the restriction query."""
+        self._on_account_restrictions = handler
+
+    def _start_restrictions_query(self) -> None:
+        loop = getattr(self, "_loop", None)
+        if loop is None or getattr(self, "_on_account_restrictions", None) is None:
+            return
+        try:
+            if self._on_loop_thread():
+                _tasks.spawn(self._query_restrictions(), loop=loop)
+            else:
+                asyncio.run_coroutine_threadsafe(self._query_restrictions(), loop)
+        except Exception:
+            _log.warning("could not ask about account restrictions")
+
+    async def _query_restrictions(self) -> None:
+        """Ask our own server what it restricts on this account. A server
+        without the query answers with an error, or not at all: quietly
+        nothing. It never holds up anything else."""
+        import xml.etree.ElementTree as ET
+        client = self._client
+        try:
+            domain = str(self._profile.jid).rsplit("@", 1)[-1].split("/", 1)[0]
+            iq = client.Iq()
+            iq["type"] = "get"
+            iq["to"] = domain
+            iq.append(ET.Element("{%s}query" % _restrictions.QUERY_NS))
+            reply = await iq.send(timeout=60)
+            query = reply.xml.find("{%s}query" % _restrictions.QUERY_NS)
+        except Exception:
+            return
+        if query is None:
+            return
+        found = _restrictions.parse_query(query)
+        _TRACE.record("connection", "account_restrictions", "info",
+                      muted=found["muted"] is not None,
+                      no_files=found["no_files"] is not None,
+                      files_disabled=found["files_disabled"],
+                      maintenance=found["maintenance"] is not None)
+        handler = getattr(self, "_on_account_restrictions", None)
+        if handler is not None:
+            try:
+                handler(found)
+            except Exception:
+                _log.warning("the account-restrictions handler raised")
+
     def set_announcement_handler(self, handler) -> None:
         """`handler(domain, body, timestamp)` for a message from the server
         itself (an administrator's announcement)."""
@@ -2586,7 +2691,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         if _fragment.is_fragment(body):
             body = self._reassembler.feed(peer, body)
             if body is None:
-                # The first part of a multi-part frame (a DAKE2 is ~11.7 KB)
+                # The first part of a multi-part frame (an SMP2 is ~16.5 KB)
                 # is in the report, counts only: a set that never completes
                 # shows as this line with no "_received" after it.
                 held = self._reassembler.progress(peer)
@@ -2656,7 +2761,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         if self._caps.presence_available(full, ver, priority):
             self._notify_capability(bare)          # CHECKING
             try:
-                asyncio.ensure_future(self._query_caps(full))
+                _tasks.spawn(self._query_caps(full))
             except Exception:
                 self._caps.disco_failed(full)
                 self._notify_capability(bare)
@@ -2690,7 +2795,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             bare = str(stanza["from"]).split("/", 1)[0]
             if self._welcome.is_room(bare):
                 return True
-            joined = self._client["xep_0045"].get_joined_rooms()
+            joined = self._client.plugin["xep_0045"].get_joined_rooms()
             return bare in {str(r) for r in (joined or ())}
         except Exception:
             return False
@@ -2721,23 +2826,47 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             is_self = True
         self._welcome.occupant(nick, real, online, is_self=is_self)
 
+    def _report_destroy(self, stanza) -> None:
+        """An unavailable room presence carrying muc#user <destroy/>
+        (XEP-0045 10.9): the room's owner, or a server admin, destroyed it."""
+        try:
+            gone = stanza.xml.find("{%s}x/{%s}destroy" % (
+                self.MUC_USER_NS, self.MUC_USER_NS)) is not None
+        except Exception:
+            gone = False
+        hook = self.room_destroyed
+        if gone and hook is not None:
+            try:
+                hook(str(stanza["from"]).split("/", 1)[0].lower())
+            except Exception:
+                _log.warning("the room-destroyed handler raised")
+
+    def _on_groupchat_presence(self, stanza) -> None:
+        """A presence from a room, as slixmpp's MUC plugin hands it on.
+
+        Device reports, 2026-12-03: a group deleted on the desktop stayed on
+        both phones. The plugin marks a room it joined `ignore_updates` once
+        its first presence is in, and from then on the core presence events
+        -- the only ones `_presence` listens on -- skip every presence from
+        that room, the owner's <destroy/> included. What they skipped is
+        handled here; what they did not was handled by `_presence` already
+        (the core handler runs first), so a destroy is reported once."""
+        try:
+            if stanza["type"] != "unavailable":
+                return
+            if not self._client.roster[stanza["from"]].ignore_updates:
+                return
+        except Exception:
+            return
+        self._report_destroy(stanza)
+
     def _presence(self, stanza, online: bool) -> None:
         try:
             self._note_own_session(stanza, online)
         except Exception:
             _log.warning("could not track our own sessions")
         if not online and self._is_room_presence(stanza):
-            try:
-                gone = stanza.xml.find("{%s}x/{%s}destroy" % (
-                    self.MUC_USER_NS, self.MUC_USER_NS)) is not None
-            except Exception:
-                gone = False
-            hook = self.room_destroyed
-            if gone and hook is not None:
-                try:
-                    hook(str(stanza["from"]).split("/", 1)[0].lower())
-                except Exception:
-                    _log.warning("the room-destroyed handler raised")
+            self._report_destroy(stanza)
         if self._is_room_presence(stanza):
             try:
                 self._room_presence(stanza, online)
@@ -2888,7 +3017,7 @@ def _default_client_factory():
             _log.warning("could not register xep_0199; the keepalive will "
                          "fall back to whitespace only")
         # Service discovery and rooms. NEITHER WAS REGISTERED, which is why
-        # there was nothing behind a rooms screen: `client["xep_0045"]` on a
+        # there was nothing behind a rooms screen: `client.plugin["xep_0045"]` on a
         # client that has not registered it raises, and discovery had no way
         # to find the MUC service at all.
         #

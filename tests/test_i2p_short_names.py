@@ -24,6 +24,7 @@ user spelled out.
 """
 
 import os
+import pathlib
 import sys
 import tempfile
 
@@ -105,7 +106,7 @@ class TestSubstitution:
 
     def test_a_short_name_is_substituted(self, monkeypatch, capsys):
         path = _hosts("otrv4plus.i2p = %s\n" % B32)
-        monkeypatch.setattr(otr, "i2p_hosts_path", lambda: path)
+        monkeypatch.setattr(otr._i2p, "i2p_hosts_path", lambda: path)
         host, source = otr.I2PSAMConnection._apply_i2p_alias("otrv4plus.i2p")
         assert host == B32
         assert source == path
@@ -117,14 +118,14 @@ class TestSubstitution:
         """The security-relevant one.  A local file must not be able to
         redirect an address the user typed out in full."""
         path = _hosts("%s = %s\n" % (B32, OTHER_B32))
-        monkeypatch.setattr(otr, "i2p_hosts_path", lambda: path)
+        monkeypatch.setattr(otr._i2p, "i2p_hosts_path", lambda: path)
         host, source = otr.I2PSAMConnection._apply_i2p_alias(B32)
         assert host == B32, "an alias redirected a fully-specified b32 address"
         assert source is None
 
     def test_an_unknown_name_is_passed_through_to_the_router(self, monkeypatch):
         """The router's own address book still gets its chance."""
-        monkeypatch.setattr(otr, "i2p_hosts_path", lambda: "/no/such/file")
+        monkeypatch.setattr(otr._i2p, "i2p_hosts_path", lambda: "/no/such/file")
         host, source = otr.I2PSAMConnection._apply_i2p_alias("stats.i2p")
         assert host == "stats.i2p"
         assert source is None
@@ -196,9 +197,9 @@ class TestRememberingTheB32:
         d = tempfile.mkdtemp()
         path = os.path.join(d, "i2p_hosts")
         otr.remember_i2p_alias("a-private-server.i2p", B32, path)
-        before = open(path, encoding="utf-8").read()
+        before = pathlib.Path(path).read_text(encoding="utf-8")
         assert otr.remember_i2p_alias("a-private-server.i2p", B32, path) == ""
-        assert open(path, encoding="utf-8").read() == before
+        assert pathlib.Path(path).read_text(encoding="utf-8") == before
 
     def test_a_changed_destination_is_reported_and_not_rewritten(self):
         """The security-relevant one.  A server whose destination changed is
@@ -251,8 +252,7 @@ class TestTheClientOnlyWritesItsOwnFile:
         import ast as _ast
         offenders = []
         for name in ("otrv4+.py", "otrv4plus_xmpp.py"):
-            tree = _ast.parse(open(os.path.join(ROOT, name),
-                                   encoding="utf-8").read())
+            tree = _ast.parse(pathlib.Path(os.path.join(ROOT, name)).read_text(encoding="utf-8"))
             for node in _ast.walk(tree):
                 if not isinstance(node, _ast.Call):
                     continue
@@ -340,7 +340,7 @@ class TestShippedDefaults:
         d = tempfile.mkdtemp()
         path = os.path.join(d, "i2p_hosts")
         otr.remember_i2p_alias("some-server.i2p", B32, path)
-        assert otr.LEARNED_MARKER in open(path, encoding="utf-8").read()
+        assert otr.LEARNED_MARKER in pathlib.Path(path).read_text(encoding="utf-8")
         assert otr.i2p_aliases(path, with_provenance=True) == {
             "some-server.i2p": (B32, True)}
 
@@ -359,7 +359,7 @@ class TestShippedDefaults:
         d = tempfile.mkdtemp()
         path = os.path.join(d, "i2p_hosts")
         import unittest.mock as _mock
-        with _mock.patch.object(otr, "i2p_hosts_defaults_path", lambda: defaults):
+        with _mock.patch.object(otr._i2p, "i2p_hosts_defaults_path", lambda: defaults):
             assert otr.remember_i2p_alias(name, dest, path) == ""
         assert not os.path.exists(path)
 

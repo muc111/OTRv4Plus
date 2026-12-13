@@ -434,11 +434,6 @@ class DesktopCore(private val engine: Engine) : OtrCore {
     fun hangupGroupCall() = controller("hangup_group_call")
 
     fun leaveSecureGroup(room: String) = controller("leave_secure_group", "room" to room)
-    /** "Make Group Deniable" (F4): see SecureGroups.make_deniable. */
-    fun makeGroupDeniable(room: String) = controller("make_group_deniable", "room" to room)
-    /** Who our earlier group keys wait for (F4): see SecureGroups.keys_waiting. */
-    fun groupKeysWaiting(room: String): List<String> =
-        controller("group_publication_waiting", "room" to room).let { if (it.ok) names(it.value) else emptyList() }
     fun deleteSecureGroup(room: String) = controller("delete_secure_group", "room" to room)
     fun removeGroupMember(room: String, member: String) =
         controller("remove_group_member", "room" to room, "member" to member)
@@ -479,6 +474,11 @@ class DesktopCore(private val engine: Engine) : OtrCore {
             participants = (v["participants"] as? JsonArray).orEmpty().map { it.asStr() },
             ringingFrom = v.str("ringing_from"),
             micSilent = v["mic_silent"].flag(),
+            reconnecting = v["reconnecting"].flag(),
+            notHeardBy = (v["not_heard_by"] as? JsonArray).orEmpty().map { it.asStr() },
+            hardToHear = (v["hard_to_hear"] as? JsonArray).orEmpty().map { it.asStr() },
+            connectionLost = (v["connection_lost"] as? JsonArray).orEmpty().map { it.asStr() },
+            repairing = v["repairing"].flag(),
         )
     }
 
@@ -673,6 +673,9 @@ class DesktopCore(private val engine: Engine) : OtrCore {
                 "MessageDelivered" -> OtrEvent.MessageDelivered(str("peer"), str("message_id"))
                 "MessageBlocked" -> OtrEvent.MessageBlocked(
                     str("peer"), str("message_id"), str("reason"))
+                "AccountRestricted" -> OtrEvent.AccountRestricted(
+                    str("text"), e["muted_until"].asLong(), e["no_files_until"].asLong(),
+                    flag("files_disabled"))
                 "CallStateChanged" -> OtrEvent.CallChanged(
                     str("peer"), CallState.fromName(str("state")), int("duration_seconds"))
                 "SubscriptionRequested" -> OtrEvent.SubscriptionRequested(

@@ -173,6 +173,28 @@ class RoomChatMixin:
         """The stream went; so did every room membership it carried."""
         self._rooms.clear()
         self._handshake_seen.clear()
+        # Secure groups wait for their rooms as well: until each is joined
+        # again and its history applied (the rejoin marks them the same way),
+        # a group file's next piece is "not now" (SecureGroups.send_bulk) and
+        # a typed message is held -- instead of going into a stream that is
+        # gone. Phone log, 2026-12-10: a file kept offering its pieces to the
+        # dead stream, each failed ("group_send_failed" every 2.2 s, the
+        # room's slow rate) and each was lost to the receivers.
+        mark = getattr(getattr(self, "groups", None), "mark_syncing", None)
+        if mark is not None:
+            try:
+                mark()
+            except Exception:
+                _TRACE.record("groups", "mark_syncing_failed", "warning")
+        # A group call goes on -- its audio does not pass through the server
+        # -- but cannot speak in its room until the room is joined again: it
+        # says it is reconnecting (GroupCallBridge.connection_lost).
+        calls = getattr(self, "_group_calls", None)
+        if calls is not None:
+            try:
+                calls.connection_lost()
+            except Exception:
+                _TRACE.record("group_call", "connection_lost_failed", "warning")
 
     def is_room(self, peer: str) -> bool:
         return self.canonical_peer(peer) in self._rooms
@@ -216,6 +238,7 @@ class RoomChatMixin:
             # A group this device holds now: any earlier "no keys" verdict
             # was history that arrived before the keys did.
             self._keyless_groups.discard(room)
+            self._keyless_said.discard(room)
         if secure and body.startswith(self.ENTRY_REQUEST_PREFIX):
             self._entry_requested(room, body, timestamp, own, item)
             return
@@ -247,9 +270,22 @@ class RoomChatMixin:
             # pending.
             if groups is None or not groups.is_open or groups.awaiting_welcome(room):
                 return
-            if room not in self._keyless_groups:
-                self._keyless_groups.add(room)
-                self._emit(ErrorOccurred(peer=room, code="group_keys_missing"))
+            # Marked at once, whatever is said: nothing goes into this room
+            # as plaintext (`send_user_text`).
+            self._keyless_groups.add(room)
+            if room in self._keyless_said:
+                return
+            invited = getattr(groups, "invited_to", None)
+            if invited is not None and invited(room):
+                # Accepting an invitation joins the room BEFORE it answers it
+                # (`accept_group_invite`), so the room's history lands a few
+                # milliseconds before the Welcome is awaited (device reports,
+                # 2026-12-03: "no keys" at every accepted invitation). The
+                # keys are on their way; said only if a message still finds
+                # none once no invitation is held.
+                return
+            self._keyless_said.add(room)
+            self._emit(ErrorOccurred(peer=room, code="group_keys_missing"))
             return
         if own:
             return
@@ -411,6 +447,23 @@ class RoomChatMixin:
         if self._group_calls is None:
             raise GroupError("group_calls_unavailable")
         return self._group_calls
+
+    def call_up(self) -> bool:
+        """Whether a call is up on this device, group or 1:1: the transport
+        checks the server sooner while one is (transport.CALL_*). Asked from
+        the network loop; never raises, and a part that cannot say counts as
+        no call."""
+        try:
+            group = self._group_calls
+            if group is not None and group.calls.active() is not None:
+                return True
+        except Exception:
+            pass
+        try:
+            calls = getattr(self, "_calls_bridge", None)
+            return bool(calls is not None and calls.any_active())
+        except Exception:
+            return False
 
     def _send_room_body(self, room: str, body: str) -> None:
         sender = getattr(self._transport, "send_room_message", None)

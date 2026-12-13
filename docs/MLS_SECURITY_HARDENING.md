@@ -28,9 +28,13 @@ the property comes from the protocol, not from a library bug.
 - The credential is a `BasicCredential` carrying the bare JID as a label.
   It is not signed by any long-term identity key, so it proves nothing: a
   leaf can claim any JID.
-- The leaf signature key is an ML-DSA-87 key that the MLS client generates
-  itself. It is **not** the OTRv4+ long-term identity key and is never
-  certified by it.
+- The group signing key (the leaf signature key) is an Ed448 + ML-DSA-87
+  composite; both halves must verify; either half is attributable to a
+  third party (`Rust/mls/src/provider.rs`: `SignatureKeyPair::generate`,
+  `composite_verify`). Removing one half would not make a message deniable:
+  the other half is a signature anyone can check. The MLS client generates
+  the key itself. It is **not** the OTRv4+ long-term identity key and is
+  never certified by it.
 - The only link between "leaf key K" and "this person" is the inviter's
   fingerprint, sent **inside the OTRv4+ session** (deniable DAKE, deniable
   MACs) when inviting, and checked against the group
@@ -45,7 +49,8 @@ the property comes from the protocol, not from a library bug.
 2. **Rotation of the leaf signature key on every self-update**
    (`self_update_with_new_signer`). Each key signs only one epoch window.
 3. **Optional key publication (owner decision).** After rotation, the old
-   ML-DSA private key could be sent to the group inside an MLS message,
+   private key (since M4, both halves of the composite) could be sent to
+   the group inside an MLS message,
    the way OTRv4 reveals old MAC keys. From then on anyone in the group
    could have produced signatures under it, so old signatures stop being
    evidence. This is an extension outside RFC 9420. It only helps against
@@ -71,10 +76,13 @@ commit lands. Rust keeps it, sealed with the MLS state, and publishes it to
 the group, never before every other member has acknowledged the rotation
 (below):
 - automatically, no sooner than `REVEAL_DELAY_SECONDS` (10 minutes) after
-  the rekey landed, from `maintain`;
-- as soon as the acknowledgements are in after "Publish Group Keys…"
-  (called "Make Group Deniable…" until 2026-10-27: the label now names the
-  mechanism), which rekeys first.
+  the rekey landed, from `maintain`.
+
+Until rc.213 it was also published as soon as the acknowledgements were in
+after "Publish Group Keys…", which rekeyed first. That action was removed in
+rc.214 (owner, 2026-11-29): group chats are not offered as deniable, and the
+apps say a group's messages are signed. A member on an older build can still
+press it; its history clearing is honoured as before.
 
 The publication is one MLS application message built and encrypted in Rust.
 It carries the public and private halves of up to four retired keys. A
@@ -120,9 +128,7 @@ a verification already made. This residual is cryptographic and permanent;
 no later mechanism removes it. How long a key stays secret, and so how long
 a capture of its signatures can be made and checked against a secret key,
 is the rekey period (at most 50 messages or 30 minutes) plus the delay (10
-minutes), or longer until every member has acknowledged the rotation;
-Publish Group Keys cuts the delay to nothing from the press on, not the
-wait for acknowledgements.
+minutes), or longer until every member has acknowledged the rotation.
 It does nothing for a capture already made. The forgers after release are
 the group's members who received the publication, not anyone: it is an
 MLS message encrypted to them
@@ -132,6 +138,23 @@ Publication needs the app running and every member to come online after
 the rotation; a member on a client from before acknowledgements holds it up
 until that member updates or is removed. Past 16 retired keys per group the
 oldest are wiped unpublished.
+
+**The server's record joins the two residuals.** Residual (a) is a capture
+made before the release; residual (b) is that containment relies on every
+member's client deleting past epochs (`max_past_epochs(0)` is what an honest
+client does; nobody can check another's). The room's server joins them. It
+relays every group message and sees the ciphertext and who posted it
+(`android_bridge/groups.py`, module docstring), the room's history keeps
+messages for members who come back (`SecureGroups.send_bulk`'s docstring),
+and any server can log what it relays (SPEC §10.1). So a capture before the
+release does not need anyone to have made it at the time. A member whose
+client kept a past epoch (b) can, after the publication, decrypt a message
+from the server's dated record. Its signature still verifies under K, and
+the server's date puts it before the release, when only K's holder could
+sign: residual (a), obtained after the fact from the server and one member
+whose client did not delete. This changes nothing today: group chats are
+not offered as deniable (SPEC §10.1). Any future claim that group content
+is deniable has to answer it.
 
 **UI copy constraint.** No text in any client may say "past messages are
 deniable", or anything equivalent. Group copy may say only that earlier keys
@@ -291,9 +314,37 @@ specification, on Android and Termux:
   member who started the call forces a self-update every 120 s while it
   is up, and the commit landing is the confirmation.
 - who: only members we hold an SMP-verified binding for; control messages
-  (ring / join / here / leave, with each member's I2P datagram destination)
+  (ring / join / here / pause / line / leave, with each member's I2P datagram
+  destination)
   are MLS application messages, never shown as chat; an unverified joiner
   is refused and reported, gets nothing and is not heard.
+  Since 2026-12-03 (docs/GROUP_CALL_ADMISSION_2026-12-03.md) this holds in
+  both directions and over time: a device answers a ring only from a caller
+  it holds verified (`GroupCalls.join` refuses otherwise, and `ringing`
+  does not offer it), so an unverified member never derives the call's
+  keys or opens its microphone through an honest client; every admitted
+  participant is checked again on each commit and each tick, so one who is
+  removed, re-keyed by a new leaf (re-invite, new device) or no longer
+  verified leaves the call at once; a member takes the creator's vouch only
+  once it has verified the creator itself. "Verified" is one member's one
+  key in one group (`SecureGroups.members`), the same test the screens
+  count.
+- ending: a call ends when hung up, when its group is gone, when its keys
+  cannot follow the group's epoch, when nobody has been admitted for 90 s
+  (`ALONE_SECONDS`), or when everyone it had moved to a newer call in the
+  same group (that ring is then offered); two calls rung at once settle on
+  the lower call id everywhere. The app releases microphone, speaker and
+  I2P session on every one of these (`GroupCallBridge`).
+- line reports (2026-12-12): every 10 s each participant says, as a call
+  control message ("line"), how many frames of each other participant
+  reached it in the last window. Like the other control messages they are
+  MLS application messages, counted only from verified participants and
+  refused whole if out of shape; they carry frame counts and member
+  identities, nothing the group does not already know. From them a
+  participant learns whether it is heard, and the side whose path failed
+  rebuilds its destination (`GroupCalls.LINE_GAP`,
+  `GroupCallBridge.line_due`); a participant whose reports and audio both
+  stopped is off the server, and nobody spends a rebuild on it.
 - transport: one SAM DATAGRAM session per call (TRANSIENT destination,
   the 1:1 tunnel options), full mesh, at most 5 participants
   (`android_bridge/group_call.py`, `otrv4plus_groupcall.py`); Opus frames
@@ -372,3 +423,60 @@ to the commit event (one core change for both).
 | M4 | hybrid ciphersuite via patched OpenMLS (decision C1) — **done, rc.27** | yes; new groups |
 | M5 | group audio calls over MLS exporter keys and I2P — **done for Termux, rc.28 / core 0.13.0; Android screen open** | yes |
 | M2b | publish rotated signature keys (decision D1-3) — **done as F4, 2026-10-26** | yes |
+
+## 9. Proposal (v2, not implemented): epoch-rotated signing keys
+
+**Status: a proposal for discussion. Nothing here is built or scheduled.**
+Group chats stay non-deniable: every message carries its sender's Ed448 +
+ML-DSA-87 signature, and anyone shown one can check that the holder of that
+group key signed it (§1; SPEC §10.1).
+
+**The goal.** Signatures made in one epoch should not be linkable to a
+long-term identity, or to the same member's signatures in other epochs.
+
+**Where it starts from (what is built today).** Much of the goal is met at
+the key level already, so a v2 has to be judged against this, not against a
+long-term key:
+
+- The group signing key is never a long-term key and is never certified by
+  one. Each group, and each KeyPackage, gets a fresh Ed448 + ML-DSA-87 key
+  (`Rust/mls/src/client.rs` `key_package`, `create_group`).
+- It rotates on every self-update, at most every 50 messages or 30 minutes
+  (§4; `client.rs` `self_update`), and the retired key is published to the
+  group once every member is past it (F4, §1).
+- What ties a key to a person is outside the signature: the OTRv4+ session
+  that carried the KeyPackage, the self-asserted JID label, and the server's
+  view of who posts (§1, and "The server's record joins the two residuals").
+
+**The proposal.** Rotate every member's signing key with every epoch (every
+commit), not only on that member's own self-update, and publish each epoch's
+keys when the epoch closes, so a key never signs across an epoch boundary.
+
+**Open questions.**
+
+1. **Epoch keying.** Only its owner can replace a leaf's key (its own
+   commit's update path, or an Update proposal). Rotating every key at every
+   epoch means an Update from every member per epoch: O(n) proposals and
+   about 2.6 KB of composite public key per member per epoch. Fresh random
+   keys, or a one-way chain (as in `research/epochal-mldsa`), whose seed must
+   then be erased on time? Who publishes a member's old key if that member is
+   offline when the epoch closes (§1, residual c)?
+2. **Cross-epoch verification.** No past epoch is kept
+   (`max_past_epochs(0)`), so live traffic never needs a closed epoch's key.
+   But a rotation is authenticated by the old key (the commit is signed with
+   it; `client.rs` module notes), and that chain of signatures links all of a
+   member's epoch keys together, which is the linking this proposal wants to
+   remove. Binding each new key over the OTRv4+ session instead costs a
+   message per member pair per epoch. Which, if either, is acceptable?
+3. **Within-epoch deniability, and the ring signature.** MLS+ has no Ed448
+   ring signature. The leaf signature is the composite Ed448 + ML-DSA-87:
+   both halves must verify, and either half alone is a signature a third
+   party can check. Shorter epochs shorten the window in which a signature
+   is attributable; they create no deniability inside it. Deniability within
+   an epoch needs ring or designated-verifier signatures in place of the
+   leaf signature, which RFC 9420 and OpenMLS do not offer without forking
+   (§1, "Full OTRv4-style deniability inside MLS").
+4. **The residuals stay.** A signature captured before its key is published
+   stays attributable, and the room server's dated record lets one member
+   whose client kept an epoch recover such a capture later (§1). Epoch
+   rotation changes neither.

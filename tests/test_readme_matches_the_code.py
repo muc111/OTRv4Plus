@@ -121,12 +121,13 @@ class TestTheSmpClaims:
                 "smp.rs now uses %s -- the README says it does not" % token)
 
     def test_the_default_wire_version_is_documented(self, readme):
-        """0x03 has been the default since v10.13.0; the README said 0x02."""
+        """0x04 is the default since v10.33.0 (rc.216: the proofs 0x03's
+        SMP3 lacked); 0x03 was from v10.13.0, and the README once said 0x02."""
         smp_rs = _read(os.path.join("Rust", "src", "smp.rs"))
-        assert "version: SMP_VERSION_PQ_ARGON2" in smp_rs, (
+        assert "version: SMP_VERSION_PROVEN" in smp_rs, (
             "the default wire version changed; the README needs rereading")
-        assert "`0x03`" in readme
-        assert "default since v10.13.0" in readme
+        assert "`0x04`" in readme
+        assert "default since v10.33.0" in readme
 
 
 class TestTheVoiceCaveatIsNotStale:
@@ -215,16 +216,20 @@ class TestTheCryptoChainDiagram:
         pairing = text.split("keying", 1)[0]
         assert "AES" not in pairing, (
             "AES is listed among the hybrid pairs; it is neither half of one")
-        for pair in ("X448 with ML-KEM-1024", "Ed448 with ML-DSA-87"):
-            assert pair in pairing, "the summary no longer names the pair: %s" % pair
+        assert "X448 with ML-KEM-1024" in pairing, "the summary no longer names the pair"
+        # Protocol v3 (rc.214): no ML-DSA in the 1:1 handshake, so none in
+        # the pairs the summary credits it with.
+        assert "ML-DSA" not in pairing, "the summary still pairs Ed448 with ML-DSA-87"
 
-    def test_it_keeps_the_ring_signature_beside_ml_dsa(self, readme):
-        """ML-DSA-87 is added alongside the ring signature, not instead."""
+    def test_it_credits_authentication_to_the_ring_signature_alone(self, readme):
+        """Protocol v3 (rc.214): the ring signature authenticates the 1:1
+        handshake, and no ML-DSA-87 signature sits beside it."""
         chain = readme.split("What actually encrypts a message", 1)[1][:900]
-        assert "Ed448 ring signature" in chain, (
-            "the chain now credits authentication to ML-DSA-87 alone, which "
-            "drops deniability")
-        assert "ML-DSA-87" in chain
+        chain = chain.split("```", 2)[1]
+        assert "Ed448 ring signature" in chain, "the chain drops the ring signature"
+        assert "ML-DSA" not in chain, "the chain still shows an ML-DSA-87 signature"
+        dake = _read(os.path.join("Rust", "src", "dake.rs")).split("#[cfg(test)]", 1)[0]
+        assert "mldsa::" not in dake, "the DAKE signs or verifies with ML-DSA again"
 
     def test_the_dake_really_uses_a_ring_signature(self):
         dake = _read(os.path.join("Rust", "src", "dake.rs"))

@@ -1042,9 +1042,12 @@ class OtrConnectionService : Service() {
         // during that window used the old router, which the teardown then
         // stopped underneath the new attempt, and marked the link STOPPED.
         pendingTeardown?.join()
+        // Set once a connection of this run has dropped: what follows is a
+        // reconnect, even when the backoff started over (afterDropDelayMs).
+        var dropped = false
         while (scope.isActive) {
             if (!reconnect.beginAttempt()) return
-            enter(if (reconnect.attempts == 0) LinkPhase.CONNECTING
+            enter(if (reconnect.attempts == 0 && !dropped) LinkPhase.CONNECTING
                   else LinkPhase.RECONNECTING,
                   "attempt ${reconnect.attempts + 1}")
 
@@ -1077,6 +1080,9 @@ class OtrConnectionService : Service() {
             reconnect.endAttempt()
 
             val ok = result.getOrNull()?.connected == true
+            // How long the connection was up before it dropped; null after a
+            // failed attempt (nothing was up).
+            var upMs: Long? = null
             if (ok) {
                 if (runStartedAt > 0) {
                     lastConnectTiming = ConnectTiming.Result(
@@ -1096,7 +1102,10 @@ class OtrConnectionService : Service() {
                 signedIn = true                                   // U1: authenticated
                 failure = null
                 enter(LinkPhase.CONNECTED, "the transport reported connected")
+                val upFrom = android.os.SystemClock.elapsedRealtime()
                 watchUntilDropped()
+                upMs = android.os.SystemClock.elapsedRealtime() - upFrom
+                dropped = true
                 noteRouterLog()
                 // watchUntilDropped returns when the stream is gone. Fall
                 // through to the backoff rather than returning: a drop we did
@@ -1113,11 +1122,15 @@ class OtrConnectionService : Service() {
                 restartRouterIfLost(failure)
             }
 
-            // A young built-in router: retry soon, it is getting ready.
-            // Anything else: the usual growing backoff.
-            val wait = (if (ConnectProblem.settling(failure, bundledRouterUpMs()))
-                            reconnect.settlingDelayMs()
-                        else reconnect.nextDelayMs()) ?: return
+            // A connection that worked and dropped: seconds (a short-lived
+            // one counts as a failure). A young built-in router: retry soon,
+            // it is getting ready. Anything else: the usual growing backoff.
+            val wait = (when {
+                upMs != null -> reconnect.afterDropDelayMs(upMs)
+                ConnectProblem.settling(failure, bundledRouterUpMs()) ->
+                    reconnect.settlingDelayMs()
+                else -> reconnect.nextDelayMs()
+            }) ?: return
             enter(LinkPhase.RECONNECTING, "backing off ${wait}ms")
             // Every scheduled retry, not only the first: phase_change is
             // recorded only when the phase changes, so a retry after a failed

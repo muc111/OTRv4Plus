@@ -243,4 +243,56 @@ class ReconnectPolicyTest {
         p.onUserDisconnect()
         assertNull(p.settlingDelayMs())
     }
+
+    // ── a connection that worked and dropped is tried again within seconds ──
+
+    private fun dropPolicy(random: () -> Double = { 0.5 }) = ReconnectPolicy(
+        firstDelayMs = 1_000, maxDelayMs = 8_000, factor = 2.0,
+        dropRetryMs = 100, stableMs = 10_000, jitter = 0.25, random = random)
+
+    @Test
+    fun `a drop after a working connection is retried within seconds`() {
+        val p = dropPolicy()
+        assertEquals(100L, p.afterDropDelayMs(upMs = 10_000))
+        assertEquals(0, p.attempts)
+    }
+
+    @Test
+    fun `the quick retry is spread, so a server restart is not met at once`() {
+        assertEquals(75L, dropPolicy { 0.0 }.afterDropDelayMs(60_000))
+        assertEquals(124L, dropPolicy { 0.999999 }.afterDropDelayMs(60_000))
+    }
+
+    @Test
+    fun `if the quick retry fails the backoff starts from the first delay`() {
+        val p = dropPolicy()
+        repeat(4) { p.nextDelayMs() }                     // failures before
+        // No onConnected: the drop of a connection that worked starts the
+        // backoff over by itself.
+        p.afterDropDelayMs(upMs = 60_000)
+        assertEquals(0, p.attempts)
+        assertEquals(1_000L, p.nextDelayMs())
+    }
+
+    @Test
+    fun `a connection thrown out at once counts as a failure`() {
+        val p = dropPolicy()
+        assertEquals(1_000L, p.afterDropDelayMs(upMs = 9_999))
+        assertEquals(2_000L, p.afterDropDelayMs(upMs = 9_999))
+        assertEquals(2, p.attempts)
+    }
+
+    @Test
+    fun `no quick retry after the user stopped`() {
+        val p = dropPolicy()
+        p.onUserDisconnect()
+        assertNull(p.afterDropDelayMs(upMs = 60_000))
+    }
+
+    @Test
+    fun `the default drop retry is five seconds after a minute up`() {
+        val p = ReconnectPolicy()
+        assertEquals(ReconnectPolicy.DEFAULT_DROP_RETRY_MS, p.afterDropDelayMs(60_000))
+        assertEquals(ReconnectPolicy.DEFAULT_FIRST_DELAY_MS, p.afterDropDelayMs(59_999))
+    }
 }

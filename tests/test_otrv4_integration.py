@@ -531,131 +531,72 @@ class TestOTRv4PlusMLKEM(unittest.TestCase):
 
         self.__class__.passed += 1
     
-    def test_12_mldsa87_keygen_sign_verify(self):
-        """Test ML-DSA-87 standalone keygen/sign/verify"""
-        print("\n🔬 Test 12: ML-DSA-87 Standalone")
+    def test_12_no_handshake_message_carries_a_long_term_signature(self):
+        """Protocol v3 (rc.214): DAKE1-3 hold no ML-DSA key or signature."""
+        print("\n🔬 Test 12: Deniable handshake sizes")
 
-        from otrv4_ import MLDSA87Auth, MLDSA87_AVAILABLE
-        if not MLDSA87_AVAILABLE:
-            self.skipTest("ML-DSA-87 C extension not available")
+        from otrv4_ import OTRConstants
+        self.assertFalse(hasattr(self.alice_dake, "_mldsa_auth"))
+        self.assertIn(OTRConstants.DENIABLE_VERSION, self.alice_dake.client_profile.versions)
+        self.assertNotIn(0x51, self.alice_dake.client_profile.versions)
 
-        auth = MLDSA87Auth()
-        self.assertEqual(len(auth.pub_bytes), 2592)
-        print(f"  ✓ Keygen: pub={len(auth.pub_bytes)} bytes")
-
-        msg = b"test transcript binding message"
-        sig = auth.sign(msg)
-        self.assertEqual(len(sig), 4627)
-        print(f"  ✓ Sign: sig={len(sig)} bytes")
-
-        ok = MLDSA87Auth.verify(auth.pub_bytes, msg, sig)
-        self.assertTrue(ok, "Valid signature should verify")
-        print(f"  ✓ Verify (valid): True")
-
-        ok2 = MLDSA87Auth.verify(auth.pub_bytes, b"tampered", sig)
-        self.assertFalse(ok2, "Tampered message should fail")
-        print(f"  ✓ Verify (tampered): False")
-
-        # Zeroize
-        auth.zeroize()
-        self.assertIsNone(auth._priv)
-        print(f"  ✅ ML-DSA-87 standalone ✓")
+        dake1 = self.alice_dake.generate_dake1()
+        self.assertTrue(self.bob_dake.process_dake1(dake1, peer_key="alice"))
+        dake2 = self.bob_dake.generate_dake2()
+        self.assertTrue(self.alice_dake.process_dake2(dake2))
+        dake3 = self.alice_dake.generate_dake3()
+        decoded = _safe_b64decode(dake3[7:].strip())
+        # type(1) + ring_sig(228): nothing after the ring signature
+        self.assertEqual(len(decoded), 1 + 228)
+        for raw in (dake1, dake2):
+            self.assertLess(len(_safe_b64decode(raw[7:].strip())), 2592,
+                            "smaller than one ML-DSA-87 public key")
+        print(f"  ✅ DAKE3 is {len(decoded)} bytes: the ring signature alone ✓")
         self.__class__.passed += 1
 
-    def test_13_hybrid_dake3_full_handshake(self):
-        """Test complete DAKE handshake with hybrid Ed448 + ML-DSA-87"""
-        print("\n🔬 Test 13: Hybrid DAKE3 Full Handshake")
+    def test_13_deniable_full_handshake(self):
+        """Complete DAKE handshake: X448 + ML-KEM-1024, ring signature"""
+        print("\n🔬 Test 13: Deniable DAKE Full Handshake")
 
-        from otrv4_ import MLDSA87_AVAILABLE
-        if not MLDSA87_AVAILABLE:
-            self.skipTest("ML-DSA-87 C extension not available")
-
-        # Both sides should have ML-DSA auth
-        self.assertIsNotNone(self.alice_dake._mldsa_auth,
-                             "Alice should have ML-DSA-87 keypair")
-        self.assertIsNotNone(self.bob_dake._mldsa_auth,
-                             "Bob should have ML-DSA-87 keypair")
-
-        # Step 1: Alice → DAKE1
         dake1 = self.alice_dake.generate_dake1()
-        print(f"  ✓ Alice → DAKE1")
-
-        # Step 2: Bob ← DAKE1 (should capture Alice's ML-DSA pub)
-        success = self.bob_dake.process_dake1(dake1, peer_key="alice")
-        self.assertTrue(success)
-        self.assertIsNotNone(self.bob_dake._remote_mldsa_pub,
-                             "Bob should have Alice's ML-DSA pub from DAKE1")
-        self.assertEqual(len(self.bob_dake._remote_mldsa_pub), 2592)
-        print(f"  ✓ Bob ← DAKE1 (ML-DSA pub: {len(self.bob_dake._remote_mldsa_pub)} bytes)")
-
-        # Step 3: Bob → DAKE2
+        self.assertTrue(self.bob_dake.process_dake1(dake1, peer_key="alice"))
         dake2 = self.bob_dake.generate_dake2()
         self.assertIsNotNone(dake2)
-        print(f"  ✓ Bob → DAKE2")
-
-        # Step 4: Alice ← DAKE2 (should capture Bob's ML-DSA pub)
-        success = self.alice_dake.process_dake2(dake2)
-        self.assertTrue(success)
-        self.assertIsNotNone(self.alice_dake._remote_mldsa_pub,
-                             "Alice should have Bob's ML-DSA pub from DAKE2")
-        self.assertEqual(len(self.alice_dake._remote_mldsa_pub), 2592)
-        print(f"  ✓ Alice ← DAKE2 (ML-DSA pub: {len(self.alice_dake._remote_mldsa_pub)} bytes)")
-
-        # Step 5: Alice → DAKE3 (hybrid: ring sig + ML-DSA-87)
+        self.assertTrue(self.alice_dake.process_dake2(dake2))
         dake3 = self.alice_dake.generate_dake3()
         self.assertIsNotNone(dake3)
+        self.assertTrue(self.bob_dake.process_dake3(dake3), "Bob should verify DAKE3")
 
-        # Verify DAKE3 contains ML-DSA flag + signature
-        from otrv4_ import RustDAKEAdapter as OTRv4DAKE
-        payload = dake3[7:].strip()
-        decoded = _safe_b64decode(payload)
-        # type(1) + ring_sig(228) + flag(1) + mldsa_sig(4627)
-        expected_len = 1 + 228 + 1 + 4627
-        self.assertEqual(len(decoded), expected_len,
-                         f"DAKE3 should be {expected_len} bytes, got {len(decoded)}")
-        self.assertEqual(decoded[229], 0x01,
-                         "ML-DSA flag should be 0x01")
-        print(f"  ✓ Alice → DAKE3 ({len(decoded)} bytes: ring_sig + ML-DSA-87)")
-
-        # Step 6: Bob ← DAKE3 (verifies both signatures)
-        success = self.bob_dake.process_dake3(dake3)
-        self.assertTrue(success, "Bob should verify hybrid DAKE3")
-        print(f"  ✓ Bob ← DAKE3 (hybrid verified: ring-sig ✓ + ML-DSA-87 ✓)")
-
-        # Both established
         self.assertEqual(self.alice_dake.state, DAKEState.ESTABLISHED)
         self.assertEqual(self.bob_dake.state, DAKEState.ESTABLISHED)
-        print(f"  ✅ Full hybrid DAKE handshake complete ✓")
+        a = self.alice_dake.get_session_keys()
+        b = self.bob_dake.get_session_keys()
+        self.assertEqual(a["session_id"], b["session_id"])
+        print(f"  ✅ Full deniable DAKE handshake complete ✓")
         self.__class__.passed += 1
 
-    def test_14_dake3_mldsa_tampered_rejected(self):
-        """Test that tampered ML-DSA-87 signature in DAKE3 is rejected"""
-        print("\n🔬 Test 14: DAKE3 ML-DSA Tamper Detection")
-
-        from otrv4_ import MLDSA87_AVAILABLE, RustDAKEAdapter as OTRv4DAKE
-        if not MLDSA87_AVAILABLE:
-            self.skipTest("ML-DSA-87 C extension not available")
-
-        # Complete DAKE up to DAKE3
-        dake1 = self.alice_dake.generate_dake1()
-        self.bob_dake.process_dake1(dake1, peer_key="alice")
-        dake2 = self.bob_dake.generate_dake2()
-        self.alice_dake.process_dake2(dake2)
-        dake3 = self.alice_dake.generate_dake3()
-
-        # Tamper with the ML-DSA signature
-        payload = dake3[7:].strip()
-        decoded = bytearray(_safe_b64decode(payload))
-        # Flip a byte in the ML-DSA sig (starts at offset 230)
-        decoded[230 + 100] ^= 0xFF
+    def test_14_dake3_tampered_or_extended_rejected(self):
+        """A tampered ring signature, or a v2-shaped DAKE3, is rejected"""
+        print("\n🔬 Test 14: DAKE3 Tamper Detection")
         import base64
-        tampered = "?OTRv4 " + base64.urlsafe_b64encode(
-            bytes(decoded)).decode('ascii').rstrip('=')
 
-        # Bob should reject
-        result = self.bob_dake.process_dake3(tampered)
-        self.assertFalse(result, "Tampered ML-DSA sig should be rejected")
-        print(f"  ✅ Tampered ML-DSA-87 signature correctly rejected ✓")
+        def wire(raw):
+            return "?OTRv4 " + base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+        def flip(raw):
+            out = bytearray(raw)
+            out[100] ^= 0xFF
+            return bytes(out)
+
+        # v2 put a flag and a 4627-byte ML-DSA signature after the ring sig.
+        for change in (flip, lambda raw: raw + b"\x01" + bytes(4627)):
+            self.setUp()                     # a fresh handshake for each
+            self.bob_dake.process_dake1(self.alice_dake.generate_dake1(), peer_key="alice")
+            self.alice_dake.process_dake2(self.bob_dake.generate_dake2())
+            decoded = bytes(_safe_b64decode(self.alice_dake.generate_dake3()[7:].strip()))
+            self.assertFalse(self.bob_dake.process_dake3(wire(change(decoded))))
+            self.assertNotEqual(self.bob_dake.state, DAKEState.ESTABLISHED)
+        print(f"  ✅ Tampered and v2-shaped DAKE3 rejected ✓")
         self.__class__.passed += 1
 
     def tearDown(self):

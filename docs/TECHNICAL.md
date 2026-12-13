@@ -30,13 +30,13 @@ fragmentation sizes and the reconnect behaviour. **Tor and TLS are supported
 alternatives for messaging**, with different properties — see
 [Network transports](#network-transports).
 
-> **Experimental, single-author, unaudited research prototype.** It is
-> published to invite the review it has not had. If your safety depends on the
+> **Production release, single-author, not yet independently audited.** It
+> is published to invite the review it has not had. If your safety depends on the
 > security of your messaging, use something audited. The
 > [Honest caveats](#honest-caveats) are not boilerplate — read them.
 
 <p align="center">
-<code>v10.31.0 · Rust core 0.13.2 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.15.0 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
+<code>v10.33.1 · Rust core 0.16.0 · Android 0.7.0 (pre-release) · Desktop 0.17.1 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
 </p>
 
 ---
@@ -84,7 +84,7 @@ by version, all traceable in [CHANGELOG.md](../CHANGELOG.md):
 |---|---|
 | **OTR + IRC over I2P** | The starting point: encrypted chat where the network layer does not learn your IP |
 | **A Rust cryptographic core** | Key material moved out of the Python heap into `SecretBytes` with `ZeroizeOnDrop`. Every C extension was retired along the way |
-| **Hybrid post-quantum throughout** | ML-KEM-1024 and ML-DSA-87 added at each stage rather than only at the handshake — including SMP, the identity check itself (v10.9.1) |
+| **Hybrid post-quantum** | ML-KEM-1024 in the handshake and folded into the ratchet; ML-DSA-87 in SMP (the identity check itself, v10.9.1) and group chats; 1:1 handshake authentication is classical, as in PQXDH (protocol v3, rc.214; SPEC §4.3, §10.1) |
 | **XMPP alongside IRC** | A durable identity needs a durable name, which a JID is and an IRC nick is not: persistent identity and fingerprint pinning followed |
 | **Encrypted voice over I2P** | v10.11.0. Then v10.12.0 added liveness detection and authenticated recovery, because an anonymising network's media path moves and stops |
 | **The voice key path into Rust** | v10.13.2 — the epoch root, media keys and X448 scalar, finishing what the chat migration started |
@@ -108,7 +108,7 @@ client or one transport, the table says so.
 | **Encrypted file transfer** | Send a file inside the established session, with a fresh key per transfer | XMPP only (`/sendfile`) |
 | **Contact verification** | Confirm you are talking to who you think, using a secret agreed out of band | Both, via SMP |
 | **Fingerprint pinning (TOFU)** | Notice when the identity behind a name changes | XMPP (IRC identities are ephemeral by design) |
-| **Hybrid post-quantum cryptography** | Classical and post-quantum primitives together, so breaking one is not enough | Throughout: DAKE, ratchet, SMP, voice |
+| **Hybrid post-quantum cryptography** | Classical and post-quantum primitives together, so breaking one is not enough | DAKE, ratchet, voice; SMP runs inside the hybrid session, but its own PQ layer authenticates no one ([details](#hybrid-pqc-smp-v1091)) |
 | **XMPP** | Interoperable messaging over an existing protocol and server | `otrv4plus_xmpp.py` |
 | **IRC** | Chat over IRC, including I2P IRC networks | `otrv4+.py` |
 | **Tor transport** | Alternative anonymising network for messaging | XMPP and IRC; **no voice**; live-unverified |
@@ -318,16 +318,17 @@ Implemented primitives, all inside the Rust `otrv4_core` module:
 | **ML-KEM-1024** (FIPS 203) | Post-quantum KEM — DAKE brace key, ratchet rekey, hybrid SMP binding, voice media root |
 | **Ed448** | Long-term identity signing and ClientProfile verification |
 | **Ed448 ring signatures** | Deniable authentication — the property OTR exists for |
-| **ML-DSA-87** (FIPS 204) | Post-quantum signatures, *alongside* the ring signature rather than instead of it |
+| **ML-DSA-87** (FIPS 204) | Post-quantum signatures in SMP (per run) and in group chats; not in the 1:1 handshake since protocol v3 |
 | **SHAKE-256** | Key schedule, ring-signature challenge, transcript hashing |
 | **AES-256-GCM** | Authenticated encryption of messages, voice media and at-rest stores |
-| **Argon2id** | SMP passphrase stretch on wire version 0x03, salted with the session ID and both fingerprints |
+| **Argon2id** | SMP passphrase stretch on wire versions 0x03 and 0x04 (0x04 since rc.216, the only one spoken), salted with the session ID and both fingerprints |
 
 Architecture:
 
 - **A DAKE** (Deniable Authenticated Key Exchange) establishes the session,
-  hybrid from the start: X448 with ML-KEM-1024 for agreement, Ed448 ring
-  signatures with ML-DSA-87 for authentication.
+  hybrid from the start: X448 with ML-KEM-1024 for agreement, an Ed448 ring
+  signature and prekey X448 for authentication -- deniable, and classical
+  (protocol v3, SPEC §4.3).
 - **A double ratchet** rotates keys per message, and (protocol v2) folds
   **fresh ML-KEM-1024 secrets** into its root key across the DH ratchet steps —
   not only at the handshake. The first DH step comes after 100 messages in one
@@ -468,17 +469,18 @@ orchestration layer. A native Android app is under construction alongside them
 ([Project status](#project-status)).
 
 Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key
-agreement, Ed448 with ML-DSA-87 for authentication, keying established
-AES-256-GCM for the message itself. The Ed448 ring signature is kept; the
-ML-DSA-87 signatures added for post-quantum authentication are attributable,
-so with protocol v2 taking part in a handshake can be proven (SPEC §10.1).
+agreement, keying AES-256-GCM for the message itself. The handshake is
+authenticated by the Ed448 ring signature and prekey X448 alone (protocol v3,
+rc.214): v2's long-term ML-DSA-87 signatures, which made taking part in a
+handshake provable, are gone. Authentication is therefore classical, as in
+Signal's PQXDH (SPEC §4.3, §10.1).
 
 What actually encrypts a message, top to bottom:
 
 ```
         X448  +  ML-KEM-1024              key agreement (DAKE)
-  Ed448 ring signature  +  ML-DSA-87      authentication: ring signature, plus
-                                          long-term ML-DSA-87 both ways (v2)
+  Ed448 ring signature, prekey X448      authentication: deniable, classical
+                                          (v3: no long-term signature)
                   |
                   v
       OTRv4+ double ratchet (v2)          fresh ML-KEM-1024 secrets folded into
@@ -494,9 +496,9 @@ What actually encrypts a message, top to bottom:
 ```
 
 Two things that chain is easy to draw wrong. **Ed448 ring signatures are not
-optional decoration** — they are OTR's deniable authentication; ML-DSA-87 is
-added alongside them, not instead of them, and since protocol v2 both sides
-sign with a long-term ML-DSA-87 key, which is attributable (SPEC §10.1). And
+optional decoration** — they are OTR's deniable authentication, and since
+protocol v3 the only signature in the handshake (v2 added long-term ML-DSA-87
+signatures, which were attributable and are removed: SPEC §10.1). And
 **the KEM is not a one-time handshake step**: in protocol v2 every sending
 chain carries an ML-KEM-1024 encapsulation key or the answer to the peer's,
 and each new secret is folded into the root key — about once per round trip,
@@ -512,7 +514,7 @@ see [Hybrid PQC SMP](#hybrid-pqc-smp-v1091) — but every SMP message travels as
 a TLV through the ratchet above, so it is AES-256-GCM in transit like anything
 else.
 
-**Single-author research prototype. Not a finished product, and not audited.** The author is not a cryptographer. The protocol composition (the DAKE wiring, the hybrid SMP construction) has had no external review, and the Rust crypto crates it depends on (`ed448-goldilocks-plus`, `x448`, `pqcrypto-mlkem`, `pqcrypto-mldsa`) have had no formal review either. Use it to study or extend, not because you need a hardened tool today. If your safety depends on the security of your messaging, use something audited.
+**Single-author research prototype. Not a finished product, and not audited.** The author is not a cryptographer. The protocol composition (the DAKE wiring, the hybrid SMP construction) has had no external review, and the Rust crypto crates it depends on (`ed448-goldilocks-plus`, whose `kex` feature also gives X448, and RustCrypto's `ml-kem` and `ml-dsa`) have had no formal review either. Use it to study or extend, not because you need a hardened tool today. If your safety depends on the security of your messaging, use something audited.
 
 ## Authorship
 
@@ -529,9 +531,9 @@ OTRv4+ occupies a narrow niche. Here is roughly where it sits relative to other 
 | Identifier required | None (IRC nick / XMPP JID) | Phone number | None | Email/phone |
 | Transport | IRC or XMPP over I2P / Tor / TLS | Centralised servers | IRC/XMPP | Centralised homeservers |
 | Post-quantum KEM | ML-KEM-1024, in the handshake and folded into the ratchet (about every round trip after the first DH step) | ML-KEM-1024, initial handshake (PQXDH) | None | None |
-| Post-quantum signatures | ML-DSA-87 | No | No | No |
+| Post-quantum signatures | ML-DSA-87 in SMP and group chats; not in the 1:1 handshake (v3) | No | No | No |
 | Post-quantum SMP | Yes (hybrid) | N/A (no SMP) | No | No |
-| Deniable auth | Ed448 ring signatures; but the v2 ML-DSA-87 signatures make taking part provable | Yes (X3DH/PQXDH) | Yes | No |
+| Deniable auth | Ed448 ring signature, no long-term signature (v3); group chats are signed | Yes (X3DH/PQXDH) | Yes | No |
 | Network-layer anonymity | I2P (new destination per session) | No | Depends | No |
 
 **The niche:** synchronous, pseudonymous, end-to-end encrypted conversation — chat and voice — where both parties are online, no phone number or account exists, the network layer hides your IP, and Category-5 post-quantum parameters are used throughout, including the SMP identity check and the voice media key. Whether that hardening holds depends on the construction being correct, which has not been reviewed.
@@ -544,15 +546,10 @@ Signal is faster, asynchronous, and the right choice for almost everyone. OTRv4+
 
 For someone who wants to try it in about ten minutes on Termux (Android, aarch64).
 
-> **There is an Android APK, and it is not this.** A native app is under
-> construction, and CI publishes each green build as an
-> [experimental prerelease](https://github.com/muc111/OTRv4Plus/releases).
-> It **has** been installed and driven on a handset — that testing is what
-> found the defects recorded in
-> [ANDROID_FOUNDATION_REPORT.md](ANDROID_FOUNDATION_REPORT.md) — but its
-> acceptance run is incomplete and it is published to be tested, not relied on.
-> **Termux is the supported environment** and the rest of this section is the
-> real instructions.
+> **There is also an Android app, and this is not it.** CI publishes each
+> green build on the [Releases page](https://github.com/muc111/OTRv4Plus/releases);
+> what was tested on phones, and when, is in the README's "Android app". This
+> section is the terminal client on Termux.
 
 ### 1. Install dependencies
 
@@ -672,30 +669,8 @@ are; `git reset --hard origin/main` discards them.
 
 ### Building on musl
 
-On Alpine, or any musl toolchain, the build fails before compiling a single
-line of Rust:
-
-```
-pqclean/common/compat.h:20:21: error: missing binary operator before token "("
-   20 | #  if !__GNUC_PREREQ(7, 1) // at least GCC 7.1
-error: failed to run custom build command for `pqcrypto-mlkem v0.1.1`
-```
-
-Nothing is wrong with your checkout. `pqcrypto-mlkem` vendors PQClean, whose
-`compat.h` includes `<features.h>` and then uses `__GNUC_PREREQ` — a **glibc**
-macro. musl ships a `<features.h>` that does not define it, so the
-preprocessor meets an undefined identifier followed by `(`, which is not a
-valid `#if` expression. It is an upstream assumption, and there is no fixed
-release to move to: 0.1.1 is the newest `pqcrypto-mlkem` published.
-
-**`Rust/.cargo/config.toml` already fixes this** for the four common musl
-triples, by supplying the macro with a definition equivalent to glibc's own.
-It is keyed per-target, so a glibc build never sees it. Just run cargo from
-inside `Rust/` so the file is found.
-
-**And no `libotrv4_core.so` is produced.** Once the compile succeeds, musl
-hits a second problem, which is quieter than the first because the build
-*succeeds*:
+On Alpine, or any musl toolchain, the build **succeeds and produces no
+`libotrv4_core.so`**, which is quieter than a failure:
 
 ```
 $ cp target/release/libotrv4_core.so ../otrv4_core.so
@@ -733,22 +708,11 @@ The test binary links libpython on purpose — that is why `extension-module`
 is not in `default` — so it needs a *dynamic* link to find
 `libpython3.12.so`. Running cargo from inside `Rust/` covers this too.
 
-If you would rather not rely on that file, build with clang — the clang branch
-of that header avoids `__GNUC_PREREQ` entirely:
-
-```bash
-CC=clang cargo build --release --features extension-module,pq-rust
-```
-
-or supply the macro yourself for one build:
-
-```bash
-CFLAGS='-D__GNUC_PREREQ(maj,min)=((__GNUC__>(maj))||(__GNUC__==(maj)&&__GNUC_MINOR__>=(min)))' \
-  cargo build --release --features extension-module,pq-rust
-```
-
-The definition has no spaces on purpose: `cc-rs` splits `CFLAGS` on
-whitespace.
+Builds before v10.32 also stopped on musl before compiling any Rust, in
+PQClean's `compat.h`, which uses glibc's `__GNUC_PREREQ` macro. The core has
+no PQClean now, so that failure and its fix are gone. Only the unshipped
+cross-check crate `Rust/audit` still compiles PQClean; on musl, build it with
+`CC=clang` (`Rust/audit/Cargo.toml`).
 
 ### 3. Verify the build (recommended)
 
@@ -956,8 +920,8 @@ and `otrv4plus_actions`; the app's half in `android_bridge/sync.py` and
 | XEP-0280 | Carbons. Accepted only from our own bare JID. Plaintext copies are shown; OTR frames are marked `<private/>`/`<no-copy/>` and a copied frame is never given to the engine. |
 | XEP-0313 | Archive catch-up on connect, after a per-account cursor (newest page first time). Plaintext only; OTR frames carry `<no-permanent-store/>`. |
 | XEP-0359 | Every typed message has a random origin-id = id; a stanza-id is trusted only from our own server. |
-| XEP-0184 / XEP-0333 | Delivered and read ticks; answered only to contacts with a presence subscription from us. Read markers can be switched off. |
-| XEP-0085 | Typing, same rule, can be switched off. |
+| XEP-0184 / XEP-0333 | Delivered and read ticks; answered only to contacts with a presence subscription from us. Read markers can be switched off. **Outside the OTR channel**, in encrypted conversations too: they are XMPP elements, so the server sees that (and when) a message was delivered or read, never what it said. |
+| XEP-0085 | Typing, same rule, can be switched off. **Outside the OTR channel** like the ticks: the server sees when someone is typing. Presence is outside it too. |
 | XEP-0352 | Client state indication from app visibility. |
 | XEP-0191 / XEP-0377 | Server-side blocking, optional spam report; pushes accepted only from our own server. |
 | XEP-0402 | Private (whitelist) room bookmarks with autojoin; not published if publish-options are not honoured; never for secure groups. |
@@ -1613,9 +1577,9 @@ After that, the peer tab is green (encrypted + verified) and your typed messages
 │  ZeroizeOnDrop everywhere                   │
 ├─────────────────────────────────────────────┤
 │  Pure-Rust crypto crates                    │
-│  ed448-goldilocks-plus, x448, sha3,         │
-│  aes-gcm, pqcrypto-mlkem (FIPS 203          │
-│  ML-KEM-1024), pqcrypto-mldsa (FIPS 204     │
+│  ed448-goldilocks-plus (Ed448, X448), sha3, │
+│  aes-gcm, ml-kem (FIPS 203                  │
+│  ML-KEM-1024), ml-dsa (FIPS 204             │
 │  ML-DSA-87)                                 │
 └─────────────────────────────────────────────┘
 ```
@@ -1677,7 +1641,7 @@ untouched. See Security fixes below for why this changed.
 
 ## Authentication
 
-Ed448 ring signatures provide deniable authentication in DAKE3. The ring signature is implemented in pure Rust using `ed448-goldilocks-plus` and `sha3` for SHAKE-256. ML-DSA-87 is appended as hybrid post-quantum auth. ClientProfile signature verification on incoming peers runs through the Rust `verify_ed448_sig` function.
+Ed448 ring signatures provide deniable authentication in DAKE3. The ring signature is implemented in pure Rust using `ed448-goldilocks-plus` and `sha3` for SHAKE-256. Since protocol v3 nothing follows it (v2 appended a long-term ML-DSA-87 signature). ClientProfile signature verification on incoming peers runs through the Rust `verify_ed448_sig` function.
 
 SMP provides out-of-band identity verification via a hybrid four-step protocol: the classical OTRv4 Schnorr ZKP over a 3072-bit safe prime runs alongside ML-KEM-1024 key encapsulation and ML-DSA-87 per-step signatures. The `pq_binding_key` derived from the KEM shared secret binds every ML-DSA-87 signature to the session. All SMP state runs in Rust with `ZeroizeOnDrop` on every exponent and key.
 
@@ -1685,7 +1649,9 @@ SMP provides out-of-band identity verification via a hybrid four-step protocol: 
 
 As of v10.9.0, identity verification uses a hybrid post-quantum SMP protocol. The classical OTRv4 four-step Schnorr ZKP over a 3072-bit safe prime group runs alongside an ML-KEM-1024 and ML-DSA-87 binding layer.
 
-SMP itself is not new: the Socialist Millionaires' Protocol has shipped in libotr-based clients (Pidgin, Adium, Jitsi, ChatSecure) since around 2007. What is unusual here is wrapping it in a post-quantum hybrid: the classical equality proof is the same one OTR has always used, with ML-KEM-1024 and ML-DSA-87 added on top.
+SMP itself is not new: the Socialist Millionaires' Protocol has shipped in libotr-based clients (Pidgin, Adium, Jitsi, ChatSecure) since around 2007. What is unusual here is wrapping it in a post-quantum hybrid: the classical equality proof is the one OTR uses, with ML-KEM-1024 and ML-DSA-87 added on top.
+
+**Until rc.216 it was not quite that proof.** SMP3 carried no proof that Pa and Qa were built from one exponent and the initiator's secret, and the proofs for Ra and Rb did not tie them to `g3a` and `g3b`. The responder's final check reads Pa, Qa and Ra, so an initiator who did not know the secret could choose them to pass it, and the responder showed the session as verified: a man in the middle could get the green state on the victim's screen. Wire version `0x04` carries both proofs as the OTRv4 specification's SMP does (docs/SPEC.md §6.5), the forged SMP3 is a test in `Rust/src/smp.rs`, and `0x04` is the only version a build sends or accepts.
 
 **How it works:**
 
@@ -1705,16 +1671,19 @@ Neither is part of the proof. Listing AES-256-GCM among SMP's primitives would
 say the construction uses it, which it does not.
 
 **Wire version.** `0x01` is classical-only, `0x02` is the hybrid PQ format with
-the passphrase stretched through 50,000 rounds of SHAKE-256, and `0x03` — the
-default since v10.13.0 — is the same wire layout with Argon2id instead, salted
-with the session id and both fingerprints. `0x02` and `0x03` are byte-identical
-on the wire and differ only in how `set_secret` turns the passphrase into a
-scalar, so a `0x02` peer and a `0x03` peer derive different scalars and the
-proof fails as though the passphrases disagreed. A downgrade to the
+the passphrase stretched through 50,000 rounds of SHAKE-256, and `0x03`
+(v10.13.0) is the same wire layout with Argon2id instead, salted with the
+session id and both fingerprints. `0x04` — the default since v10.33.0 (rc.216),
+and the only version a build sends or accepts — derives the scalar as `0x03`
+does and adds the proofs `0x03` lacked: SMP3's proof for Pa and Qa, and proofs
+binding Ra and Rb to `g3a` and `g3b` (docs/SPEC.md §6.5). Under `0x03` a peer
+that started a check without knowing the secret could make the side answering
+it show "verified". A peer on another version is refused at the version check,
+and told so, never as a passphrase that did not match. A downgrade to the
 classical-only format is not silent, which is a checkable implementation fact
 rather than a security proof.
 
-**Design intent (not a verified result):** the hybrid layer is meant so that the equality proof is no weaker than the strongest of its three components (the 3072-bit discrete log, ML-KEM-1024, and ML-DSA-87), so that defeating it would require breaking all three rather than any one. This is the goal of the construction, not a proven property: it was AI-generated, unreviewed, and has not been analysed by anyone qualified to confirm it. 
+**Design intent, and what it falls short of:** the hybrid layer was meant to make the equality proof need the 3072-bit discrete log, ML-KEM-1024 and ML-DSA-87 all broken. It does not. Its ML-KEM-1024 and ML-DSA-87 keys are made fresh for each run and travel unsigned (the initiator's in SMP1, the responder's in SMP2), so they authenticate no one: whoever can rewrite SMP messages puts in its own keys and needs to break neither algorithm. What keeps an attacker who is not an endpoint out of SMP is the session it travels in (ratchet-encrypted data messages: X448 and ML-KEM-1024 both have to fall); inside it, the proof rests on the 3072-bit discrete log. A man in the middle who can take discrete logarithms in the 3072-bit group (an active quantum adversary, since v3 able to impersonate in the handshake) recovers each run's secret scalar and guesses the passphrase offline against Argon2id, so SMP is then only as strong as the passphrase (SPEC §6.7). None of this has been analysed by anyone qualified to confirm it. (Until 2026-12-03 this paragraph said the three-way property held against an attacker who is not an endpoint.) 
 
 **Wire overhead:** SMP1 grows from ~1.4 KB to ~8.1 KB (18 fragments), SMP2 from ~3.1 KB to ~16.4 KB (49 fragments) due to ML-KEM-1024 and ML-DSA-87 key material.
 
@@ -1841,7 +1810,7 @@ limits: [VOICE_NOTES.md](VOICE_NOTES.md).
 
 2. **AI-generated codebase.** See Authorship near the top of this document. Each substantive change was live-tested between two peers before being committed; that testing does not substitute for review, and confident-looking mistakes are exactly the failure mode AI-written crypto code is prone to.
 
-3. **The Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448 implementation but has no formal review. `x448` 0.6 is a pure-Rust X448 with no formal review. `pqcrypto-mlkem 0.1.1` (FIPS 203 ML-KEM-1024) and `pqcrypto-mldsa 0.1.2` (ML-DSA-87) are PQClean-derived reference implementations.
+3. **The Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448 implementation, and its `kex` feature is the X448 (it replaced `x448` 0.6); it has no formal review. ML-KEM-1024 and ML-DSA-87 are RustCrypto's pure-Rust `ml-kem` 0.3.4 (FIPS 203) and `ml-dsa` 0.1.2 (FIPS 204), checked against NIST ACVP vectors in `Rust/audit` but not formally reviewed. (Until v10.32 they were the PQClean-derived `pqcrypto-mlkem` and `pqcrypto-mldsa`.)
 
 4. **Chat and voice are both Rust-core-only — chat since v10.7.5, voice since v10.13.2.** Every C extension (`otr4_crypto_ext`, `otr4_ed448_ct`, `otr4_mldsa_ext`) has been retired and the Python `cryptography` library was removed from the messaging path at v10.7, which lives entirely inside the Rust `otrv4_core` PyO3 module. **Voice did not meet that standard until v10.13.2**, and this caveat said so until v10.16.1: its media AES-256-GCM, HKDF-SHA512 key schedule and X448 came from the Python `cryptography` library, so there were two AES-256-GCM implementations in the tree and voice key material sat in Python `bytearray`s. That is no longer true — the epoch root, the media keys and the X448 private scalar are Rust-owned with no accessor, `_require_rust_voice()` is a hard requirement with no fallback, and there are no `AESGCM(` call sites left in the repository (the archived pre-Rust copy under `.attic/` that held the last ones was deleted in 0.6.0-experimental). What voice still does not have is what no amount of moving code can supply: review, and more than one pair of devices. See [SECURITY.md](../SECURITY.md) caveat 11 and the voice caveat below. As of v10.7.6 (Phase 5.4) the SMP modular exponentiation is constant-time via `crypto-bigint` `DynResidue`, intended to close a timing side-channel on the secret SMP exponents (not independently verified to be constant-time on every target). As of v10.9.1 the SMP protocol is hybrid post-quantum. As of v10.10.4 the XMPP transport has production-grade security hardening (subscription approval gate, rate limiting, SMP secret validation, block list, stream management, delivery receipts, and I2P-aware reconnect). See the CHANGELOG for the full migration history.
 
@@ -1849,9 +1818,9 @@ limits: [VOICE_NOTES.md](VOICE_NOTES.md).
 
 6. **Wire-incompatible with stock OTRv4.** Implementations such as `pidgin-otr4` and CoyIM cannot talk to OTRv4+. The ML-DSA-87 extension, the ML-KEM-1024 brace key, and the SHAKE-256 transcript hashing are OTRv4+ additions and there is no negotiation path. Both peers must run OTRv4+.
 
-7. **Voice is the newest and least-tested surface.** The hybrid voice key exchange, two-phase rekey, and AAudio backend landed in v10.11.0; the security fixes above landed in v10.11.1. v10.12.0 added liveness detection and authenticated endpoint recovery around it. Coverage is 239 Python tests in the root voice/audio suites (113 adversarial voice-protocol, 61 audio backend, 48 voice/audio integration, 17 MAC-key-revelation) inside a repo total of 1992 passed / 43 skipped / 1 xfailed, plus 87 Rust tests. Two-way audio has been verified live between two Android phones over I2P, with mid-call hybrid rekeys, a 4-hour soak, and a Wi-Fi-to-mobile transition from which authenticated media recovered in 51 s. That is still one pair of devices on a small number of network paths — unit tests and a working call are not the same as review. Treat voice as more experimental than chat, which is itself marked experimental.
+7. **Voice is the newest and least-tested surface.** The hybrid voice key exchange, two-phase rekey, and AAudio backend landed in v10.11.0; the security fixes above landed in v10.11.1. v10.12.0 added liveness detection and authenticated endpoint recovery around it. Coverage is 239 Python tests in the root voice/audio suites (113 adversarial voice-protocol, 61 audio backend, 48 voice/audio integration, 17 MAC-key-revelation) inside a repo total of 1992 passed / 43 skipped / 1 xfailed, plus 87 Rust tests. Two-way audio has been verified live between two Android phones over I2P, with mid-call hybrid rekeys, a 4-hour soak, and a Wi-Fi-to-mobile transition from which authenticated media recovered in 51 s. That is still one pair of devices on a small number of network paths — unit tests and a working call are not the same as review. Treat voice as less proven than chat.
 
-8. **Termux/aarch64 specific build flags.** Both `pqcrypto-mlkem` and `pqcrypto-mldsa` are pinned to `default-features = false, features = ["std"]` because their NEON-optimised C paths trigger `SIGILL` on some aarch64 phones. The portable C reference is correct on any platform; the speed difference is invisible at session scale.
+8. **Termux/aarch64 build flags (resolved in v10.32).** The former `pqcrypto-mlkem` and `pqcrypto-mldsa` C bindings had to be built with `default-features = false` because their NEON-optimised paths triggered `SIGILL` on some aarch64 phones. Their pure-Rust replacements, `ml-kem` and `ml-dsa`, have no platform-specific assembly, so the concern is gone (docs/DEVELOPMENT.md).
 
 ## Reviewers welcome
 

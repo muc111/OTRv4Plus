@@ -1,0 +1,369 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+"""Group calls: a bad line is found and the side that failed repairs it
+(device report, 2026-12-12).
+
+Two phones in an MLS+ group call. One phone's I2P router was failing. The
+other phone heard it not at all for 3.5 minutes, then about one frame in
+eight; it heard the healthy phone one frame in five, then nothing. Each
+phone saw only what reached it: the watchdog reacted to total silence only,
+never to a line that delivered a fifth of the audio, and in a call of two a
+phone cannot tell whose side failed, so the healthy phone spent both its
+rebuilds on the other's problem.
+
+Now every LINE_GAP each participant reports, inside the group, how many
+frames of each other participant reached it (GroupCalls, "line"), and the
+bridge repairs the side that failed (GroupCallBridge.line_due). These run on
+the real MLS groups and call keys (test_group_call_admission's world), with
+frames one second long so a window holds ten.
+"""
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+
+core = pytest.importorskip("otrv4_core")
+if not hasattr(core, "RustMlsClient") or not hasattr(core, "RustGroupVoice"):
+    pytest.skip("this core has no mls / group voice", allow_module_level=True)
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+from android_bridge import group_call as GC                              # noqa: E402
+from android_bridge import group_call_bridge as G                        # noqa: E402
+from android_bridge.trace import TRACE                                   # noqa: E402
+
+import test_group_call_admission as A                                    # noqa: E402
+from test_group_call_admission import ROOM                               # noqa: E402
+
+WINDOW = int(GC.LINE_GAP)
+
+
+@pytest.fixture(autouse=True)
+def _one_second_frames(monkeypatch):
+    """Frames one second long: a window of LINE_GAP holds LINE_GAP frames."""
+    monkeypatch.setattr(GC, "FRAME_MS", 1000)
+    monkeypatch.setattr(GC, "LINE_FRAME_MS", GC.LINE_FRAME_MS + (1000,))
+
+
+class Lossy:
+    """The mesh, with a share of one direction's frames lost on the way."""
+
+    def __init__(self, p):
+        self.p, self.keep = p, {}
+        self.count = {}
+        self.owner = {"dest-" + m.jid: m.jid for m in p.w.members.values()}
+        send = p.mesh.send
+
+        def lossy(frm, dest, packet):
+            key = (frm, self.owner.get(dest))
+            keep = self.keep.get(key, 1.0)
+            n = self.count[key] = self.count.get(key, 0) + 1
+            # Deterministic: keep frame n when it crosses the next keep step.
+            if int(n * keep) == int((n - 1) * keep):
+                return
+            send(frm, dest, packet)
+
+        p.mesh.send = lossy
+
+    def set(self, frm, to, keep):
+        self.keep[(frm.jid, to.jid)] = keep
+
+
+def _two():
+    w, (a, b) = A._world(2)
+    A._found(w, a, [b])
+    p = A.Phones(w).equip()
+    p.verify(a, b)
+    for m in (a, b):
+        m.calls._frame_ms = 1000
+    a.calls.start(ROOM)
+    b.calls.join(ROOM)
+    p.tick(a, b)
+    assert A._remote(a) == [b.jid] and A._remote(b) == [a.jid]
+    return w, p, a, b
+
+
+def _run(p, seconds, talking, ticking=None):
+    """[seconds] of call: each in [talking] sends one frame a second, each in
+    [ticking] (default: talking) ticks."""
+    for _ in range(seconds):
+        p.clock.advance(1)
+        for m in talking:
+            m.calls.send_audio(b"\x01\x02" * 80)
+        for m in (ticking if ticking is not None else talking):
+            m.calls.tick()
+
+
+def _bridge(m):
+    """The repair logic of [m]'s app, on [m]'s real GroupCalls."""
+    b = G.GroupCallBridge.__new__(G.GroupCallBridge)
+    b.calls = m.calls
+    b._reset_watch()
+    return b
+
+
+# -- the reports ------------------------------------------------------------------
+
+def test_a_good_line_is_reported_good_both_ways():
+    _w, p, a, b = _two()
+    _run(p, 3 * WINDOW + 1, (a, b))
+    for me, other in ((a, b), (b, a)):
+        state = me.calls.line_state(ROOM)
+        assert state["hear_them"][other.jid][-1] >= GC.GOOD_PCT
+        assert state["heard_me"][other.jid][-1] >= GC.GOOD_PCT
+        assert state["reporting"] == [other.jid] and state["lost"] == []
+        assert _bridge(me).line_due(ROOM) == (0, "")
+
+
+def test_a_fifth_of_the_frames_is_a_poor_line_not_a_silent_one():
+    """The first 40 s of the device report: one frame in five arrived. The
+    silence watchdog never saw it; the line reports do."""
+    _w, p, a, b = _two()
+    Lossy(p).set(a, b, 0.2)
+    _run(p, 3 * WINDOW + 1, (a, b))
+    assert b.calls.line_state(ROOM)["hear_them"][a.jid][-1] <= 25
+    # a learns it from b's reports: it is not heard.
+    assert a.calls.line_state(ROOM)["heard_me"][b.jid][-1] <= 25
+    assert _bridge(a).line_due(ROOM) == (1, "not_heard")
+
+
+def test_the_side_that_is_not_heard_repairs_first():
+    """b hears nothing of a; a hears b well. a's sending side (or b's
+    receiving side) failed: a is told by b's reports and repairs at once; b
+    waits, giving a's repair its chance, then repairs its own side."""
+    _w, p, a, b = _two()
+    Lossy(p).set(a, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    assert _bridge(a).line_due(ROOM) == (1, "not_heard")
+    assert _bridge(b).line_due(ROOM) == (0, "")          # b holds: a hears b well
+    _run(p, 2 * WINDOW, (a, b))
+    assert _bridge(b).line_due(ROOM) == (1, "poor_rx")   # a's turn did not help
+
+
+def test_both_ways_poor_repairs_without_waiting():
+    _w, p, a, b = _two()
+    lossy = Lossy(p)
+    lossy.set(a, b, 0.2)
+    lossy.set(b, a, 0.2)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    for me in (a, b):
+        assert _bridge(me).line_due(ROOM)[0] == 1
+
+
+def test_a_participant_off_the_server_is_theirs_and_spends_nothing():
+    """The device report's healthy phone: the other one's stream was dead
+    (no reports) and its audio stopped. That is lost, not ours to rebuild."""
+    w, p, a, b = _two()
+    _run(p, 2 * WINDOW + 1, (a, b))
+    # b loses its connection: nothing of b reaches the room or the mesh.
+    post = w.room.post
+    w.room.post = lambda sender, body: None if sender == b.jid else post(sender, body)
+    Lossy(p).set(b, a, 0.0)
+    _run(p, int(GC.LINE_STALE) + WINDOW, (a, b))
+    assert a.calls.line_state(ROOM)["lost"] == [b.jid]
+    bridge = _bridge(a)
+
+    class _Silent:
+        def last_heard(self, who):
+            return 1.0          # long ago
+
+    # The watchdog first gives everyone its start grace, then would count a
+    # silent participant: a lost one is not counted at all.
+    assert bridge.rebuild_due(ROOM, _Silent(), 10_000.0) == (0, "")
+    later = 10_000.0 + G.RX_START_GRACE + 1
+    assert bridge.rebuild_due(ROOM, _Silent(), later) == (0, "")
+    assert bridge.line_due(ROOM) == (0, "")
+    # The same silence from a participant who is not lost is still ours.
+    a.calls._calls[ROOM].line_at.clear()                 # as if b never reported
+    assert bridge.rebuild_due(ROOM, _Silent(), later + 1) == (1, "all_silent")
+
+
+def test_a_participant_that_never_reports_is_treated_as_before():
+    """An older client sends no line reports: not 'lost', and our own
+    reception alone decides, without the wait for the other side."""
+    _w, p, a, b = _two()
+    b.calls._send_line = lambda *_a, **_k: None          # b reports nothing
+    Lossy(p).set(b, a, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    state = a.calls.line_state(ROOM)
+    assert state["reporting"] == [] and state["lost"] == []
+    assert _bridge(a).line_due(ROOM) == (1, "poor_rx")
+
+
+# -- what is not judged ------------------------------------------------------------
+
+def test_a_paused_participant_is_not_judged():
+    _w, p, a, b = _two()
+    b.calls.pause(True)
+    _run(p, 2 * WINDOW + 1, (a,), ticking=(a, b))
+    assert b.jid not in a.calls.line_state(ROOM)["hear_them"]
+    assert _bridge(a).line_due(ROOM) == (0, "")
+
+
+def test_our_own_pause_is_not_a_line_nobody_hears():
+    _w, p, a, b = _two()
+    a.calls.pause(True)
+    _run(p, 2 * WINDOW + 1, (b,), ticking=(a, b))
+    assert a.jid not in [w for w in a.calls.line_state(ROOM)["heard_me"]] or \
+        not a.calls.line_state(ROOM)["heard_me"]
+    assert _bridge(a).line_due(ROOM) == (0, "")
+
+
+def test_a_rebuilt_path_is_measured_afresh():
+    _w, p, a, b = _two()
+    Lossy(p).set(a, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    assert _bridge(a).line_due(ROOM) == (1, "not_heard")
+    a.calls.announce(ROOM)            # a rebuilt its destination
+    assert a.calls.line_state(ROOM)["heard_me"] == {}
+    assert _bridge(a).line_due(ROOM) == (0, "")
+    # b's next report covers a window that began before the move: not counted.
+    _run(p, WINDOW, (a, b))
+    assert a.calls.line_state(ROOM)["heard_me"] == {}
+
+
+def test_their_new_path_is_measured_afresh_too():
+    _w, p, a, b = _two()
+    Lossy(p).set(b, a, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    assert a.calls.line_state(ROOM)["hear_them"][b.jid][-1] == 0
+    # b rebuilt and says where it is now: a's view of b's line starts again.
+    call = a.calls._calls[ROOM]
+    a.calls._on_control(ROOM, b.jid, True, GC.json.dumps(
+        {"t": "here", "call": call.call_id, "dest": "dest-new-" + b.jid}))
+    state = a.calls.line_state(ROOM)
+    assert b.jid not in state["hear_them"] and b.jid not in state["heard_me"]
+
+
+# -- reports that are out of shape ------------------------------------------------
+
+@pytest.mark.parametrize("bad", [
+    {"got": "x", "w": 10, "f": 1000},
+    {"got": {}, "w": 0, "f": 1000},
+    {"got": {}, "w": 1000, "f": 1000},
+    {"got": {}, "w": True, "f": 1000},
+    {"got": {}, "w": 10, "f": 7},
+    {"got": {}, "w": 10, "f": True},
+    {"got": {"x": -1}, "w": 10, "f": 1000},
+    {"got": {"x": True}, "w": 10, "f": 1000},
+    {"got": {"x": 10 ** 9}, "w": 10, "f": 1000},
+    {"got": {"x" * 600: 1}, "w": 10, "f": 1000},
+    {"got": {str(i): 1 for i in range(GC.MAX_PARTICIPANTS + 1)}, "w": 10, "f": 1000},
+])
+def test_a_report_out_of_shape_is_refused_whole(bad):
+    _w, p, a, b = _two()
+    call = a.calls._calls[ROOM]
+    msg = dict(bad, t="line", call=call.call_id)
+    a.calls._on_control(ROOM, b.jid, True, GC.json.dumps(msg))
+    assert b.jid not in call.line_at
+
+
+def test_a_report_from_someone_not_verified_is_ignored():
+    _w, p, a, b = _two()
+    call = a.calls._calls[ROOM]
+    msg = {"t": "line", "call": call.call_id, "w": 10, "f": 1000, "got": {a.jid: 0}}
+    a.calls._on_control(ROOM, b.jid, False, GC.json.dumps(msg))
+    assert b.jid not in call.line_at and not call.heard_me
+
+
+def test_a_report_too_long_to_send_is_not_sent():
+    _w, p, a, b = _two()
+    sent = []
+    a.calls._control = lambda room, msg: sent.append(msg)
+    a.calls._send_line(ROOM, {"t": "line", "call": "0" * 32, "w": 10, "f": 1000,
+                              "got": {"x" * 3000: 1}}, "tag")
+    assert sent == []
+
+
+# -- the budget and the report -----------------------------------------------------
+
+def test_rebuilds_are_spread_over_the_call_not_spent_at_its_start():
+    bridge = G.GroupCallBridge.__new__(G.GroupCallBridge)
+    bridge._reset_watch()
+    t = 1000.0
+    used = []
+    for second in range(0, 1200, 5):
+        now = t + second
+        if bridge._budget(now):
+            used.append(second)
+            bridge._reopened_at = now
+            bridge._reopen_times.append(now)
+    # Never more than MAX_REOPENS in any REOPEN_WINDOW, never closer than
+    # REOPEN_GAP -- and not over after the first two either.
+    for i, s in enumerate(used):
+        assert len([u for u in used if s <= u < s + G.REOPEN_WINDOW]) <= G.MAX_REOPENS
+        if i:
+            assert s - used[i - 1] >= G.REOPEN_GAP
+    assert len(used) > G.MAX_REOPENS
+
+
+def test_the_diagnostics_name_no_one():
+    TRACE.clear()
+    _w, p, a, b = _two()
+    Lossy(p).set(a, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    summary = a.calls.line_summary(ROOM)
+    assert summary["line_tx"] == 0 and summary["line_rx"] >= GC.GOOD_PCT
+    assert set(summary) == {"line_rx", "line_tx", "line_lost"}
+    for e in TRACE.events():
+        if e.get("component") == "group_call":
+            for value in (e.get("fields") or {}).values():
+                assert a.jid not in str(value) and b.jid not in str(value)
+
+
+# -- the screens (C4: say who cannot hear whom, and that it is repaired) -------------
+
+def _status(m):
+    bridge = _bridge(m)
+    bridge._media = None
+    return bridge, bridge.status(ROOM)
+
+
+def test_the_status_says_who_cannot_hear_whom():
+    _w, p, a, b = _two()
+    Lossy(p).set(a, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b))
+    _bridge_a, sa = _status(a)
+    _bridge_b, sb = _status(b)
+    assert sa["not_heard_by"] == [b.jid] and sa["hard_to_hear"] == []
+    assert sb["hard_to_hear"] == [a.jid] and sb["not_heard_by"] == []
+    assert sa["connection_lost"] == [] and sa["repairing"] is False
+
+
+def test_the_status_says_a_repair_is_under_way():
+    _w, p, a, b = _two()
+    bridge, _s = _status(a)
+    bridge._reopening = True
+    assert bridge.status(ROOM)["repairing"] is True
+
+
+def test_the_status_of_a_good_line_or_no_call_is_quiet():
+    _w, p, a, b = _two()
+    _run(p, 2 * WINDOW + 1, (a, b))
+    _bridge_a, s = _status(a)
+    assert (s["not_heard_by"], s["hard_to_hear"], s["connection_lost"], s["repairing"]) == \
+        ([], [], [], False)
+    a.calls.hangup(ROOM)
+    _bridge_a, s = _status(a)
+    assert (s["not_heard_by"], s["hard_to_hear"], s["connection_lost"]) == ([], [], [])
+
+
+def test_both_apps_read_the_line_and_show_it():
+    root = os.path.dirname(HERE)
+
+    def read(*parts):
+        with open(os.path.join(root, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    kt = ("android", "app", "src", "main", "java", "org", "otrv4plus", "android")
+    desk = ("desktop", "src", "main", "kotlin", "org", "otrv4plus", "desktop")
+    for source in (read(*kt, "bridge", "ChaquopyGroups.kt"),
+                   read(*desk, "engine", "DesktopCore.kt")):
+        for key in ("not_heard_by", "hard_to_hear", "connection_lost", "repairing"):
+            assert '"%s"' % key in source, key
+    for screen in (read(*kt, "ui", "ConversationGroupUi.kt"), read(*desk, "ui", "GroupPane.kt")):
+        assert "callLineText(" in screen

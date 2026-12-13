@@ -29,7 +29,6 @@
 # =============================================================================
 import sys
 import os
-import socket
 import threading
 
 # Started as `python <client>`: run again with the project interpreter
@@ -71,7 +70,7 @@ if not all(hasattr(socks, _attr) for _attr in
 # BECOME one, and that property is structural in SmpFlow -- there is no edge
 # from a remote transition into AWAITING_SECRET.  A second copy of the logic
 # here would be a second chance to get it wrong.
-import otrv4plus_smpflow as _smpflow
+import otrv4plus_smpflow as _smpflow  # noqa: F401  (the IRC client imports it from here)
 # Moved out of this file (2026-11-11) and re-exported under the same names.
 from otrv4plus_states import (  # noqa: E402,F401
     DAKEState, SessionState, StateMachineError, UIConstants, colorize)
@@ -82,7 +81,33 @@ from otrv4plus_session_smp import (  # noqa: E402,F401
     _is_smp_version_mismatch)
 # Address rules shared with the Android app, including the project server's
 # shipped address (SHIPPED_SERVERS). Standard library only.
-import otrv4plus_address as _address
+# I2P: the alias file for short names and the SAM v3.1 client.
+from otrv4plus_i2p import (  # noqa: E402,F401  (re-exported for callers)
+    I2P_HOSTS_FILENAME,
+    I2P_NAME_UNKNOWN_RESULTS,
+    SHIPPED_SERVERS,
+    I2P_KEY_NOT_FOUND_RESULTS,
+    KEY_LOOKUP_INSTANT_S,
+    KEY_LOOKUP_SETTLE_S,
+    KEY_LOOKUP_PAUSES_S,
+    KEY_LOOKUP_SLOW_RETRIES,
+    remember_i2p_alias,
+    i2p_hosts_path,
+    _valid_i2p_destination,
+    LEARNED_MARKER,
+    I2P_HOSTS_DEFAULTS,
+    i2p_hosts_defaults_path,
+    i2p_aliases,
+    resolve_i2p_aliases,
+    SamError,
+    _I2P_NAME_RE,
+    _B32_RE,
+    _I2P_DEST_RE,
+    SAM_MAX_REPLY,
+    i2p_target_error,
+    I2PSAMConnection,
+)
+import otrv4plus_i2p as _i2p  # noqa: E402
 import otrv4plus_repo  # noqa: F401  (android_bridge importable from client/: sealed trust pins)
 
 try:
@@ -170,7 +195,6 @@ def _check_rust_requirements():
         "generate_x448_keypair",
         "verify_ed448_sig",
         "mldsa87_verify",
-        "MlDsa87KeyHandle",
         "MlKem1024Keypair",
         "MessageMacKey",
     ]
@@ -188,31 +212,18 @@ def _check_rust_requirements():
 _check_rust_requirements()
 
 import time
-import secrets
 import hashlib
 import json
 import re
 import hmac
 import struct
 import base64
-import math
-import select
 import ctypes
 import ctypes.util
 import tempfile
-import getpass
-import textwrap
-import atexit
-import gc
-import resource
-import shutil
-import logging
-import logging.handlers
-from typing import Optional, Dict, Any, Tuple, List, Set, Callable
-from dataclasses import dataclass, field
+from typing import Optional, Dict, Any, Tuple, List
+from dataclasses import dataclass
 from collections import defaultdict, deque
-from enum import IntEnum
-import concurrent.futures
 
 CRYPTO_AVAILABLE = True
 
@@ -228,7 +239,6 @@ import sys as _sys, os as _os
 
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 
-MLDSA87_AVAILABLE = True
 
 # No argon2-cffi. The at-rest key handling it served (the SMP auto-respond
 # store and the unused SecureKeyStorage) moved into the Rust core
@@ -269,11 +279,12 @@ class OTRConstants:
     #: is in the DAKE transcript, so it cannot be stripped in transit; a
     #: decoder that predates it accepts the profile because 4 is still listed.
     PQ_RATCHET_VERSION = 0x50
-    #: "Authenticates with ML-DSA-87 in both directions" (SPEC §4.3, audit
-    #: A2): with both profiles listing it, the responder signs DAKE2 and the
-    #: initiator DAKE3, each with its long-term ML-DSA key, and both are
-    #: mandatory. Peers pin that key (TrustDatabase.check_or_pin_pq).
-    PQ_AUTH_VERSION = 0x51
+    #: "The handshake carries no long-term signature" (protocol v3, SPEC
+    #: §4.3): DAKE1-3 hold no ML-DSA key or signature, so a transcript proves
+    #: to nobody else that the two talked. ML-KEM-1024 still keys the
+    #: session. Replaces v2's 0x51 (ML-DSA-87 signatures under long-term
+    #: keys), whose peers are refused: `_refuse_old_protocol`.
+    DENIABLE_VERSION = 0x52
     SESSION_ID_BYTES = 32
     ED448_PUBLIC_KEY_SIZE = 57
     ED448_SIGNATURE_SIZE = 114
@@ -475,95 +486,12 @@ def _secure_file_destroy(filepath: str) -> None:
         raise OSError("%s survived its unlink" % filepath)
 
 
-class MLKEM1024BraceKEM:
-    """ML-KEM-1024 (FIPS 203) wire sizes for the OTRv4 post-quantum brace KEM.
-
-    Sizes only. The brace KEM runs entirely in the Rust core
-    (`otrv4_core.MlKem1024Keypair`, `RustDoubleRatchet.brace_encapsulate` /
-    `brace_decapsulate`), so its decapsulation key and shared secret never
-    become Python objects. This class used to wrap the raw
-    `mlkem1024_keygen` / `encaps` / `decaps` primitives and hand the shared
-    secret back as Python bytes; nothing in production used it, and a
-    Python-side key holder that nothing uses is only somewhere for a future
-    change to put a secret. The primitives remain in the core for
-    known-answer tests, which call them directly.
-    """
-
-    EK_BYTES = 1568
-    CT_BYTES = 1568
-    SS_BYTES = 32
-
-
-class MLDSA87Auth:
-    """ML-DSA-87 (FIPS 204) keypair for hybrid PQ DAKE authentication.
-
-    NIST Level 5 (~256-bit post-quantum security).
-
-    v10.6.18 (Phase 5.3j): backed by Rust pqcrypto-mldsa 0.1.2 via the
-    otrv4_core PyO3 module.  Previously used the otr4_mldsa_ext C
-    extension (OpenSSL EVP).  Wire format is byte-identical; both
-    implementations are PQClean-derived reference implementations of
-    the same FIPS 204 parameter set.
-
-    The ML-DSA-87 signature is appended to the Ed448 ring signature
-    in DAKE3, creating a hybrid authentication:
-      - Ring sig (Ed448): classical deniability + authentication
-      - ML-DSA-87 sig:    post-quantum authentication
-
-    A quantum adversary could verify the ML-DSA signature and prove
-    participation.  This is an acceptable trade-off: PQ deniable
-    signatures are not standardized, and authentication against
-    quantum adversaries is the higher priority.
-
-    Key sizes (FIPS 204 §4):
-      Public key:  2592 bytes
-      Private key: 4896 bytes (held in Rust by MlDsa87KeyHandle)
-      Signature:   4627 bytes
-    """
-
-    PUB_BYTES = 2592
-    PRIV_BYTES = 4896
-    SIG_BYTES = 4627
-
-    def __init__(self, handle=None):
-        """Generate a fresh ML-DSA-87 keypair inside Rust, or wrap `handle`
-        (a long-term key reopened by otrv4plus_identity.load_or_create_mldsa).
-
-        The secret key is held by an opaque `MlDsa87KeyHandle` and never
-        becomes a Python object: `mldsa87_keygen` would return it as a
-        bytearray and `mldsa87_sign` would need it passed back as `bytes`
-        -- a fresh unwipeable copy per signature. `_priv` is the handle.
-        """
-        self._priv = handle if handle is not None else _RustDAKE_module.MlDsa87KeyHandle()
-        self.pub_bytes: bytes = bytes(self._priv.public_bytes)
-
-    def sign(self, msg: bytes) -> bytes:
-        """Sign a message.  Returns 4627-byte signature."""
-        if self._priv is None:
-            raise RuntimeError("ML-DSA-87 private key has been zeroized")
-        return bytes(self._priv.sign(msg))
-
-    @classmethod
-    def verify(cls, pub_bytes: bytes, msg: bytes, sig: bytes) -> bool:
-        """Verify an ML-DSA-87 signature.  Returns True/False."""
-        if len(pub_bytes) != cls.PUB_BYTES:
-            return False
-        if len(sig) != cls.SIG_BYTES:
-            return False
-        try:
-            return bool(_RustDAKE_module.mldsa87_verify(pub_bytes, msg, sig))
-        except Exception:
-            return False
-
-    def zeroize(self):
-        """Destroy the signing key inside Rust, then drop the handle."""
-        if self._priv is not None:
-            try:
-                self._priv.zeroize()
-            except Exception:
-                pass
-            self._priv = None
-        self.pub_bytes = b"\x00" * self.PUB_BYTES
+# The data message's wire format, instance tags and TLV handlers are
+# otrv4plus_wire.
+from otrv4plus_wire import (  # noqa: E402,F401  (re-exported)
+    BinaryReader, MLKEM1024BraceKEM, OTRv4DataMessage, OTRv4Payload,
+    ProtocolVersionError, _HANDLER_TLV_TYPES, _TLV_HANDLERS,
+    _generate_instance_tag, clear_tlv_handlers, register_tlv_handler)
 
 
 class RingSignature:
@@ -680,7 +608,7 @@ class NetworkConstants:
 
     TIMEOUT_CLEARNET = 30
     TIMEOUT_TOR = 90
-    TIMEOUT_I2P = 120
+    TIMEOUT_I2P = _i2p.I2P_TIMEOUT_S
 
     NET_CLEARNET = "clearnet"
     NET_TOR = "tor"
@@ -709,1344 +637,13 @@ class NetworkConstants:
 
     MLOCK_PAGE_SIZE = 4096
 
-    I2P_SAM_HOST = "127.0.0.1"
-    I2P_SAM_PORT = 7656
+    I2P_SAM_HOST = _i2p.SAM_HOST
+    I2P_SAM_PORT = _i2p.SAM_PORT
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# I2P short names
-# ─────────────────────────────────────────────────────────────────────────────
-#
-# `.i2p` names are NOT DNS.  There is no global resolver: a router only knows
-# the names in its own address book, which it builds from subscriptions.  A
-# private server is in nobody's subscription, so `otrv4plus.i2p` resolves on
-# the machine that created it and nowhere else, while the 52-character
-# `.b32.i2p` form works everywhere because it IS the destination hash.
-#
-# That is why the b32 has to be pasted, and it is a genuine usability problem:
-# nobody is going to type 52 base32 characters correctly on a phone keyboard.
-#
-# This file is the local answer.  One line per name:
-#
-#     otrv4plus.i2p = <52 characters>.b32.i2p
-#
-# WHAT AN ALIAS IS AND IS NOT.  It is a note to yourself about what a name
-# means on this device.  It is not authenticated, it is not published, and it
-# proves nothing about who answers.  The security of a conversation does not
-# rest on it: the DAKE authenticates the peer and TOFU pins their identity
-# key, so pointing an alias at the wrong server yields a failed connection or
-# a server that cannot read anything, not a silent impersonation.
-#
-# A name given in full as .b32.i2p is never looked up here -- see
-# _apply_i2p_alias -- so a local file cannot redirect an address typed in
-# full.
 
-I2P_HOSTS_FILENAME = "i2p_hosts"
 
-#: What a router answers NAMING LOOKUP with for a well-formed short name its
-#: address book does not have. Java I2P says KEY_NOT_FOUND; i2pd says
-#: INVALID_KEY (it keeps KEY_NOT_FOUND for a b32 whose LeaseSet it cannot
-#: find). The name is validated before it is sent, so for a short name both
-#: mean "unknown here" -- the case the alias file and the fallback below are
-#: for. Device report 2026-10-01: i2pd answered INVALID_KEY for otrv4plus.i2p
-#: and the fallback, which accepted only KEY_NOT_FOUND, never ran.
-I2P_NAME_UNKNOWN_RESULTS = ("KEY_NOT_FOUND", "INVALID_KEY")
-
-#: The project's own server name and the b32 it is dialled at, without asking
-#: the router (otrv4plus_address.SHIPPED_SERVERS says why). Re-exported here
-#: for the terminal client's callers.
-SHIPPED_SERVERS = _address.SHIPPED_SERVERS
-
-#: What a router answers NAMING LOOKUP with for a .b32.i2p whose LeaseSet it
-#: could not find (i2pd: INVALID_KEY, SAM.cpp HandleNamingLookupLeaseSet-
-#: RequestComplete; Java I2P: KEY_NOT_FOUND).
-I2P_KEY_NOT_FOUND_RESULTS = ("KEY_NOT_FOUND", "INVALID_KEY")
-#: A key lookup refused faster than this was not a search of the network:
-#: a router that has just started has no peers to ask and answers at once. A
-#: real search that finds nothing takes seconds.
-KEY_LOOKUP_INSTANT_S = 2.0
-#: How long one attempt keeps asking while the answers are instant, and the
-#: pauses between asks. Device reports 2026-11-09 and 2026-11-10: on the
-#: built-in router's first minute or two, every sign-in and sign-up failed in
-#: milliseconds (five sign-up taps in 2 minutes) until one found the server.
-KEY_LOOKUP_SETTLE_S = 150.0
-KEY_LOOKUP_PAUSES_S = (3.0, 5.0, 8.0, 12.0, 15.0)
-#: Real (slow) searches still retried once a router has stopped answering
-#: instantly, within the same attempt: its first searches can miss.
-KEY_LOOKUP_SLOW_RETRIES = 2
-
-
-def remember_i2p_alias(name: str, destination: str, path: str = None,
-                       learned: bool = True) -> str:
-    """Record `name = destination` in the local alias file.
-
-    So the 52-character b32 is typed once and never again: the client calls
-    this after a connection has actually succeeded, which is the only moment
-    it knows the pair is good.
-
-    Three refusals, and the third is the one that matters:
-
-      * a name that is not a short `.i2p` name, or a destination that is not a
-        b32 or a full destination -- the file must stay loadable;
-      * a name already recorded with THE SAME destination -- nothing to do;
-      * a name already recorded with a DIFFERENT destination -- left alone and
-        reported.  A server whose destination changed is something the user
-        needs to see, not something a client should quietly rewrite under
-        them.  Editing the file by hand is the way to accept such a change.
-
-    Returns a short status string for display: "" when nothing was written.
-    """
-    name = (name or "").strip().lower()
-    destination = (destination or "").strip()
-    if not name.endswith(".i2p") or name.endswith(".b32.i2p"):
-        return ""
-    if not _valid_i2p_destination(destination):
-        return ""
-
-    path = path or i2p_hosts_path()
-    if i2p_aliases(i2p_hosts_defaults_path()).get(name) == destination:
-        return ""            # the shipped defaults already say this
-    existing = i2p_aliases(path).get(name)
-    if existing == destination:
-        return ""
-    if existing:
-        return (f"{name } is already recorded as {existing }, which is not "
-                f"the destination just used. Not changing it -- edit "
-                f"{path } yourself if the server really moved.")
-
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        new_file = not os.path.exists(path)
-        with open(path, "a", encoding="utf-8") as fh:
-            if new_file:
-                fh.write("# OTRv4+ I2P name aliases.  One per line:\n")
-                fh.write("#     name.i2p = <52 chars>.b32.i2p\n")
-                fh.write("# A local note about what a name means on this "
-                         "device; it is not\n"
-                         "# authenticated and proves nothing about who "
-                         "answers.  Delete a line\n"
-                         "# to forget it.\n")
-            marker = f"  {LEARNED_MARKER }" if learned else ""
-            fh.write(f"{name } = {destination }{marker }\n")
-        if new_file:
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
-    except OSError as exc:
-        return f"could not write {path }: {exc }"
-    return f"recorded {name } = {destination } in {path }"
-
-
-def i2p_hosts_path() -> str:
-    """Where the local alias file lives."""
-    return os.path.join(os.path.expanduser("~/.otrv4plus"), I2P_HOSTS_FILENAME)
-
-
-def _valid_i2p_destination(value: str) -> bool:
-    """A b32 address or a full base64 destination, and nothing else.
-
-    Deliberately strict: an alias that expands to something the router cannot
-    use produces a confusing failure much later, and an alias that expands to
-    another short name would let one line chain into another.
-    """
-    if value.endswith(".b32.i2p"):
-        label = value[:-len(".b32.i2p")]
-        return (len(label) == 52
-                and all(c in "abcdefghijklmnopqrstuvwxyz234567" for c in label))
-    # A full destination is base64 (I2P's alphabet) and long.
-    return (len(value) >= 516
-            and all(c.isalnum() or c in "-~=" for c in value))
-
-
-#: Written after an entry the client learned from a successful connection.
-#: The marker is what separates "this device worked it out" from "the user
-#: decided this", and the two are treated differently when a shipped default
-#: disagrees -- see resolve_i2p_aliases().
-LEARNED_MARKER = "# learned"
-
-#: Shipped defaults, updated by `git pull` like any other code.
-I2P_HOSTS_DEFAULTS = "i2p_hosts.defaults"
-
-
-def i2p_hosts_defaults_path() -> str:
-    """The defaults that travel with the source, beside this file."""
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                        I2P_HOSTS_DEFAULTS)
-
-
-def i2p_aliases(path: str = None, with_provenance: bool = False):
-    """Read an alias file.  Returns {} when it does not exist.
-
-    Never raises: a malformed line is skipped with a warning rather than
-    stopping the client from starting, because the alternative is that one
-    typo makes the whole thing unusable.
-
-    With `with_provenance`, values are `(destination, learned)` pairs.
-    """
-    path = path or i2p_hosts_path()
-    out = {}
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.readlines()
-    except (OSError, UnicodeDecodeError):
-        return out
-
-    for number, raw in enumerate(lines, 1):
-        learned = LEARNED_MARKER in raw
-        line = raw.split("#", 1)[0].strip()
-        if not line:
-            continue
-        if "=" in line:
-            name, _, dest = line.partition("=")
-        else:
-            parts = line.split()
-            if len(parts) != 2:
-                print(f"[i2p] {path }:{number }: cannot read this line, skipping")
-                continue
-            name, dest = parts
-        name, dest = name.strip().lower(), dest.strip()
-        if not name.endswith(".i2p") or name.endswith(".b32.i2p"):
-            print(f"[i2p] {path }:{number }: {name !r} is not a short .i2p "
-                  "name, skipping")
-            continue
-        if not _valid_i2p_destination(dest):
-            print(f"[i2p] {path }:{number }: {name } does not point at a "
-                  ".b32.i2p address or a full destination, skipping")
-            continue
-        out[name] = (dest, learned) if with_provenance else dest
-    return out
-
-
-def resolve_i2p_aliases(user_path: str = None,
-                        defaults_path: str = None,
-                        on_message=print) -> dict:
-    """Merge the shipped defaults with the user's own file.
-
-    The precedence rule, and the reason for it:
-
-      * a hand-written user entry ALWAYS wins.  Someone who typed a line into
-        that file meant it, and an update has no business overruling them;
-      * a LEARNED entry -- one this client recorded itself after a successful
-        connection -- yields to a shipped default that disagrees, with a
-        notice.  Otherwise the first successful connection would pin an
-        address forever, and moving the server would strand every user who had
-        ever connected, which is exactly the case this layer exists for;
-      * otherwise the shipped default applies.
-
-    Nothing here writes.  `~/.otrv4plus/i2p_hosts` is the user's file and an
-    update never edits it; the defaults change because `git pull` changed
-    them, which is visible in the diff.
-    """
-    defaults = i2p_aliases(defaults_path or i2p_hosts_defaults_path())
-    merged = dict(defaults)
-    for name, (dest, learned) in i2p_aliases(
-            user_path, with_provenance=True).items():
-        shipped = defaults.get(name)
-        if learned and shipped and shipped != dest:
-            on_message(
-                f"[i2p] the address shipped for {name } has changed; using "
-                f"the new one.\n"
-                f"[i2p]   was (remembered here): {dest }\n"
-                f"[i2p]   now (from this build): {shipped }\n"
-                f"[i2p] to keep the old one, edit {user_path or i2p_hosts_path ()} "
-                f"and remove the '{LEARNED_MARKER }' marker from that line.")
-            continue
-        merged[name] = dest
-    return merged
-
-
-class SamError(ConnectionError):
-    """A SAM failure, classified by the layer that failed.
-
-    `stage` is one of:
-      * "bridge"  -- the LOCAL SAM bridge: unreachable, closed, refused HELLO,
-                     or sent a malformed / oversized / mismatched reply;
-      * "naming"  -- the router could not resolve the name (RESULT= says why);
-      * "session" -- SESSION CREATE failed;
-      * "stream"  -- STREAM CONNECT failed: the destination is not reachable;
-      * "cancelled" -- the caller gave up (I2PSAMConnection.abandon).
-    `result` is the SAM RESULT= value when there was one. These are different
-    problems with different remedies, and callers report which one it was.
-    """
-
-    def __init__(self, stage: str, message: str, result: str = ""):
-        super().__init__(message)
-        self.stage = stage
-        self.result = result
-
-
-#: A short I2P name: dot-separated labels of letters, digits and hyphens,
-#: ending in `.i2p`. Checked BEFORE anything is sent, so a malformed name can
-#: never inject text (a space, a newline) into a SAM command.
-_I2P_NAME_RE = re.compile(r"^(?=.{5,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+i2p$")
-_B32_RE = re.compile(r"^[a-z2-7]{52}\.b32\.i2p$")
-#: A full destination in I2P's base64 alphabet (at least 387 characters).
-_I2P_DEST_RE = re.compile(r"^[A-Za-z0-9~-]{387,}={0,2}$")
-#: A SAM reply line is a few hundred bytes (a destination is under 1 KB).
-#: Anything far larger is not a SAM reply and is refused unread.
-SAM_MAX_REPLY = 16384
-
-
-def i2p_target_error(target: str) -> Optional[str]:
-    """Why `target` is not an I2P address this client will look up, or None."""
-    t = (target or "").strip().lower()
-    if not t.endswith(".i2p"):
-        return "not an .i2p address"
-    if t.endswith(".b32.i2p"):
-        return None if _B32_RE.match(t) else (
-            "a .b32.i2p address is 52 characters of a-z and 2-7 before "
-            "'.b32.i2p'")
-    return None if _I2P_NAME_RE.match(t) else (
-        "an .i2p name is letters, digits, hyphens and dots, ending in .i2p")
-
-class I2PSAMConnection:
-    """Connect to I2P via the SAM bridge instead of SOCKS5.
-
-    SAM creates a unique transient destination per session. With SOCKS5,
-    all connections share one local destination - an observer at the IRC
-    server can trivially correlate your sessions across reconnects.
-
-    SAM v3.1 is supported by both i2pd and Java I2P.
-    Default port: 7656.
-
-    Usage:
-        sam = I2PSAMConnection()
-        if sam.is_available():
-            sock = sam.connect("irc.postman.i2p")
-            # sock is a raw TCP stream to the IRC server
-    """
-
-    #: Longest wait for one SAM reply line. NAMING LOOKUP and SESSION CREATE
-    #: on a cold router legitimately take 60-90 s.
-    reply_timeout = 90
-
-    #: How long `lookup_key` keeps asking a router too new to search
-    #: (KEY_LOOKUP_SETTLE_S); a test of the "not found" outcome sets it to 0.
-    key_lookup_settle_s = KEY_LOOKUP_SETTLE_S
-
-    #: Random bytes in the SAM session name. SAM has no login and any
-    #: program on the machine can reach its port, so the name is the only
-    #: thing between such a program and this session (STREAM CONNECT or
-    #: ACCEPT by ID). Four bytes could be guessed in days; sixteen cannot.
-    SAM_SESSION_ID_BYTES = 16
-
-    def __init__(self, sam_host: str = None, sam_port: int = None):
-        self.sam_host = sam_host or NetworkConstants.I2P_SAM_HOST
-        self.sam_port = sam_port or NetworkConstants.I2P_SAM_PORT
-        self._session_id = f"otrv4plus_{secrets .token_hex (self .SAM_SESSION_ID_BYTES )}"
-        self._control_sock = None
-        self._our_destination = None
-        #: Set by `resolve`: the name is the project's server and was dialled
-        #: at the address shipped for it (SHIPPED_SERVERS).
-        self.used_shipped_address = False
-        #: Set by `abandon`; see there.
-        self._abandoned = False
-        self._pending_stream = None
-
-    def _send_cmd(self, sock, cmd: str) -> str:
-        """Send a SAM command and read ONE reply line.
-
-        Deadline is 90s - I2P NAMING LOOKUP and SESSION CREATE on a cold tunnel
-        can legitimately take 60-90 seconds.  The reply is bounded
-        (SAM_MAX_REPLY): a peer that streams without a newline is not a SAM
-        bridge and must not be able to grow this buffer without limit.  Every
-        failure is a SamError("bridge"), never a bare socket error."""
-        if "\n" in cmd or "\r" in cmd:
-            raise SamError("bridge", "refusing to send a multi-line SAM command")
-        try:
-            sock.sendall((cmd + "\n").encode("utf-8"))
-            buf = b""
-            deadline = time.time() + self.reply_timeout
-            while b"\n" not in buf:
-                if time.time() > deadline:
-                    raise SamError("bridge", "SAM bridge timeout", "TIMEOUT")
-                if len(buf) > SAM_MAX_REPLY:
-                    raise SamError("bridge", "SAM reply too long")
-                chunk = sock.recv(4096)
-                if not chunk:
-                    raise SamError("bridge", "SAM bridge closed connection")
-                buf += chunk
-        except SamError:
-            raise
-        except socket.timeout:
-            raise SamError("bridge", "SAM bridge timeout", "TIMEOUT") from None
-        except OSError as exc:
-            raise SamError("bridge", "SAM bridge I/O error (%s)"
-                           % type(exc).__name__) from None
-        line = buf.split(b"\n", 1)[0]
-        try:
-            return line.decode("ascii").strip()
-        except UnicodeDecodeError:
-            raise SamError("bridge", "SAM reply is not ASCII") from None
-
-    def _parse_reply(self, reply: str, prefix: str) -> dict:
-        """Parse SAM key=value reply."""
-        if not reply.startswith(prefix):
-            raise SamError("bridge", f"SAM unexpected reply: {reply[:120] }")
-        parts = reply[len(prefix) :].strip().split(" ")
-        result = {}
-        for part in parts:
-            if "=" in part:
-                k, v = part.split("=", 1)
-                result[k] = v
-        return result
-
-    def _handshake(self, sock):
-        """SAM v3.1 handshake on a socket."""
-        reply = self._send_cmd(sock, "HELLO VERSION MIN=3.1 MAX=3.1")
-        parsed = self._parse_reply(reply, "HELLO REPLY ")
-        if parsed.get("RESULT") != "OK":
-            raise SamError("bridge", f"SAM handshake failed: {reply[:120] }",
-                           parsed.get("RESULT", ""))
-
-    @staticmethod
-    def _explain_stream_failure(target_host, parsed, reply) -> str:
-        """Say which step failed, because they need different fixes.
-
-        The old message ended with "Is the server b32 correct?" for every
-        result, which is actively misleading for the common one: by the time
-        STREAM CONNECT runs the address has already been resolved, so a
-        CANT_REACH_PEER means the address was fine and the destination is not
-        reachable.  Sending someone to re-check an address that is correct is
-        worse than saying nothing.
-        """
-        result = parsed.get("RESULT", "")
-        detail = f"SAM stream connect failed: {reply }"
-
-        if result == "CANT_REACH_PEER":
-            return (
-                f"{detail }\n"
-                f"The address resolved; the destination is not reachable "
-                f"right now.\n"
-                f"'LeaseSet not found' means the server has not published "
-                f"tunnels the router can find -- usually the server is down "
-                f"or its I2P tunnel is not running. It can also be a cold "
-                f"local router that has not integrated into the netDB yet, "
-                f"in which case waiting a few minutes and retrying is enough."
-                f"\nThe address is not the problem: {target_host }")
-        if result in ("I2P_ERROR", "TIMEOUT"):
-            return (f"{detail }\n"
-                    f"The router accepted the address but the connection did "
-                    f"not complete. Cold tunnels can take 30-120 s; retrying "
-                    f"is reasonable.")
-        if result == "INVALID_KEY":
-            return (f"{detail }\n"
-                    f"The router would not accept that destination. Check the "
-                    f"address, and any alias pointing at it.")
-        return detail
-
-    @staticmethod
-    def _retired_destinations(path: str = None) -> dict:
-        """{old b32: name it moved to}, from the shipped defaults.
-
-        Read so a user whose command still names the old address in full is
-        told where it went.  They are NOT redirected: an address given in full
-        is used as given, which is the rule that stops any file from
-        re-pointing something the user spelled out.
-        """
-        out = {}
-        try:
-            with open(path or i2p_hosts_defaults_path(), encoding="utf-8") as fh:
-                for raw in fh:
-                    line = raw.split("#", 1)[0].strip()
-                    parts = line.split()
-                    if len(parts) == 3 and parts[0] == "retired":
-                        out[parts[1].lower()] = parts[2].lower()
-        except OSError:
-            pass
-        return out
-
-    @staticmethod
-    def _apply_i2p_alias(target_host):
-        """Substitute a short name from the local alias file.
-
-        Returns (host_to_resolve, alias_source_or_None).
-        """
-        if not target_host or target_host.endswith(".b32.i2p"):
-            # A b32 address is self-describing: the router resolves it from the
-            # hash itself, with no address book involved.  Never let an alias
-            # shadow one -- that would let a local file redirect an address the
-            # user typed in full.
-            #
-            # If we know it moved, say so.  Saying is not redirecting.
-            moved_to = I2PSAMConnection._retired_destinations().get(
-                target_host.lower())
-            if moved_to:
-                print(f"[i2p] {target_host } is a retired address for "
-                      f"{moved_to }.")
-                print(f"[i2p] Still trying it as given. The current form is:  "
-                      f"--server {moved_to }")
-            return target_host, None
-        aliases = resolve_i2p_aliases()
-        dest = aliases.get(target_host.lower())
-        if not dest:
-            return target_host, None
-        print(f"[i2p] {target_host } -> {dest } (from {i2p_hosts_path ()})")
-        return dest, i2p_hosts_path()
-
-    @staticmethod
-    def _explain_resolve_failure(target_host, reply, alias_source):
-        """Say why a name did not resolve, and what to do about it.
-
-        The bare SAM reply ("Cannot resolve x: NAMING REPLY RESULT=KEY_NOT_FOUND")
-        is accurate and useless: it does not say that short .i2p names have to
-        come from somewhere, or that this client keeps a file for exactly that.
-        """
-        if alias_source:
-            return (f"Cannot resolve {target_host }, which came from "
-                    f"{alias_source }: {reply }\n"
-                    "The alias points at a destination the router does not "
-                    "recognise. Check the line in that file.")
-        if target_host.endswith(".b32.i2p"):
-            return (f"Cannot resolve {target_host }: {reply }\n"
-                    "That is a b32 address, so this is a router or tunnel "
-                    "problem rather than a naming one: the router could not "
-                    "find that key on the network. A router that has just "
-                    "started needs a few minutes; retrying is right.")
-        return (
-            f"Cannot resolve {target_host }: {reply }\n"
-            f"Short .i2p names are not global the way DNS is -- the router "
-            f"only knows names in its address book, and a private server is "
-            f"not in anyone's.\n"
-            f"Either use the full <52 chars>.b32.i2p address, or add a line to "
-            f"{i2p_hosts_path ()}:\n"
-            f"    {target_host } = <52 chars>.b32.i2p")
-
-    def _bridge_socket(self, timeout: float) -> "socket.socket":
-        """A connected, HELLO'd socket to the LOCAL SAM bridge.
-
-        `sam_host` is the bridge's own address (normally 127.0.0.1). The I2P
-        destination never reaches this call or any resolver: it only ever
-        travels inside a SAM command on this socket.
-        """
-        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        sock.settimeout(min(timeout, self.reply_timeout))
-        try:
-            sock.connect((self.sam_host, self.sam_port))
-        except OSError as exc:
-            sock.close()
-            raise SamError("bridge", "no SAM bridge at %s:%s (%s)"
-                           % (self.sam_host, self.sam_port,
-                              type(exc).__name__)) from None
-        try:
-            self._handshake(sock)
-        except Exception:
-            sock.close()
-            raise
-        return sock
-
-    def naming_lookup(self, name: str) -> str:
-        """`NAMING LOOKUP NAME=<name>` on the router.
-
-        Returns the full base64 destination, or raises SamError("naming",
-        ..., RESULT). The reply must name what was asked and carry a
-        well-formed destination; anything else is a bridge fault, never a
-        destination to connect to."""
-        sock = self._bridge_socket(90)
-        try:
-            reply = self._send_cmd(sock, f"NAMING LOOKUP NAME={name }")
-        finally:
-            sock.close()
-        parsed = self._parse_reply(reply, "NAMING REPLY ")
-        result = parsed.get("RESULT", "")
-        if result != "OK":
-            raise SamError("naming", reply[:200], result or "MISSING")
-        if parsed.get("NAME", "").lower() != name.lower():
-            raise SamError("bridge", "SAM answered for a different NAME")
-        value = parsed.get("VALUE", "")
-        if not _I2P_DEST_RE.match(value):
-            raise SamError("bridge", "SAM NAMING REPLY carried no valid destination")
-        return value
-
-    def lookup_key(self, name: str, pause=None) -> str:
-        """`naming_lookup` for a .b32.i2p, waiting out a router that is too
-        new to search.
-
-        A "not found" that came back instantly (KEY_LOOKUP_INSTANT_S) is a
-        router with no peers yet, not an answer about the server: the lookup
-        is asked again, after KEY_LOOKUP_PAUSES_S, for up to
-        `key_lookup_settle_s`. A router that was too new when this began then
-        gets up to KEY_LOOKUP_SLOW_RETRIES real searches as well: its first
-        searches, with few peers, can miss (device report 2026-11-11: seven
-        instant answers, one 30 s search that missed, and the next attempt
-        found the server in under a second). A slow "not found" on a router
-        that answered properly from the start, and any other failure, are
-        raised at once, as before. `abandon()` ends the wait. Each retry is
-        reported through `on_progress`, if set."""
-        pause = pause or self._pause
-        # The pauses, plus the time each failed search took (a search that
-        # came back at once counts as nothing).
-        waited = 0.0
-        tries = 0
-        slow = 0
-        while True:
-            asked = time.monotonic()
-            try:
-                return self.naming_lookup(name)
-            except SamError as exc:
-                took = time.monotonic() - asked
-                instant = took < KEY_LOOKUP_INSTANT_S
-                if not instant:
-                    waited += took
-                wait = KEY_LOOKUP_PAUSES_S[min(tries, len(KEY_LOOKUP_PAUSES_S) - 1)]
-                settling = instant or (tries > 0 and slow < KEY_LOOKUP_SLOW_RETRIES)
-                if (exc.stage != "naming"
-                        or exc.result not in I2P_KEY_NOT_FOUND_RESULTS
-                        or not settling or self._abandoned
-                        or waited + wait > self.key_lookup_settle_s):
-                    raise
-                if not instant:
-                    slow += 1
-            tries += 1
-            waited += wait
-            progress = getattr(self, "on_progress", None)
-            if progress is not None:
-                try:
-                    progress("the router is too new to find the server yet; "
-                             "asking again (%d) limit=%d"
-                             % (tries, round(self.key_lookup_settle_s)))
-                except Exception:
-                    pass
-            pause(wait)
-            if self._abandoned:
-                raise SamError("cancelled", "the SAM connection was abandoned")
-
-    def _pause(self, seconds: float) -> None:
-        """Sleep, in steps, so `abandon()` cuts it short."""
-        end = time.monotonic() + seconds
-        while not self._abandoned and time.monotonic() < end:
-            time.sleep(min(0.25, max(0.0, end - time.monotonic())))
-
-    def _naming_failure(self, target, exc, alias_source=None):
-        if exc.stage != "naming":
-            return exc
-        return SamError("naming", self._explain_resolve_failure(
-            target, str(exc), alias_source), exc.result)
-
-    def resolve(self, target_host: str, allow_aliases: bool = True) -> str:
-        """The full destination for an .i2p address, from the ROUTER.
-
-        THE NAMING MODEL, and why it is this way round
-        ----------------------------------------------
-        * `x.b32.i2p` is the hash of the destination and the router resolves
-          it from the hash. No address book and no local file is consulted,
-          so nothing can redirect an address typed in full.
-        * A short `x.i2p` is asked of the router first -- NAMING LOOKUP,
-          always. The router's address book is the authority for what a name
-          means NOW. The local alias file (Termux) is consulted only when the
-          router does not know the name (I2P_NAME_UNKNOWN_RESULTS:
-          KEY_NOT_FOUND from Java I2P, INVALID_KEY from i2pd), and its use is
-          announced.
-          It used to be consulted FIRST, together with a shipped defaults file
-          that mapped the project's server name to its old b32. A server
-          recreated under that name was therefore never looked up: the name
-          was quietly rewritten to the retired destination (Android, device
-          report 2026-09-28).
-        * The project's own server name (SHIPPED_SERVERS) is the exception:
-          it is dialled at its shipped b32 and the router is not asked what
-          the name means. An address book that mapped it elsewhere sent the
-          app's server list entry to another destination; the b32 can only
-          reach the server's own key. The alias file is not consulted for it.
-        * A malformed name (refused before anything is sent), a bridge
-          fault, or any other result is a clean naming failure. There is no
-          fallback to DNS or to anything else: no path in this class hands
-          an .i2p name to a system resolver.
-        """
-        target = (target_host or "").strip().lower()
-        problem = i2p_target_error(target)
-        if problem:
-            raise SamError("naming", f"{target_host !r}: {problem }", "INVALID_NAME")
-        if target.endswith(".b32.i2p"):
-            moved_to = I2PSAMConnection._retired_destinations().get(target)
-            if moved_to:
-                print(f"[i2p] {target } is a retired address for {moved_to }; "
-                      "trying it as given.")
-            try:
-                return self.lookup_key(target)
-            except SamError as exc:
-                raise self._naming_failure(target, exc) from None
-        self.used_shipped_address = False
-        shipped = _address.shipped_server_address(target)
-        if shipped:
-            # Reported by the caller (`used_shipped_address`), which knows
-            # whether its log may name the address.
-            try:
-                dest = self.lookup_key(shipped)
-            except SamError as exc:
-                raise self._naming_failure(shipped, exc) from None
-            self.used_shipped_address = True
-            return dest
-        try:
-            return self.naming_lookup(target)
-        except SamError as exc:
-            if not (exc.stage == "naming"
-                    and exc.result in I2P_NAME_UNKNOWN_RESULTS):
-                raise self._naming_failure(target, exc) from None
-            router_reply = exc
-        if allow_aliases:
-            alias, alias_source = self._apply_i2p_alias(target)
-            if alias_source:
-                if _I2P_DEST_RE.match(alias):
-                    return alias
-                try:
-                    return self.naming_lookup(alias)
-                except SamError as exc:
-                    raise self._naming_failure(alias, exc, alias_source) from None
-        raise self._naming_failure(target, router_reply) from None
-
-    def session_alive(self) -> bool:
-        """Whether this object still holds an open SAM session: the router
-        ends one by closing its control connection, which reads as EOF."""
-        sock = self._control_sock
-        if sock is None or self._abandoned:
-            return False
-        try:
-            sock.setblocking(False)
-            try:
-                return sock.recv(1, socket.MSG_PEEK) != b""
-            except (BlockingIOError, InterruptedError):
-                return True
-            finally:
-                sock.setblocking(True)
-        except OSError:
-            return False
-
-    def connect(self, target_host: str, target_port: int = 0,
-                allow_aliases: bool = True,
-                verify_destination=None,
-                keep_session: bool = False) -> "socket.socket":
-        """Connect to an I2P destination via SAM. Returns a raw socket.
-
-        Creates a transient destination (fresh identity, not saved).
-        The port arg is ignored - I2P destinations don't use ports.
-        `target_host` is a 52-character .b32.i2p address or a short .i2p
-        name; `resolve` says how each becomes a destination. Every failure
-        is a SamError naming the stage that failed.
-
-        `verify_destination(dest_b64)`, when given, is called with the
-        resolved destination BEFORE any session or stream exists; whatever it
-        raises propagates and nothing is sent to that destination. This is
-        where the Android bridge enforces its destination pin (X1).
-
-        `keep_session` (Android sign-in retries): when STREAM CONNECT fails,
-        the session -- its destination, its built tunnels and what its router
-        has learnt about the server -- is kept open, and calling `connect`
-        again on this object reuses it instead of starting from nothing.
-        Without it, every retry was a brand-new destination that had to build
-        tunnels and look the server up again, so retries a few seconds apart
-        kept failing the same way. The caller must `close()` it when done.
-        """
-        dest_b64 = self.resolve(target_host, allow_aliases=allow_aliases)
-        if verify_destination is not None:
-            verify_destination(dest_b64)
-
-        if not self.session_alive():
-            self.close()
-            self._session_id = f"otrv4plus_{secrets .token_hex (self .SAM_SESSION_ID_BYTES )}"
-            self._control_sock = self._bridge_socket(90)
-            if self._abandoned:
-                self.close()
-                raise SamError("cancelled", "the SAM connection was abandoned")
-            try:
-                reply = self._send_cmd(
-                    self._control_sock,
-                    f"SESSION CREATE STYLE=STREAM ID={self ._session_id } "
-                    f"DESTINATION=TRANSIENT SIGNATURE_TYPE=7",
-                )
-            except SamError as exc:
-                if exc.result != "TIMEOUT":
-                    raise
-                # The bridge answered HELLO on this socket; what never came is
-                # the router finishing this session's tunnels. That is the
-                # SESSION stage, not an unreachable bridge -- reported as one,
-                # a cold router was blamed on a SAM bridge that was working.
-                self.close()
-                raise SamError(
-                    "session", "SESSION CREATE did not finish within %ds: the "
-                    "router has not built this session's tunnels yet"
-                    % self.reply_timeout, "TIMEOUT") from None
-            parsed = self._parse_reply(reply, "SESSION STATUS ")
-            if parsed.get("RESULT") != "OK":
-                self.close()
-                raise SamError("session", f"SAM session failed: {reply[:200] }",
-                               parsed.get("RESULT", ""))
-            self._our_destination = parsed.get("DESTINATION", "")
-
-        stream_sock = self._bridge_socket(NetworkConstants.TIMEOUT_I2P)
-        self._pending_stream = stream_sock
-        try:
-            reply = self._send_cmd(
-                stream_sock,
-                f"STREAM CONNECT ID={self ._session_id } " f"DESTINATION={dest_b64 } SILENT=false",
-            )
-        except SamError as exc:
-            if exc.result != "TIMEOUT" or self._abandoned:
-                raise
-            # The session is up (SESSION STATUS OK) and the bridge answered
-            # HELLO on this socket: what timed out is reaching the SERVER. The
-            # STREAM stage -- so a sign-in retry keeps this session and its
-            # built tunnels (keep_session / HeldSamSession) instead of starting
-            # cold with a new destination every time, which turned one server
-            # blip into an 18-minute reconnect (device report, 2026-11-04).
-            stream_sock.close()
-            if not keep_session:
-                self.close()
-            raise SamError(
-                "stream", "%s did not answer within %ds over I2P"
-                % (target_host, self.reply_timeout), "TIMEOUT") from None
-        finally:
-            self._pending_stream = None
-        if self._abandoned:
-            stream_sock.close()
-            self.close()
-            raise SamError("cancelled", "the SAM connection was abandoned")
-        parsed = self._parse_reply(reply, "STREAM STATUS ")
-        if parsed.get("RESULT") != "OK":
-            stream_sock.close()
-            if not keep_session:
-                self.close()
-            raise SamError("stream",
-                           self._explain_stream_failure(target_host, parsed, reply),
-                           parsed.get("RESULT", ""))
-
-        stream_sock.settimeout(1.0)
-        return stream_sock
-
-    def abandon(self):
-        """Give up on a `connect` that another thread is still inside.
-
-        A connect that times out on Android is cancelled, but the thread
-        doing the SAM work is not: it went on to finish SESSION CREATE and
-        sat in STREAM CONNECT, and the session -- a transient destination
-        with its own tunnels -- stayed open in the router for the life of the
-        app. Every retry added another. Closing the sockets here ends the
-        session in the router and wakes the blocked thread; the flag stops a
-        step that was already past its socket from opening a new one.
-        """
-        self._abandoned = True
-        # shutdown before close: on Linux, close() from another thread does
-        # not wake a recv() blocked on the same socket; shutdown() does.
-        for sock in (self._pending_stream, self._control_sock):
-            if sock is None:
-                continue
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except Exception:
-                pass
-            try:
-                sock.close()
-            except Exception:
-                pass
-        self.close()
-
-    def close(self):
-        """Close the SAM control session."""
-        try:
-            if self._control_sock:
-                self._control_sock.close()
-                self._control_sock = None
-        except Exception:
-            pass
-        self._our_destination = None
-
-    @staticmethod
-    def is_available(host: str = None, port: int = None) -> bool:
-        """Check if SAM bridge is reachable and speaking SAM v3.1."""
-        host = host or NetworkConstants.I2P_SAM_HOST
-        port = port or NetworkConstants.I2P_SAM_PORT
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(3)
-            sock.connect((host, port))
-            sock.sendall(b"HELLO VERSION MIN=3.1 MAX=3.1\n")
-            reply = sock.recv(256)
-            sock.close()
-            return b"RESULT=OK" in reply
-        except Exception:
-            return False
-
-
-class BinaryReader:
-    """Safe structured binary parser with strict bounds checking and specific exceptions."""
-
-    def __init__(self, data: bytes):
-        if not isinstance(data, bytes):
-            raise TypeError(f"Expected bytes, got {type (data )}")
-        self.data = data
-        self.offset = 0
-        self.length = len(data)
-
-    def remaining(self) -> int:
-        return self.length - self.offset
-
-    def ensure(self, needed: int) -> None:
-        """Ensure at least needed bytes remain."""
-        remaining = self.remaining()
-        if remaining < needed:
-            raise ValueError(f"Truncated: need {needed } bytes, have {remaining }")
-
-    def read_uint8(self) -> int:
-        try:
-            self.ensure(1)
-            val = self.data[self.offset]
-            self.offset += 1
-            return val
-        except IndexError as e:
-            raise ValueError(f"Failed to read uint8: {e }")
-        except ValueError:
-            # Truncation is EXPECTED on untrusted input. ensure() raises
-            # ValueError; the bare `except Exception` below would convert it
-            # to RuntimeError, which decode() does not catch and no caller
-            # expects. read_bytes() already re-raises; the integer readers
-            # must behave identically or a short header escapes as an
-            # "unexpected error" instead of a clean parse failure.
-            raise
-        except Exception as e:
-            raise RuntimeError(f"Unexpected error reading uint8: {e }")
-
-    def read_uint16(self) -> int:
-        try:
-            self.ensure(2)
-            val = struct.unpack(">H", self.data[self.offset : self.offset + 2])[0]
-            self.offset += 2
-            return val
-        except struct.error as e:
-            raise ValueError(f"Failed to unpack uint16: {e }")
-        except ValueError:
-            raise  # truncation: see read_uint8
-        except Exception as e:
-            raise RuntimeError(f"Unexpected error reading uint16: {e }")
-
-    def read_uint32(self) -> int:
-        try:
-            self.ensure(4)
-            val = struct.unpack(">I", self.data[self.offset : self.offset + 4])[0]
-            self.offset += 4
-            return val
-        except struct.error as e:
-            raise ValueError(f"Failed to unpack uint32: {e }")
-        except ValueError:
-            raise  # truncation: see read_uint8
-        except Exception as e:
-            raise RuntimeError(f"Unexpected error reading uint32: {e }")
-
-    def read_uint64(self) -> int:
-        try:
-            self.ensure(8)
-            val = struct.unpack(">Q", self.data[self.offset : self.offset + 8])[0]
-            self.offset += 8
-            return val
-        except struct.error as e:
-            raise ValueError(f"Failed to unpack uint64: {e }")
-        except ValueError:
-            raise  # truncation: see read_uint8
-        except Exception as e:
-            raise RuntimeError(f"Unexpected error reading uint64: {e }")
-
-    def read_bytes(self, length: int) -> bytes:
-        try:
-            if length < 0:
-                raise ValueError(f"Negative length: {length }")
-            self.ensure(length)
-            val = self.data[self.offset : self.offset + length]
-            self.offset += length
-            return val
-        except IndexError as e:
-            raise ValueError(f"Failed to read {length } bytes: {e }")
-        except ValueError:
-            # Truncation is an EXPECTED condition on untrusted input, not an
-            # internal error. ensure() raises ValueError; the bare `except
-            # Exception` below used to convert it to RuntimeError, which
-            # OTRv4DataMessage.decode does not catch — so a short message
-            # escaped as "Unexpected error" instead of a clean parse failure.
-            raise
-        except Exception as e:
-            raise RuntimeError(f"Unexpected error reading bytes: {e }")
-
-    def read_mpi(self) -> bytes:
-        """Read MPI: uint32 length followed by bytes."""
-        try:
-            length = self.read_uint32()
-            if length == 0:
-                return b""
-            if length > 1024 * 1024:
-                raise ValueError(f"MPI too large: {length }")
-            return self.read_bytes(length)
-        except ValueError as e:
-            raise ValueError(f"Invalid MPI: {e }")
-        except Exception as e:
-            raise RuntimeError(f"Unexpected error reading MPI: {e }")
-
-    def read_varbytes(self) -> bytes:
-        """Read varbytes: uint32 length followed by bytes."""
-        return self.read_mpi()
-
-    def expect_end(self) -> None:
-        """Ensure no trailing bytes remain."""
-        if self.offset != self.length:
-            raise ValueError(f"Trailing bytes: {self .length -self .offset } remaining")
-
-
-def _generate_instance_tag() -> int:
-    """Random 32-bit instance tag in [0x100, 0xFFFFFFFF] per OTRv4 spec §4.1.
-
-    Two independent CSPRNG reads XOR'd together. Output is at least as strong
-    as the stronger source even if one RNG is compromised.
-    """
-    while True:
-        a = int.from_bytes(secrets.token_bytes(4), "big")
-        b = int.from_bytes(os.urandom(4), "big")
-        tag = a ^ b
-        if 0x100 <= tag <= 0xFFFFFFFF:
-            return tag
-
-
-#: Handlers for the non-protocol TLV types, keyed by type.
-#:
-#: The engine routes DISCONNECTED, the SMP types and EXTRA_SYMMETRIC_KEY
-#: itself; anything else is a feature, and a feature does not belong in the
-#: session state machine.  A client registers here and gets called with
-#: `(peer, value)` for its type, on any session, once the payload has been
-#: decrypted and authenticated.
-#:
-#: Deliberately NOT a general extension point.  `register_tlv_handler`
-#: refuses any type outside `_HANDLER_TLV_TYPES`, so this cannot become the
-#: way arbitrary protocol gets bolted onto a session -- which is how a
-#: forwarding hook turns into an unreviewed second protocol.
-_TLV_HANDLERS: Dict[int, Callable[[str, bytes], None]] = {}
-
-#: The only types a client may register for: TIP (0x0020) and MESSAGE_META
-#: (0x0021, ids/corrections/deletions/reactions/replies -- otrv4plus_actions).
-_HANDLER_TLV_TYPES = frozenset({0x0020, 0x0021})
-
-
-def register_tlv_handler(tlv_type: int, handler: Callable[[str, bytes], None]) -> None:
-    """Route inbound TLVs of `tlv_type` to `handler(peer, value)`.
-
-    Raises for a type the engine owns, or one nobody has thought about.
-    """
-    if tlv_type not in _HANDLER_TLV_TYPES:
-        raise ValueError(
-            "TLV type 0x%04x is not open to handlers (allowed: %s)"
-            % (tlv_type, ", ".join("0x%04x" % t
-                                   for t in sorted(_HANDLER_TLV_TYPES))))
-    _TLV_HANDLERS[tlv_type] = handler
-
-
-def clear_tlv_handlers() -> None:
-    """Drop every registered handler.  For teardown and for tests."""
-    _TLV_HANDLERS.clear()
-
-
-class OTRv4Payload:
-    """Encodes / decodes the cleartext payload inside an OTRv4 DATA message.
-
-    Per spec §4.4.3 the decrypted payload has the structure:
-        human_readable_message  (UTF-8, may be empty)
-        0x00                    (NULL separator - only present when TLVs follow)
-        TLV*                    (zero or more TLV records)
-
-    PADDING TLVs (type 0x0000) in received messages are silently discarded.
-    Unknown TLV types are silently ignored (forward compatibility per spec).
-    """
-
-    __slots__ = ("text", "tlvs")
-
-    def __init__(self, text: str = "", tlvs: Optional[List["OTRv4TLV"]] = None):
-        self.text = text or ""
-        self.tlvs: List[OTRv4TLV] = list(tlvs) if tlvs else []
-
-    def encode(self, add_padding: bool = True) -> bytes:
-        """Encode to bytes for encryption.
-
-        If *add_padding* is True (default), appends a random PADDING TLV to
-        resist traffic-analysis attacks by blurring plaintext length.
-        """
-        text_bytes = self.text.encode("utf-8") if self.text else b""
-        tlvs = list(self.tlvs)
-        if add_padding:
-            tlvs.append(OTRv4TLV.random_padding())
-        if tlvs:
-            return text_bytes + b"\x00" + OTRv4TLV.encode_all(tlvs)
-        return text_bytes
-
-    @classmethod
-    def decode(cls, data: bytes) -> "OTRv4Payload":
-        """Decode from decrypted bytes.  PADDING TLVs are silently dropped."""
-        null_pos = data.find(b"\x00")
-        if null_pos == -1:
-            return cls(data.decode("utf-8", errors="replace"), [])
-
-        text = data[:null_pos].decode("utf-8", errors="replace")
-        tlv_bytes = data[null_pos + 1 :]
-
-        if not tlv_bytes:
-            return cls(text, [])
-
-        all_tlvs = OTRv4TLV.decode_all(tlv_bytes)
-        non_padding = [t for t in all_tlvs if t.type != OTRv4TLV.PADDING]
-        return cls(text, non_padding)
-
-
-class OTRv4DataMessage:
-    """OTRv4 DATA message wire format (spec §4.4.3)."""
-
-    # OTRv4+ data-message wire revision.
-    #
-    # 0x0004 -> 0x0005 (C1): the MKmac fix changed this message's wire
-    # behaviour in two incompatible ways.
-    #
-    #   1. The MAC value differs. MKmac is now KDF(0x14, MKenc, 64) per OTRv4
-    #      4.4.2, replacing sha3_512(session_id || ratchet_id || msg_num). Same
-    #      field, same offset, different value.
-    #   2. REVEALED_MAC_KEY_LEN widened 32 -> 64, changing the byte layout of
-    #      any message carrying revealed keys.
-    #
-    # Both ends must run the same revision. The version field is read and
-    # checked in decode() before any key material is touched, so a mismatch
-    # surfaces as ProtocolVersionError rather than as a MAC failure.
-    #
-    # Only THIS layer is incremented. The ClientProfile/DAKE format did not
-    # change, so OTRConstants.PROTOCOL_VERSION stays at 4 -- bumping it would
-    # falsely signal a handshake change and invalidate profiles needlessly.
-    PROTOCOL_VERSION = 0x0005
-    TYPE = 0x03
-    ECDH_LEN = 56
-    NONCE_LEN = 12
-    MAC_LEN = 64
-    REVEALED_MAC_KEY_LEN = 64   # OTRv4 §4.4.2 MKmac
-    FLAG_IGNORE_UNREADABLE = 0x01
-
-    def __init__(self):
-        self.sender_tag: int = 0
-        self.receiver_tag: int = 0
-        self.flags: int = 0
-        self.prev_chain_len: int = 0
-        self.ratchet_id: int = 0
-        self.message_id: int = 0
-        self.ecdh_pub: bytes = b""
-        self.dh_pub: Optional[bytes] = None
-        self.kem_ek: Optional[bytes] = None
-        self.kem_ct: Optional[bytes] = None
-        self.nonce: bytes = b""
-        self.ciphertext: bytes = b""
-        self.mac: bytes = b""
-        self.revealed_mac_keys: List[bytes] = []
-        #: L1: the encoded field exactly as the Rust ratchet produced it
-        #: (uint32 count || keys). Set on send, so the retired keys never
-        #: exist in Python as a list of key objects; wins over the list.
-        self.revealed_field: Optional[bytes] = None
-
-    #: Keys one message may carry: the decoder's limit (and Rust's
-    #: REVEAL_FIELD_MAX).
-    MAX_REVEALED_KEYS = 2000
-
-    @classmethod
-    def check_revealed_field(cls, field: bytes) -> bytes:
-        """`field` is a well-formed revealed_mac_keys field, or ValueError."""
-        if len(field) < 4:
-            raise ValueError("revealed-key field shorter than its count")
-        n = struct.unpack("!I", field[:4])[0]
-        if n > cls.MAX_REVEALED_KEYS or len(field) != 4 + n * cls.REVEALED_MAC_KEY_LEN:
-            raise ValueError("revealed-key field does not match its count")
-        return bytes(field)
-
-    @classmethod
-    def parse_revealed_field(cls, field: bytes) -> List[bytes]:
-        """The keys a field publishes, as any third party reads them off the
-        wire. Public data: used by tests and by a verifier, never on send."""
-        cls.check_revealed_field(field)
-        n = struct.unpack("!I", field[:4])[0]
-        size = cls.REVEALED_MAC_KEY_LEN
-        return [bytes(field[4 + i * size:4 + (i + 1) * size]) for i in range(n)]
-
-    def _auth_header(self) -> bytes:
-        """Bytes from protocol version through nonce (the authenticatable region)."""
-        try:
-            if len(self.ecdh_pub) != self.ECDH_LEN:
-                raise ValueError(f"ECDH key must be {self .ECDH_LEN } bytes")
-            if len(self.nonce) != self.NONCE_LEN:
-                raise ValueError(f"Nonce must be {self .NONCE_LEN } bytes")
-            buf = bytearray()
-            buf += struct.pack("!HB", self.PROTOCOL_VERSION, self.TYPE)
-            buf += struct.pack("!II", self.sender_tag, self.receiver_tag)
-            buf += struct.pack("!B", self.flags)
-            buf += struct.pack("!III", self.prev_chain_len, self.ratchet_id, self.message_id)
-            buf += self.ecdh_pub
-            if self.dh_pub is not None:
-                if len(self.dh_pub) != self.ECDH_LEN:
-                    raise ValueError(f"DH key must be {self .ECDH_LEN } bytes")
-                buf += b"\x01" + self.dh_pub
-            else:
-                buf += b"\x00"
-
-            if self.kem_ek is not None:
-                if len(self.kem_ek) != MLKEM1024BraceKEM.EK_BYTES:
-                    raise ValueError(f"KEM ek must be {MLKEM1024BraceKEM .EK_BYTES } bytes")
-                buf += b"\x01" + self.kem_ek
-            else:
-                buf += b"\x00"
-            if self.kem_ct is not None:
-                if len(self.kem_ct) != MLKEM1024BraceKEM.CT_BYTES:
-                    raise ValueError(f"KEM ct must be {MLKEM1024BraceKEM .CT_BYTES } bytes")
-                buf += b"\x01" + self.kem_ct
-            else:
-                buf += b"\x00"
-            buf += self.nonce
-            return bytes(buf)
-        except (struct.error, TypeError, ValueError) as e:
-            raise ValueError(f"Failed to build auth header: {e }")
-
-    def auth_region(self) -> bytes:
-        """The public bytes the outer MAC covers:
-        auth_header || uint32(len(ciphertext)) || ciphertext."""
-        try:
-            ah = self._auth_header()
-            return ah + struct.pack("!I", len(self.ciphertext)) + self.ciphertext
-        except (TypeError, ValueError, struct.error) as e:
-            raise ValueError(f"Failed to build MAC region: {e }")
-
-    def compute_mac(self, mac_key) -> bytes:
-        """SHA3-512(MKmac || auth_region), computed in Rust.
-
-        `mac_key` is the ratchet's `MessageMacKey` handle: the key stays in
-        Rust, and this only frames the public region it covers.
-        """
-        return bytes(mac_key.seal(self.auth_region()))
-
-    def verify_mac(self, mac_key) -> bool:
-        """Constant-time MAC check, in Rust, against the `MessageMacKey`."""
-        try:
-            if len(self.mac) != self.MAC_LEN:
-                return False
-            return bool(mac_key.verify(self.auth_region(), self.mac))
-        except (TypeError, ValueError, AttributeError) as e:
-            if DEBUG_MODE:
-                print("[OTRv4DataMessage] MAC verification failed")
-            return False
-        except Exception:
-            return False
-
-    def encode(self) -> bytes:
-        """Encode the complete DATA message to bytes for base64 transport."""
-        try:
-            ah = self._auth_header()
-            ct_blk = struct.pack("!I", len(self.ciphertext)) + self.ciphertext
-            mac = self.mac if len(self.mac) == self.MAC_LEN else b"\x00" * self.MAC_LEN
-            if self.revealed_field is not None:
-                return ah + ct_blk + mac + self.check_revealed_field(self.revealed_field)
-            keys = struct.pack("!I", len(self.revealed_mac_keys))
-            for k in self.revealed_mac_keys:
-                # L1: 64 bytes per OTRv4 §4.4.2. Was 32, which silently
-                # dropped every spec-sized key the engine produced.
-                if len(k) != self.REVEALED_MAC_KEY_LEN:
-                    raise ValueError(
-                        f"Revealed MAC key must be {self .REVEALED_MAC_KEY_LEN } "
-                        f"bytes, got {len (k )}")
-                keys += k
-            return ah + ct_blk + mac + keys
-        except (struct.error, TypeError, ValueError) as e:
-            raise ValueError(f"Failed to encode message: {e }")
-
-    @classmethod
-    def looks_like_data_frame(cls, decoded: bytes) -> bool:
-        """True if `decoded` begins with this build's data-message header.
-
-        Five call sites used to sniff the first three bytes as the literals
-        0x00, 0x04, TYPE. When C1 moved PROTOCOL_VERSION from 0x0004 to
-        0x0005 the encoder started emitting 00 05 03 and every one of those
-        checks silently stopped matching -- so an encrypted data message fell
-        through to the message-type branch, matched nothing, and was dropped
-        with "unknown message type: 0" and no error to the user. SMP was the
-        first thing to hit it because SMP is the first data message a session
-        sends. Grepping for PROTOCOL_VERSION did not find them, because none
-        of them referenced it.
-
-        Deriving the bytes from the constant is what stops that recurring: a
-        future revision changes one number and every classifier follows.
-        """
-        if len(decoded) < 3:
-            return False
-        return (decoded[0] == (cls.PROTOCOL_VERSION >> 8)
-                and decoded[1] == (cls.PROTOCOL_VERSION & 0xFF)
-                and decoded[2] == cls.TYPE)
-
-    @classmethod
-    def decode(cls, data: bytes) -> "OTRv4DataMessage":
-        """Decode raw bytes into an OTRv4DataMessage.  Raises ValueError on errors."""
-        try:
-            r = BinaryReader(data)
-            msg = cls()
-
-            ver = r.read_uint16()
-            if ver != cls.PROTOCOL_VERSION:
-                # Checked before anything reads key material, so a mismatched
-                # peer never reaches MAC verification and is never reported as
-                # a forgery. Strict equality: no downgrade is accepted and the
-                # pre-0x0005 MAC construction is never evaluated.
-                raise ProtocolVersionError(
-                    f"OTRv4+ wire revision mismatch: peer sent 0x{ver :04x}, "
-                    f"this build speaks 0x{cls .PROTOCOL_VERSION :04x}. "
-                    f"This is a version mismatch, NOT a forgery or replay. "
-                    f"Both endpoints must run the same build."
-                )
-            mtype = r.read_uint8()
-            if mtype != cls.TYPE:
-                raise ValueError(
-                    f"Wrong message type: 0x{mtype :02x} (expected 0x{cls .TYPE :02x})"
-                )
-
-            msg.sender_tag = r.read_uint32()
-            msg.receiver_tag = r.read_uint32()
-            msg.flags = r.read_uint8()
-            msg.prev_chain_len = r.read_uint32()
-            msg.ratchet_id = r.read_uint32()
-            msg.message_id = r.read_uint32()
-            msg.ecdh_pub = r.read_bytes(cls.ECDH_LEN)
-
-            dh_flag = r.read_uint8()
-            if dh_flag == 0x01:
-                msg.dh_pub = r.read_bytes(cls.ECDH_LEN)
-            elif dh_flag != 0x00:
-                raise ValueError(f"Invalid DH flag byte: 0x{dh_flag :02x}")
-
-            kem_ek_flag = r.read_uint8()
-            if kem_ek_flag == 0x01:
-                msg.kem_ek = r.read_bytes(MLKEM1024BraceKEM.EK_BYTES)
-            elif kem_ek_flag != 0x00:
-                raise ValueError(f"Invalid KEM ek flag: 0x{kem_ek_flag :02x}")
-
-            kem_ct_flag = r.read_uint8()
-            if kem_ct_flag == 0x01:
-                msg.kem_ct = r.read_bytes(MLKEM1024BraceKEM.CT_BYTES)
-            elif kem_ct_flag != 0x00:
-                raise ValueError(f"Invalid KEM ct flag: 0x{kem_ct_flag :02x}")
-
-            msg.nonce = r.read_bytes(cls.NONCE_LEN)
-            ct_len = r.read_uint32()
-            msg.ciphertext = r.read_bytes(ct_len)
-            msg.mac = r.read_bytes(cls.MAC_LEN)
-
-            num_keys = r.read_uint32()
-            if num_keys > 2000:
-                raise ValueError(f"Implausible revealed key count: {num_keys }")
-            for _ in range(num_keys):
-                msg.revealed_mac_keys.append(
-                    r.read_bytes(cls.REVEALED_MAC_KEY_LEN))
-
-            return msg
-        except ProtocolVersionError:
-            # C1: must NOT be re-wrapped. The whole point of the typed error is
-            # that a caller can tell a wire-revision mismatch from a
-            # cryptographic failure; flattening it back to a generic ValueError
-            # here would restore exactly the ambiguity it exists to remove.
-            raise
-        except (ValueError, struct.error, TypeError) as e:
-            raise ValueError(f"Failed to decode message: {e }")
-
-
-VERSION = "OTRv4+ 10.31.0"
+VERSION = "OTRv4+ 10.33.1"
 
 #: SMP passphrase length bounds, shared by both clients.
 #:
@@ -2063,7 +660,7 @@ SMP_MAX_LEN = 512
 #: not say whether it is this session or yesterday's, which is exactly the
 #: question when the buffer has replayed something old at you.  One constant,
 #: not four copies, so the next change is one edit.
-TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
+from otrv4plus_tty import TIMESTAMP_FORMAT  # noqa: E402,F401
 
 # --- OTRv4+ client identification over IRC -------------------------------
 #
@@ -2244,50 +841,17 @@ if not hasattr(hashlib, "sha3_512"):
         "FATAL: SHA3-512 is required by OTRv4 §3.2 but is unavailable in "
         "this Python build.  Please upgrade to Python ≥ 3.6 with SHA3 support."
     )
-DEBUG_MODE = "--debug" in sys.argv or "-d" in sys.argv
-SMP_DEBUG = DEBUG_MODE or "--smp-debug" in sys.argv
+# The debug switches are otrv4plus_debug.FLAGS (DEBUG_MODE and SMP_DEBUG
+# below still read them).
+import otrv4plus_debug as _debug  # noqa: E402
 TEST_MODE = "--test" in sys.argv
 
-global IS_TERMUX
-IS_TERMUX = "ANDROID_ROOT" in os.environ or "TERMUX_VERSION" in os.environ
-
-try:
-    terminal_size = shutil.get_terminal_size(fallback=(80, 24))
-    TERMINAL_WIDTH = terminal_size.columns
-    TERMINAL_HEIGHT = terminal_size.lines
-    if IS_TERMUX and TERMINAL_WIDTH < 40:
-        TERMINAL_WIDTH = 80
-except Exception:
-    TERMINAL_WIDTH = 80
-    TERMINAL_HEIGHT = 24
+from otrv4plus_tty import IS_TERMUX, TERMINAL_HEIGHT, TERMINAL_WIDTH  # noqa: E402,F401
 
 
-def _sanitise(text: str, max_len: int = 512) -> str:
-    """Strip ANSI escape sequences and non-printable control characters from
-    untrusted IRC data (nicks, topics, messages, reasons) before display.
-    Prevents terminal escape injection and OSC title-hijack from malicious
-    servers or peers.
-
-    Strips (in order):
-      1. OSC/DCS/PM/APC sequences  \x1b[P]X^_] ... (BEL or ST terminator)
-      2. CSI sequences              \x1b[ ... final-byte
-      3. Two-char Fe escapes        \x1b <any single char>
-      4. mIRC/IRC colour codes      \x03 [fg[,bg]] … \x03
-      5. Remaining C0/C1 controls   (\x00-\x1f, \x7f, \x80-\x9f)
-    """
-
-    text = re.sub(r"\x1b[P\]X\^_][^\x07\x1b]*(?:\x07|\x1b\\)", "", text)
-
-    text = re.sub(r"\x1b\[[\x30-\x3f]*[\x20-\x2f]*[\x40-\x7e]", "", text)
-
-    text = re.sub(r"\x1b[\x20-\x2f][\x30-\x7e]", "", text)
-
-    text = re.sub(r"\x1b.", "", text, flags=re.DOTALL)
-
-    text = re.sub(r"\x03(?:\d{1,2}(?:,\d{1,2})?)?", "", text)
-
-    text = re.sub(r"[\x00-\x08\x0b-\x0c\x0e-\x1f\x7f\x80-\x9f]", "", text)
-    return text[:max_len]
+# Untrusted text on the terminal: one implementation, shared with the XMPP
+# client (otrv4plus_sanitise says what it removes and why).
+from otrv4plus_sanitise import sanitise as _sanitise  # noqa: E402
 
 
 def _redact_secret(text: str, secret) -> str:
@@ -2321,625 +885,47 @@ def _redact_secret(text: str, secret) -> str:
     return text
 
 
-def colorize_username(username: str) -> str:
-    """Colorize username - FNV-1a hash for colour, italic for server/bot nicks.
-
-    Rules matching the screenshot aesthetic:
-      - IRC server names (contain a '.') → dim italic dark_cyan
-      - Service bots (ChanServ, NickServ, etc.) → dim italic dark_magenta
-      - Normal users → one of 12 bright colours based on FNV-1a hash
-    """
-    if not username:
-        return ""
-
-    username = _sanitise(username, 64)
-    if not username:
-        return ""
-    R = UIConstants.COLORS["reset"]
-    DI = UIConstants.COLORS["dim_italic"]
-    if "." in username and not username.startswith("#"):
-        return f"{DI }{UIConstants .COLORS ['dark_cyan']}{username }{R }"
-    _services = (
-        "chanserv",
-        "nickserv",
-        "memoserv",
-        "operserv",
-        "botserv",
-        "hostserv",
-        "groupserv",
-        "global",
-        "alis",
-    )
-    if username.lower() in _services:
-        return f"{DI }{UIConstants .COLORS ['dark_magenta']}{username }{R }"
-    h = 2166136261
-    for c in username:
-        h = ((h ^ ord(c)) * 16777619) & 0xFFFFFFFF
-    color = UIConstants.USERNAME_COLORS[h % len(UIConstants.USERNAME_COLORS)]
-    return colorize(username, color)
-
-
-_print_lock = threading.Lock()
-
-_current_prompt: str = ""
-
-_input_buffer: List[str] = []
-
-#: Render the input line as dots instead of characters.
-#:
-#: The SMP passphrase is a shared secret and was being echoed like any
-#: command: onto the terminal, into scrollback, and into any `script` capture
-#: of the session. It reached a bug report that way. Set while a passphrase is
-#: being typed; every redraw path below asks _display_buffer() rather than
-#: joining the buffer itself, so a new redraw site cannot quietly leak it.
-_mask_input: bool = False
-
-
-def set_input_mask(on: bool) -> None:
-    """Hide or show what is typed on the input line."""
-    global _mask_input
-    _mask_input = bool(on)
-
-
-def _display_buffer() -> str:
-    """What the input line should SHOW. Never what it should submit."""
-    if _mask_input:
-        return "\u2022" * len(_input_buffer)
-    return "".join(_input_buffer)
-
-
-_input_pos: int = 0
-
-_raw_mode_active = False
-_stdin_fd: int = -1
-_orig_termios = None
-
-
-def _setup_raw_mode() -> bool:
-    """Disable canonical mode and echo on stdin.  Returns True on success."""
-    global _raw_mode_active, _stdin_fd, _orig_termios
-    if not sys.stdin.isatty():
-        return False
-    try:
-        import termios as _tm
-
-        _stdin_fd = sys.stdin.fileno()
-        _orig_termios = _tm.tcgetattr(_stdin_fd)
-        new = _tm.tcgetattr(_stdin_fd)
-
-        new[3] &= ~(_tm.ECHO | _tm.ICANON | _tm.ECHOE | _tm.ECHOK | _tm.ECHONL)
-
-        new[6][_tm.VMIN] = 1
-        new[6][_tm.VTIME] = 0
-        _tm.tcsetattr(_stdin_fd, _tm.TCSADRAIN, new)
-        _raw_mode_active = True
-        return True
-    except Exception:
-        return False
-
-
-def _restore_terminal() -> None:
-    """Restore the original terminal settings saved by _setup_raw_mode()."""
-    global _raw_mode_active
-    if _raw_mode_active and _stdin_fd >= 0 and _orig_termios is not None:
-        try:
-            import termios as _tm
-
-            _tm.tcsetattr(_stdin_fd, _tm.TCSADRAIN, _orig_termios)
-        except Exception:
-            pass
-        _raw_mode_active = False
-
-
-def _read_one_char() -> Optional[str]:
-    """Read one character from stdin (handles UTF-8 multi-byte).
-
-    Returns the character, or None on EOF.
-    Uses os.read() to bypass Python's buffered I/O.
-    """
-    b = os.read(_stdin_fd, 1)
-    if not b:
-        return None
-    byte = b[0]
-    if byte < 0x80:
-        return chr(byte)
-    if byte < 0xC0:
-        return None
-    remaining = 1 if byte < 0xE0 else 2 if byte < 0xF0 else 3
-    data = b
-    for _ in range(remaining):
-        b2 = os.read(_stdin_fd, 1)
-        if not b2:
-            break
-        data += b2
-    try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-
-
-def _consume_escape_seq() -> None:
-    """Read ANSI escape sequence; handle arrow/home/end keys."""
-    global _input_pos, _scroll_locked, _scroll_pos
-    try:
-        r, _, _ = select.select([_stdin_fd], [], [], 0.05)
-        if not r:
-            return
-        b2 = os.read(_stdin_fd, 1)
-        if not b2:
-            return
-        if b2 in (b"[", b"O"):
-            seq = b""
-            while True:
-                r2, _, _ = select.select([_stdin_fd], [], [], 0.05)
-                if not r2:
-                    break
-                b3 = os.read(_stdin_fd, 1)
-                if not b3:
-                    break
-                seq += b3
-                if 0x40 <= b3[0] <= 0x7E:
-                    break
-            with _print_lock:
-                n = len(_input_buffer)
-                if seq == b"D":
-                    if _input_pos > 0:
-                        _input_pos -= 1
-                        sys.stdout.write("\x1b[D")
-                        sys.stdout.flush()
-                elif seq == b"C":
-                    if _input_pos < n:
-                        _input_pos += 1
-                        sys.stdout.write("\x1b[C")
-                        sys.stdout.flush()
-                elif seq in (b"H", b"1~"):
-                    if _input_pos > 0:
-                        sys.stdout.write(f"\x1b[{_input_pos }D")
-                        _input_pos = 0
-                        sys.stdout.flush()
-                elif seq in (b"F", b"4~"):
-                    if _input_pos < n:
-                        sys.stdout.write(f"\x1b[{n -_input_pos }C")
-                        _input_pos = n
-                        sys.stdout.flush()
-                elif seq == b"5~":  # PgUp
-                    _page = max(1, shutil.get_terminal_size(fallback=(80, 20)).lines - 3)
-                    if _TUI_SCROLL_CALLBACK is not None:
-                        _TUI_SCROLL_CALLBACK("pgup", _page)
-                    else:
-                        if not _scroll_locked:
-                            _scroll_locked = True
-                        _scroll_pos = min(_scroll_pos + _page, len(_scroll_history))
-                        _show_scrollback(_scroll_pos, _page)
-                elif seq == b"6~":  # PgDn
-                    _page = max(1, shutil.get_terminal_size(fallback=(80, 20)).lines - 3)
-                    if _TUI_SCROLL_CALLBACK is not None:
-                        _TUI_SCROLL_CALLBACK("pgdn", _page)
-                    else:
-                        _scroll_pos = max(0, _scroll_pos - _page)
-                        if _scroll_pos == 0:
-                            _scroll_locked = False
-                            _scroll_unlock()
-                        else:
-                            _show_scrollback(_scroll_pos, _page)
-    except Exception:
-        pass
-
-
-_EOF_SENTINEL = object()
-
-
-def _handle_input_char(ch: str):
-    """Process one keystroke, updating _input_buffer and echoing to stdout."""
-    global _input_pos, _scroll_locked, _scroll_pos
-
-    if ch == "\r" or ch == "\n":
-        with _print_lock:
-            line = "".join(_input_buffer)
-            _input_buffer.clear()
-            _input_pos = 0
-            _ansi_strip = re.compile(r"\x1b\[[0-9;]*m")
-            _vis_prompt = _ansi_strip.sub("", _current_prompt)
-            _total = len(_vis_prompt) + len(line)
-            _tw = TERMINAL_WIDTH if TERMINAL_WIDTH > 0 else 80
-            _lines = max(1, (_total + _tw - 1) // _tw)
-            if _lines > 1:
-                sys.stdout.write(f"\033[{_lines -1 }A")
-            sys.stdout.write("\r")
-            for _ in range(_lines):
-                sys.stdout.write("\033[2K\n")
-            sys.stdout.write(f"\033[{_lines }A\r")
-            sys.stdout.flush()
-        return line
-
-    if ch == "\x04":
-        with _print_lock:
-            if not _input_buffer:
-                return _EOF_SENTINEL
-        return None
-
-    if ch == "\x15":
-        with _print_lock:
-            _input_buffer.clear()
-            _input_pos = 0
-            sys.stdout.write("\r\033[2K" + _current_prompt)
-            sys.stdout.flush()
-        return None
-
-    if ch == "\x17":
-        with _print_lock:
-            while _input_buffer and _input_buffer[-1] == " ":
-                _input_buffer.pop()
-            while _input_buffer and _input_buffer[-1] != " ":
-                _input_buffer.pop()
-            _input_pos = len(_input_buffer)
-            sys.stdout.write("\r\033[2K" + _current_prompt + _display_buffer())
-            sys.stdout.flush()
-        return None
-
-    if ch in ("\x7f", "\x08"):
-        with _print_lock:
-            if _input_buffer and _input_pos > 0:
-                del _input_buffer[_input_pos - 1]
-                _input_pos -= 1
-                after = "".join(_input_buffer[_input_pos:])
-                sys.stdout.write(f"\x1b[D{after } \x1b[{len (after )+1 }D")
-                sys.stdout.flush()
-        return None
-    # Ctrl+B / Ctrl+F — TUI panel scroll (like `less`; work on Termux software keyboard)
-    if ch in ("\x02", "\x06"):  # Ctrl+B = scroll up, Ctrl+F = scroll down
-        if _TUI_SCROLL_CALLBACK is not None:
-            _page = max(1, shutil.get_terminal_size(fallback=(80, 20)).lines - 3)
-            _TUI_SCROLL_CALLBACK("pgup" if ch == "\x02" else "pgdn", _page)
-            return None
-    if ch in ("\x13", "\x10"):  # Ctrl+S or Ctrl+P - scroll lock toggle (non-TUI)
-        if _scroll_locked:
-            _scroll_pos = 0
-            _scroll_unlock()
-        else:
-            _scroll_locked = True
-            with _print_lock:
-                sys.stdout.write("\r\033[2K")
-                sys.stdout.write(
-                    "\x1b[33m[PAUSED - PgUp/PgDn to scroll, Ctrl+P or Ctrl+S to resume]\x1b[0m\n"
-                )
-                sys.stdout.flush()
-        return None
-
-    if ch == "\x1b":
-        _consume_escape_seq()
-        return None
-
-    if ch == "\t":
-        return None
-
-    if ch >= " ":
-        with _print_lock:
-            _input_buffer.insert(_input_pos, ch)
-            _input_pos += 1
-            _shown = "\u2022" if _mask_input else ch
-            if _input_pos == len(_input_buffer):
-                sys.stdout.write(_shown)
-            else:
-                _after_raw = "".join(_input_buffer[_input_pos:])
-                after = ("\u2022" * len(_after_raw)) if _mask_input else _after_raw
-                sys.stdout.write(f"{_shown }{after }\x1b[{len (after )}D")
-            sys.stdout.flush()
-        try:
-            _c = getattr(__import__("builtins"), "_active_client", None)
-            if _c:
-                _ap = _c.panel_manager.active_panel
-                _pp = _c.panel_manager.panels.get(_ap)
-                if _pp and _pp.panel_type == "private":
-                    _c.send_raw(f"@+typing=active TAGMSG {_ap }")
-        except Exception:
-            pass
-        return None
-
-    return None
-
-
-def _set_prompt(prompt: str) -> None:
-    """Write a prompt string, preserving the user's typed text."""
-    global _current_prompt
-    with _print_lock:
-        buf = _display_buffer()
-        if _current_prompt or buf:
-            sys.stdout.write("\x1b[1G\x1b[2K")
-        _current_prompt = prompt
-        sys.stdout.write(prompt + buf)
-        sys.stdout.flush()
-
-
-_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
-
-
-def _visible_len(text: str) -> int:
-    """Return the visible character count, ignoring ANSI colour codes."""
-    return len(_ANSI_RE.sub("", text))
-
-
-def _truncate_visible(text: str, width: int) -> str:
-    """Truncate to *width* visible columns, keeping ANSI codes intact.
-
-    Truncating by len() would count the escape bytes as visible characters,
-    so a coloured line gets cut far too early -- and, worse, loses its reset
-    sequence, bleeding the colour into everything printed afterwards.  The
-    reset is re-appended here for that reason.
-    """
-    if width <= 0 or _visible_len(text) <= width:
-        return text
-    out = []
-    seen = 0
-    i = 0
-    while i < len(text) and seen < width:
-        m = _ANSI_RE.match(text, i)
-        if m:
-            out.append(m.group(0))
-            i = m.end()
-            continue
-        out.append(text[i])
-        seen += 1
-        i += 1
-    return "".join(out) + UIConstants.COLORS["reset"]
-
-
-def _word_wrap(text: str, width: int) -> str:
-    """Word-wrap text at *width* visible columns, preserving ANSI codes.
-
-    The first line uses the full width.  Continuation lines are indented
-    to align with the message body (detected by finding the first '] '
-    in the visible text - the end of the timestamp+tag prefix).
-
-    If the text fits in one line, it is returned unchanged.
-    """
-    if width < 20 or _visible_len(text) <= width:
-        return text
-
-    vis = _ANSI_RE.sub("", text)
-    _bracket_end = vis.find("] ")
-    if _bracket_end != -1 and _bracket_end < width // 2:
-        indent = _bracket_end + 2
-    else:
-        indent = 4
-
-    indent_str = " " * indent
-
-    parts = _ANSI_RE.split(text)
-    codes = _ANSI_RE.findall(text)
-
-    tokens = []
-    for i, part in enumerate(parts):
-        if part:
-            tokens.append((part, False))
-        if i < len(codes):
-            tokens.append((codes[i], True))
-
-    lines = []
-    current_line = ""
-    current_vis = 0
-    first_line = True
-
-    for token_str, is_ansi in tokens:
-        if is_ansi:
-            current_line += token_str
-            continue
-
-        words = token_str.split(" ")
-        for wi, word in enumerate(words):
-
-            if wi > 0:
-
-                space_fits = current_vis + 1 + len(word) <= width
-                if current_vis > 0 and not space_fits and len(word) > 0:
-
-                    lines.append(current_line)
-                    current_line = indent_str + word if not first_line else indent_str + word
-                    first_line = False
-                    current_vis = indent + len(word)
-                else:
-                    current_line += " " + word
-                    current_vis += 1 + len(word)
-            else:
-
-                if current_vis + len(word) > width and current_vis > 0:
-                    lines.append(current_line)
-                    current_line = indent_str + word
-                    first_line = False
-                    current_vis = indent + len(word)
-                else:
-                    current_line += word
-                    current_vis += len(word)
-
-    if current_line:
-        lines.append(current_line)
-
-    return "\n".join(lines)
-
-
-_scroll_locked = False
-_scroll_buffer: deque = deque(maxlen=500)
-_scroll_pos: int = 0
-_scroll_history: list = []
-_TUI_SCROLL_CALLBACK = None  # set by TUI client; receives ("pgup"|"pgdn", page)
-
-
-def _emit_line(text: str) -> None:
-    """Print a message line from any thread, preserving user input.
-
-    Word-wraps at TERMINAL_WIDTH so words are never split mid-word.
-    Clears the current terminal line (prompt + typed text), writes the
-    message, then restores the prompt and the user's in-progress buffer
-    so their typing is never lost or corrupted.
-
-    When scroll lock is active, messages are buffered instead of printed.
-    """
-    global _scroll_locked
-    wrapped = _word_wrap(text, TERMINAL_WIDTH)
-
-    if _scroll_locked:
-        _scroll_buffer.append(wrapped)
-
-        with _print_lock:
-            buf = _display_buffer()
-            sys.stdout.write("\r\033[2K")
-            sys.stdout.write(
-                f"\033[33m[PAUSED - {len (_scroll_buffer )} buffered]\033[0m "
-                + _current_prompt
-                + buf
-            )
-            sys.stdout.flush()
-        return
-
-    try:
-        with _print_lock:
-            buf = _display_buffer()
-            sys.stdout.write("\r\x1b[2K")
-            sys.stdout.write(wrapped + "\n")
-            _scroll_history.append(wrapped)
-            if len(_scroll_history) > 500:
-                _scroll_history.pop(0)
-            if _current_prompt or buf:
-                sys.stdout.write(_current_prompt + buf)
-            sys.stdout.flush()
-    except (RuntimeError, ValueError, OSError):
-        pass
-
-
-def _show_scrollback(pos: int, page: int) -> None:
-    with _print_lock:
-        try:
-            rows = shutil.get_terminal_size(fallback=(80, 24)).lines
-            body_h = max(1, rows - 3)
-            total = len(_scroll_history)
-            end = min(total, max(0, total - pos + page))
-            start = max(0, end - body_h)
-            shown = _scroll_history[start:end]
-            sys.stdout.write("\033[2J\033[H")
-            for ln in shown:
-                sys.stdout.write(ln + "\n")
-            _pct = int(100 * end / max(1, total))
-            sys.stdout.write(
-                colorize(f"── SCROLL [{_pct }%] PgUp=back PgDn=fwd Ctrl+P/S=live ──", "yellow")
-                + "\n"
-            )
-            sys.stdout.write(_current_prompt + _display_buffer())
-            sys.stdout.flush()
-        except Exception:
-            pass
-
-
-def _scroll_unlock() -> None:
-    """Flush all buffered messages and resume live display."""
-    global _scroll_locked
-    _scroll_locked = False
-    with _print_lock:
-        sys.stdout.write("\r\033[2K")
-        while _scroll_buffer:
-            sys.stdout.write(_scroll_buffer.popleft() + "\n")
-        buf = _display_buffer()
-        if _current_prompt or buf:
-            sys.stdout.write(_current_prompt + buf)
-        sys.stdout.flush()
-
-
-_display_queue: deque = deque()
-
-
-def _flush_display_queue() -> None:
-    """Flush any queued messages to stdout (cooked-mode fallback only)."""
-    if not _display_queue:
-        return
-    with _print_lock:
-        buf = _display_buffer()
-        sys.stdout.write("\r\033[2K")
-        while _display_queue:
-            sys.stdout.write(_display_queue.popleft() + "\n")
-        if _current_prompt or buf:
-            sys.stdout.write(_current_prompt + buf)
-        sys.stdout.flush()
-
-
-def safe_print(*args, **kwargs):
-    """Thread-safe print with flush, preserving user input in raw mode."""
-    kwargs["flush"] = True
-    try:
-        with _print_lock:
-            buf = _display_buffer()
-            if (_current_prompt or buf) and _raw_mode_active:
-                sys.stdout.write("\x1b[1G\x1b[2K")
-            print(*args, **kwargs)
-            if (_current_prompt or buf) and _raw_mode_active:
-                sys.stdout.write(_current_prompt + buf)
-                sys.stdout.flush()
-    except (RuntimeError, ValueError, OSError):
-        pass
-
-
-@dataclass
-class OTRConfig:
-    """Mutable configuration object"""
-
-    trust_db_path: Optional[str] = None
-    smp_secrets_path: Optional[str] = None
-    key_storage_path: Optional[str] = None
-    log_file_path: Optional[str] = None
-    test_mode: bool = False
-    i2p_proxy: Tuple[str, int] = ("127.0.0.1", 4447)
-    i2p_sam: Tuple[str, int] = ("127.0.0.1", 7656)
-    tor_proxy: Tuple[str, int] = ("127.0.0.1", 9050)
-    server: str = "irc.postman.i2p"
-    port: int = 0
-    use_tls: bool = False
-    sasl_user: Optional[str] = None
-    # repr=False: a dataclass repr prints every field, and this one
-    # ends up in debug output and exception text.
-    sasl_pass: Optional[str] = field(default=None, repr=False)
-    channel: str = "#otr"
-    log_level: str = "INFO"
-    dake_timeout: float = 120.0
-    fragment_timeout: float = 120.0
-    heartbeat_interval: int = 300
-    rekey_interval: int = 100
-    nickserv_login: bool = False
-    nickserv_register: bool = False
-    nickserv_nick: Optional[str] = None
-    nickserv_pass: Optional[str] = field(default=None, repr=False)
-
-    # -- Identity and trust persistence -----------------------------------
-    #
-    # Both default OFF, and that default is the IRC behaviour: a fresh Ed448
-    # identity every process and no trust record that outlives it.  That is
-    # deliberate (ROADMAP Phase 5.3g) and not a limitation to be fixed -- an
-    # IRC nick is ephemeral, so pinning a fingerprint to one means pinning it
-    # to nothing.
-    #
-    # XMPP turns both on.  A JID is a durable name, so an identity that changes
-    # under it is a fact worth noticing, and TOFU is only meaningful once the
-    # local identity stops changing too.
-    #
-    # These are separate switches because they fail independently: identity
-    # persistence can be unavailable (no writable state directory) while trust
-    # pinning is still wanted for the session, and a caller that wants neither
-    # should not have to opt out of both by accident.
-    persist_identity: bool = False
-    persist_trust: bool = False
-    #: Refuse a peer whose signed profile does not list both v2 capabilities
-    #: (PQ_RATCHET_VERSION, PQ_AUTH_VERSION): no fallback to the v1 ratchet
-    #: (A1) or v1 authentication (A2). Off only for interop tests.
-    require_pq_v2: bool = True
-
-    #: Sealed long-term identity record.  Only read when persist_identity.
-    identity_path: Optional[str] = None
-    #: Device-local key protecting `identity_path`.  Only read when
-    #: persist_identity.  See TermuxFileDekProvider for what this does and,
-    #: more importantly, what it does not do.
-    identity_dek_path: Optional[str] = None
-    #: Key file sealing the trust pins (P1).  Only read when persist_trust.
-    #: Set, the pins are kept sealed beside it (`android_bridge.account_trust`,
-    #: F3's sealing path), and a plaintext `trust_db_path` from before is moved
-    #: in once and removed.  Unset, they are the plaintext `trust_db_path`.
-    trust_dek_path: Optional[str] = None
+from otrv4plus_tty import colorize_username  # noqa: E402,F401
+
+
+# The raw-mode terminal (input line, prompt, scrollback) is otrv4plus_tty;
+# its state is one object, otrv4plus_tty.TTY.
+import otrv4plus_tty as _tty  # noqa: E402
+from otrv4plus_tty import (  # noqa: E402,F401  (re-exported for callers)
+    _ANSI_RE, _EOF_SENTINEL, _consume_escape_seq, _display_buffer, _emit_line,
+    _flush_display_queue, _handle_input_char, _read_one_char,
+    _restore_terminal, _scroll_unlock, _set_prompt, _setup_raw_mode,
+    _show_scrollback, _truncate_visible, _visible_len, _word_wrap,
+    safe_print, set_input_mask)
+
+#: The terminal state's old module-level names, still readable here
+#: (`otrv4+._mask_input`). Assign to `otrv4plus_tty.TTY` instead: a name
+#: assigned on this module would shadow the real value without changing it.
+_TTY_FIELDS = {
+    "_print_lock": "lock", "_current_prompt": "prompt",
+    "_input_buffer": "buffer", "_input_pos": "pos", "_mask_input": "masked",
+    "_raw_mode_active": "raw", "_stdin_fd": "fd",
+    "_orig_termios": "saved_termios", "_scroll_locked": "paused",
+    "_scroll_buffer": "held", "_scroll_pos": "scroll_pos",
+    "_scroll_history": "history", "_TUI_SCROLL_CALLBACK": "scroll_callback",
+    "_display_queue": "queue",
+}
+
+
+#: The debug switches' old names, read from otrv4plus_debug.FLAGS.
+_FLAG_FIELDS = {"DEBUG_MODE": "debug", "SMP_DEBUG": "smp"}
+
+
+def __getattr__(name):
+    if name in _TTY_FIELDS:
+        return getattr(_tty.TTY, _TTY_FIELDS[name])
+    if name in _FLAG_FIELDS:
+        return getattr(_debug.FLAGS, _FLAG_FIELDS[name])
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
+
+
+# Settings are otrv4plus_config.
+from otrv4plus_config import OTRConfig  # noqa: E402,F401
 
 
 @dataclass
@@ -2974,268 +960,14 @@ class EncryptionError(Exception):
         self.session = session
 
 
-class ProtocolVersionError(ValueError):
-    """The peer speaks a different OTRv4+ wire revision.
-
-    C1. Subclasses ValueError deliberately: every existing `except ValueError`
-    handler around decode() keeps working, while callers that need to tell a
-    version mismatch from a cryptographic failure can catch this specifically.
-
-    This exists because the two failure modes were previously indistinguishable.
-    A peer on an older build would pass the version check (the constant had not
-    been incremented for a breaking change), then fail MAC verification, and the
-    user would be shown "message may be forged or replayed" for what was really
-    a version mismatch -- an alarming and wrong diagnosis on a security-relevant
-    path.
-    """
-
-
 class TypeValidationError(Exception):
     """Type validation error"""
 
     pass
 
 
-class NullLogger:
-    """Logger that does nothing - for testing"""
-
-    def __init__(self):
-        pass
-
-    def security_event(self, event: str, session_id: str, peer: str, details: dict):
-        pass
-
-    def network_message(self, direction: str, peer: str, msg_type: str, length: int):
-        pass
-
-    def ui_interaction(self, action: str, panel: str, user_input: str):
-        pass
-
-    def session_transition(self, old_state: str, new_state: str, peer: str, session_id: str):
-        pass
-
-    def info(self, msg: str):
-        pass
-
-    def warning(self, msg: str):
-        pass
-
-    def error(self, msg: str):
-        pass
-
-    def debug(self, msg: str):
-        pass
-
-
-class OTRLogger:
-    """Structured logging framework"""
-
-    def __init__(self, config: Optional[OTRConfig] = None):
-        self.config = config or OTRConfig()
-        self._setup_loggers()
-
-    def _setup_loggers(self):
-        """Setup structured loggers"""
-        log_dir = os.path.dirname(self.config.log_file_path or "~/.otrv4/logs/otrv4.log")
-        log_dir = os.path.expanduser(log_dir)
-        os.makedirs(log_dir, exist_ok=True)
-        try:
-            os.chmod(log_dir, 0o700)
-        except Exception:
-            pass
-
-        log_file = self.config.log_file_path or os.path.join(log_dir, "otrv4plus.log")
-        if not os.path.exists(log_file):
-            try:
-                with open(log_file, "a"):
-                    pass
-                os.chmod(log_file, 0o600)
-            except Exception:
-                pass
-
-        handler = logging.handlers.RotatingFileHandler(
-            log_file, maxBytes=10 * 1024 * 1024, backupCount=5
-        )
-
-        formatter = logging.Formatter("%(asctime)s | %(levelname)-8s | %(name)-15s | %(message)s")
-        handler.setFormatter(formatter)
-
-        self.security_logger = logging.getLogger("otrv4.security")
-        self.network_logger = logging.getLogger("otrv4.network")
-        self.ui_logger = logging.getLogger("otrv4.ui")
-        self.session_logger = logging.getLogger("otrv4.session")
-
-        for logger in [
-            self.security_logger,
-            self.network_logger,
-            self.ui_logger,
-            self.session_logger,
-        ]:
-            logger.addHandler(handler)
-            logger.setLevel(getattr(logging, self.config.log_level.upper()))
-            logger.propagate = False
-
-    def security_event(self, event: str, session_id: str, peer: str, details: dict):
-        """Log security events"""
-        self.security_logger.info(
-            f"EVENT={event } | SESSION={session_id } | PEER={peer } | {json .dumps (details )}"
-        )
-
-    def network_message(self, direction: str, peer: str, msg_type: str, length: int):
-        """Log network I/O"""
-        self.network_logger.debug(
-            f"DIRECTION={direction } | PEER={peer } | TYPE={msg_type } | LENGTH={length }"
-        )
-
-    def ui_interaction(self, action: str, panel: str, user_input: str):
-        """Log UI interactions (excluding secrets)"""
-        self.ui_logger.info(f"ACTION={action } | PANEL={panel } | INPUT_LENGTH={len (user_input )}")
-
-    def session_transition(self, old_state: str, new_state: str, peer: str, session_id: str):
-        """Log session state transitions"""
-        self.session_logger.info(
-            f"TRANSITION={old_state }→{new_state } | PEER={peer } | SESSION={session_id }"
-        )
-
-    def info(self, msg: str):
-        """Log info message"""
-        self.security_logger.info(msg)
-
-    def warning(self, msg: str):
-        """Log warning message"""
-        self.security_logger.warning(msg)
-
-    def error(self, msg: str):
-        """Log error message"""
-        self.security_logger.error(msg)
-
-    def debug(self, msg: str):
-        """Log debug message"""
-        self.security_logger.debug(msg)
-
-
-class OTRTracer:
-    """
-    Unified tracing subsystem for OTRv4 state monitoring.
-
-    Traces are NEVER printed directly to stdout.  The client registers a
-    callback (set_emit_callback) which routes each trace line to the debug
-    panel.  This keeps all OTR internals out of the channel/system tabs.
-    """
-
-    def __init__(self, enabled: bool = True, logger: Optional[OTRLogger] = None):
-        self.enabled = enabled or DEBUG_MODE
-        self.logger = logger
-        self.peer_states: Dict[str, Dict[str, Any]] = {}
-        self.lock = threading.RLock()
-        self._emit_cb = None
-
-    def set_emit_callback(self, cb) -> None:
-        """Register the client's debug-panel emit function."""
-        self._emit_cb = cb
-
-    def trace(
-        self,
-        peer: str,
-        category: str,
-        old_state: Any,
-        new_state: Any,
-        reason: Optional[str] = None,
-        details: Optional[Dict] = None,
-    ):
-        """Record a state transition. Output goes ONLY to debug panel, never stdout."""
-        if not self.enabled:
-            return
-
-        with self.lock:
-            if peer not in self.peer_states:
-                self.peer_states[peer] = {}
-            self.peer_states[peer][category] = new_state
-
-            old_str = (
-                str(old_state)
-                .replace("State.", "")
-                .replace("SMPState.", "")
-                .replace("DAKEState.", "")
-            )
-            new_str = (
-                str(new_state)
-                .replace("State.", "")
-                .replace("SMPState.", "")
-                .replace("DAKEState.", "")
-            )
-
-            msg = f"[OTR:{peer }] {category }: {old_str } → {new_str }"
-            if reason:
-                msg += f" | {reason }"
-
-            if self.logger:
-                self.logger.session_transition(old_str, new_str, peer, category)
-
-            color = (
-                "green"
-                if "ESTABLISHED" in new_str or "ENCRYPTED" in new_str
-                else (
-                    "red"
-                    if "FAILED" in new_str
-                    else "yellow" if "SENT" in new_str or "RECEIVED" in new_str else "cyan"
-                )
-            )
-            colored_msg = colorize(msg, color)
-
-            if self._emit_cb:
-                self._emit_cb(colored_msg)
-                if details and DEBUG_MODE:
-                    for k, v in details.items():
-                        if k not in ("secret", "key", "nonce", "private", "password"):
-                            self._emit_cb(f"  {k }: {v }")
-
-    def get_peer_state(self, peer: str, category: Optional[str] = None) -> Any:
-        """Get current state for peer"""
-        with self.lock:
-            if peer not in self.peer_states:
-                return None
-            if category:
-                return self.peer_states[peer].get(category)
-            return self.peer_states[peer].copy()
-
-    def reset_peer(self, peer: str):
-        """Reset all tracing for a peer"""
-        with self.lock:
-            if peer in self.peer_states:
-                del self.peer_states[peer]
-                self.trace(peer, "TRACER", "ACTIVE", "RESET", "peer reset")
-
-    def is_session_encrypted(self, peer: str) -> bool:
-        """Check if session is encrypted"""
-        with self.lock:
-            state = self.get_peer_state(peer, "SESSION")
-            return state == "ENCRYPTED"
-
-    def is_dake_complete(self, peer: str) -> bool:
-        """Check if DAKE completed successfully"""
-        with self.lock:
-            state = self.get_peer_state(peer, "DAKE")
-            return state == "ESTABLISHED"
-
-    def format_state_report(self, peer: str) -> str:
-        """Format comprehensive state report for peer"""
-        with self.lock:
-            if peer not in self.peer_states:
-                return f"No state tracked for {peer }"
-
-            report = []
-            report.append(f"OTR State Report for {colorize_username (peer )}:")
-            for category, state in sorted(self.peer_states[peer].items()):
-                state_str = (
-                    str(state)
-                    .replace("State.", "")
-                    .replace("SMPState.", "")
-                    .replace("DAKEState.", "")
-                )
-                report.append(f"  {category :12} : {state_str }")
-
-            return "\n".join(report)
+# Logging and the protocol trace are otrv4plus_logging.
+from otrv4plus_logging import NullLogger, OTRLogger, OTRTracer  # noqa: E402,F401
 
 
 class SecureMemory:
@@ -3264,7 +996,7 @@ class SecureMemory:
                 try:
                     self._libc = ctypes.CDLL(ctypes.util.find_library(name) or name)
                     break
-                except (OSError, TypeError) as e:
+                except (OSError, TypeError):
                     continue
 
             if self._libc is None:
@@ -3289,7 +1021,7 @@ class SecureMemory:
 
     def _log_mlock_failure(self, reason: str):
         """Log mlock failure without exposing sensitive info"""
-        if DEBUG_MODE:
+        if _debug.FLAGS.debug:
             print(f"[SecureMemory] Warning: {reason } - memory not locked")
 
     def zeroize(self):
@@ -3322,15 +1054,15 @@ class SecureMemory:
                     buf_size = len(self._buffer)
                     if hasattr(self._libc, "munlock"):
                         self._libc.munlock(buf_addr, buf_size)
-                except (OSError, AttributeError, Exception) as e:
-                    if DEBUG_MODE:
+                except (OSError, AttributeError, Exception):
+                    if _debug.FLAGS.debug:
                         print("[SecureMemory] munlock failed")
                 self._locked = False
 
             self._buffer = None
 
-        except Exception as e:
-            if DEBUG_MODE:
+        except Exception:
+            if _debug.FLAGS.debug:
                 print("[SecureMemory] zeroize error")
             raise
         finally:
@@ -3349,7 +1081,7 @@ class SecureMemory:
                 raise RuntimeError("SecureMemory buffer destroyed")
 
             if len(data) > self._size:
-                raise ValueError(f"Data too large for SecureMemory")
+                raise ValueError("Data too large for SecureMemory")
 
             try:
                 n = len(self._buffer)
@@ -3479,10 +1211,7 @@ class ClientProfile:
             self.prekey = prekey
 
         self.versions = [OTRConstants.PROTOCOL_VERSION, OTRConstants.PQ_RATCHET_VERSION,
-                         OTRConstants.PQ_AUTH_VERSION]
-        #: This identity's long-term ML-DSA-87 key (MLDSA87Auth), set by the
-        #: session manager. None: each handshake makes its own (v1 only).
-        self.mldsa_identity = None
+                         OTRConstants.DENIABLE_VERSION]
         self.created = int(time.time())
         self.expires = self.created + self.VALIDITY_SECONDS
         self.signature = None
@@ -3490,7 +1219,7 @@ class ClientProfile:
         self.identity_pub_bytes = bytes(self.identity_key.public_bytes())
         self.prekey_pub_bytes = bytes(self.prekey.public_bytes())
 
-        if DEBUG_MODE:
+        if _debug.FLAGS.debug:
             import sys as _sys
 
             _sys.stderr.write(
@@ -3571,7 +1300,7 @@ class ClientProfile:
                     f"ClientProfile.encode() produced {len (result )} bytes, "
                     f"expected {expected }. OTRConstants key-size mismatch."
                 )
-            if DEBUG_MODE:
+            if _debug.FLAGS.debug:
                 print(f"[ClientProfile] encode() → {len (result )} bytes ✅ (🦀 Rust handle)")
             return result
         except (ValueError, TypeError, AttributeError) as e:
@@ -3688,7 +1417,7 @@ class ClientProfile:
             profile.identity_pub_bytes = identity_pub_bytes
             profile.prekey_pub_bytes = prekey_pub_bytes
 
-            if DEBUG_MODE:
+            if _debug.FLAGS.debug:
                 print(
                     f"[ClientProfile] ✅ Strict decode OK - sig verified, expires {time .ctime (expires )}"
                 )
@@ -3725,8 +1454,8 @@ class ClientProfile:
             hex_str = fp_bytes.hex().upper()
             groups = [hex_str[i : i + 8] for i in range(0, 128, 8)]
             return " ".join(groups)
-        except (AttributeError, TypeError, ValueError) as e:
-            if DEBUG_MODE:
+        except (AttributeError, TypeError, ValueError):
+            if _debug.FLAGS.debug:
                 print("[ClientProfile] Error getting fingerprint")
             return ""
         except Exception:
@@ -3739,8 +1468,8 @@ class ClientProfile:
             if not actual or not fingerprint:
                 return False
             return hmac.compare_digest(actual.encode("utf-8"), fingerprint.encode("utf-8"))
-        except (TypeError, AttributeError, ValueError) as e:
-            if DEBUG_MODE:
+        except (TypeError, AttributeError, ValueError):
+            if _debug.FLAGS.debug:
                 print("[ClientProfile] Fingerprint verification failed")
             return False
         except Exception:
@@ -3760,8 +1489,8 @@ class ClientProfile:
                 return ""
             fp_bytes = hashlib.sha3_512(prekey_pub).digest()
             return fp_bytes.hex().upper()
-        except (AttributeError, TypeError, ValueError) as e:
-            if DEBUG_MODE:
+        except (AttributeError, TypeError, ValueError):
+            if _debug.FLAGS.debug:
                 print("[ClientProfile] Error getting prekey fingerprint")
             return ""
         except Exception:
@@ -3779,7 +1508,7 @@ class ClientProfile:
             self.expires = self.created + self.VALIDITY_SECONDS
             self.signature = None
         except Exception as e:
-            if DEBUG_MODE:
+            if _debug.FLAGS.debug:
                 print(f"[ClientProfile] Renew failed: {e }")
 
 
@@ -4183,9 +1912,19 @@ class RustBackedDoubleRatchet:
         """Encrypt a message (Spec §4.4.3). Same return signature as Python."""
         with self.lock:
             now = time.time()
-            if (
+            # P3 (SECURITY_ISSUES.md): only the DAKE initiator forces a step.
+            # Two forced steps crossing in flight -- each toward the key the
+            # other had just replaced -- could be followed by neither side:
+            # both receive steps failed, and every later message with them.
+            # The responder steps only in answer to a new key, so a step can
+            # no longer cross one. Its boundary still counts: once its chain
+            # has run PAST the interval (an older responder would have forced
+            # at it, so never gets past), the initiator's next message
+            # carries the step for both.
+            if self.is_initiator and (
                 self.message_counter_send >= self.rekey_interval
                 or now - self.last_rekey_time > self.rekey_timeout
+                or self._next_expected_recv_num > self.rekey_interval
             ):
                 _rekey_target = self.dh_ratchet_remote_pub or self.last_remote_pub
                 # P2 (SECURITY_ISSUES.md): one forced step per remote key. A
@@ -4280,17 +2019,21 @@ class RustBackedDoubleRatchet:
                     pt, _mkmac = self._decrypt_new_dh(
                         header_bytes, ciphertext, nonce, tag, kem_ek, kem_ct)
                 else:
-
+                    first_remote = None
                     if self.dh_ratchet_remote_pub is None:
-                        dh_pub_h = self._rust.header_dh_pub(header_bytes)
-                        if dh_pub_h is not None:
-
-                            self.dh_ratchet_remote = None
-                            self.dh_ratchet_remote_pub = dh_pub_h
+                        first_remote = self._rust.header_dh_pub(header_bytes)
 
                     _res = self._rust.decrypt_same_dh(
                         header_bytes, ciphertext, nonce, tag, **self._item_args(kem_ek, kem_ct))
                     pt, _mkmac = _res["plaintext"], _res["mac_key"]
+
+                    # The peer's first ratchet key, taken only from a message
+                    # that authenticated: taken before, one forged message
+                    # pinned a key the peer never had and the session could
+                    # not receive again (audit 2026-11-29, F1).
+                    if first_remote is not None:
+                        self.dh_ratchet_remote = None
+                        self.dh_ratchet_remote_pub = first_remote
 
                 _did_dh_ratchet_recv = (
                     is_new_dh and self.dh_ratchet_remote_pub is not None and pt is not None
@@ -4714,9 +2457,6 @@ class RustDAKEAdapter:
                         self.client_profile.prekey.public_bytes()
                     )
 
-                _mldsa_priv = None
-                _mldsa_pub = None
-
                 _unsigned_body = self.client_profile.encode_unsigned()
 
                 self._rust, _sig_py = _RustDAKE.sign_profile_body_and_construct_with_handles(
@@ -4725,8 +2465,6 @@ class RustDAKEAdapter:
                     _unsigned_body,
                     self.client_profile.identity_key,
                     self.client_profile.prekey,
-                    _mldsa_priv,
-                    _mldsa_pub,
                 )
 
                 _sig = bytes(_sig_py)
@@ -4772,19 +2510,6 @@ class RustDAKEAdapter:
         self.remote_identity_key = None
         self.remote_profile: Optional["ClientProfile"] = None
 
-        # The profile's long-term ML-DSA key when the manager gave it one
-        # (A2: a key made per handshake authenticates nothing), else a fresh
-        # one for this handshake. Only a key made here is destroyed here.
-        self._mldsa_auth: Optional["MLDSA87Auth"] = getattr(
-            self.client_profile, "mldsa_identity", None)
-        self._owns_mldsa = self._mldsa_auth is None
-        self._remote_mldsa_pub: Optional[bytes] = None
-        if self._mldsa_auth is None and MLDSA87_AVAILABLE:
-            try:
-                self._mldsa_auth = MLDSA87Auth()
-            except Exception:
-                self._mldsa_auth = None
-
         self._raw_dake1_bytes: Optional[bytes] = None
         self._raw_dake2_bytes: Optional[bytes] = None
 
@@ -4803,7 +2528,7 @@ class RustDAKEAdapter:
         The ephemeral X448 scalar, the ML-KEM decapsulation key and the
         identity copies inside `RustDAKE`; any `DakeOutput` produced but not
         yet consumed into a ratchet (a handshake abandoned between DAKE2 and
-        DAKE3); and the ML-DSA-87 signing key. `DakeOutput` is unsendable, so
+        DAKE3). `DakeOutput` is unsendable, so
         this must run on the thread that drove the handshake -- the caller is
         responsible for that, and `EnhancedSessionManager.wipe` documents it.
         """
@@ -4821,29 +2546,10 @@ class RustDAKEAdapter:
                 rust.zeroize()
             except Exception:
                 pass
-        auth = getattr(self, "_mldsa_auth", None)
-        if auth is not None and getattr(self, "_owns_mldsa", True):
-            try:
-                auth.zeroize()
-            except Exception:
-                pass
-        self._mldsa_auth = None
 
     @property
     def state(self) -> DAKEState:
         return self._state
-
-    @property
-    def pq_auth(self) -> bool:
-        """Both signed profiles list PQ_AUTH_VERSION (A2)."""
-        return bool(getattr(self._rust, "pq_auth", False))
-
-    @property
-    def verified_peer_mldsa_pub(self) -> Optional[bytes]:
-        """The peer's ML-DSA key, when it signed this handshake under v2."""
-        if self.pq_auth and getattr(self._rust, "peer_mldsa_verified", False):
-            return self._remote_mldsa_pub
-        return None
 
     @property
     def is_initiator(self) -> bool:
@@ -4909,11 +2615,7 @@ class RustDAKEAdapter:
 
         try:
 
-            raw = bytes(
-                self._rust.generate_dake1(
-                    mldsa_pub_bytes=self._mldsa_auth.pub_bytes if self._mldsa_auth else None
-                )
-            )
+            raw = bytes(self._rust.generate_dake1())
             self._raw_dake1_bytes = raw
             self._state = DAKEState.SENT_DAKE1
             self._handshake_started_at = time.monotonic()
@@ -4946,9 +2648,6 @@ class RustDAKEAdapter:
 
             self.remote_identity_pub_bytes = (
                 bytes(result.remote_identity_pub) if result.remote_identity_pub else None
-            )
-            self._remote_mldsa_pub = (
-                bytes(result.remote_mldsa_pub) if result.remote_mldsa_pub else None
             )
 
             if self.remote_identity_pub_bytes:
@@ -4996,11 +2695,7 @@ class RustDAKEAdapter:
 
         try:
 
-            output = self._rust.generate_dake2_output(
-                our_prekey_priv_bytes=None,
-                mldsa_pub_bytes=self._mldsa_auth.pub_bytes if self._mldsa_auth else None,
-                mldsa_handle=self._mldsa_auth._priv if self._mldsa_auth else None,
-            )
+            output = self._rust.generate_dake2_output(our_prekey_priv_bytes=None)
             raw = bytes(output.dake2_bytes)
             self._raw_dake2_bytes = raw
 
@@ -5041,9 +2736,6 @@ class RustDAKEAdapter:
 
             self.remote_identity_pub_bytes = (
                 bytes(output.remote_identity_pub) if output.remote_identity_pub else None
-            )
-            self._remote_mldsa_pub = (
-                bytes(output.remote_mldsa_pub) if output.remote_mldsa_pub else None
             )
 
             if self.remote_identity_pub_bytes:
@@ -5112,14 +2804,13 @@ class RustDAKEAdapter:
 
         `RustDAKE.generate_dake3` computes the Auth-I message from the
         transcript it recorded itself (KDF_1(0x05, DAKE1 || DAKE2)), ring-signs
-        it with the identity key it holds, adds the ML-DSA-87 signature
-        through the handle when the responder committed an ML-DSA key, and
-        assembles the wire bytes. Nothing here computes or signs anything, and
-        there is no fallback: a DAKE3 Rust will not produce is not sent.
+        it with the identity key it holds -- a signature the responder could
+        equally have made -- and assembles the wire bytes. Nothing here
+        computes or signs anything, and there is no fallback: a DAKE3 Rust
+        will not produce is not sent.
         """
         try:
-            handle = self._mldsa_auth._priv if self._mldsa_auth is not None else None
-            assembled = bytes(self._rust.generate_dake3(mldsa_handle=handle))
+            assembled = bytes(self._rust.generate_dake3())
             encoded = base64.urlsafe_b64encode(assembled).decode("ascii").rstrip("=")
             self._log_debug(f"DAKE3 (Auth-I) generated: {len (assembled )}B total")
             return f"?OTRv4 {encoded }"
@@ -5130,28 +2821,24 @@ class RustDAKEAdapter:
     def process_dake3(self, dake3_msg: str) -> bool:
         """Process DAKE3 as responder -- verified inside Rust.
 
-        `RustDAKE.process_dake3` checks the ring signature and, when the
-        initiator committed an ML-DSA-87 key, the mandatory ML-DSA signature
-        (refusing a stripped flag), both over its own transcript, and only
-        then moves to established. This method decodes the frame and mirrors
-        the outcome; it makes no security decision of its own.
+        `RustDAKE.process_dake3` checks the ring signature over its own
+        transcript, and only then moves to established. This method decodes
+        the frame and mirrors the outcome; it makes no security decision of
+        its own.
         """
         try:
             if not dake3_msg.startswith("?OTRv4 "):
                 return self._fail("process_dake3: not an OTRv4 message")
             decoded = _safe_b64decode(dake3_msg[7:].strip())
             try:
-                hybrid = bool(self._rust.process_dake3(decoded))
+                self._rust.process_dake3(decoded)
             except Exception as e:
                 return self._fail(f"DAKE3 refused: {e }")
-            _pq_auth = ("hybrid (ring-sig ✓ + ML-DSA-87 ✓)" if hybrid
-                        else "classical only (ring-sig ✓)")
             self._state = DAKEState.ESTABLISHED
             self._session_created_at = time.time()
-            self._trace(
-                "DAKE", "STATE", "SENT_DAKE2", "ESTABLISHED", f"DAKE3 verified - {_pq_auth }"
-            )
-            self._log_debug(f"DAKE3 (Auth-I) verified - {_pq_auth }")
+            self._trace("DAKE", "STATE", "SENT_DAKE2", "ESTABLISHED",
+                        "DAKE3 verified - ring signature (deniable)")
+            self._log_debug("DAKE3 (Auth-I) verified - ring signature (deniable)")
             return True
         except Exception as e:
             return self._fail(f"process_dake3 exception: {e }")
@@ -5207,7 +2894,24 @@ class SMPAutoRespondStorage:
     here (`bind_smp_secret`); tests/test_wipe_and_exit.py holds that.
 
     `secrets_path=None` keeps the store in memory only.
+
+    AN ANSWERED SMP IS A GUESS FOR WHOEVER ASKED (audit 2026-11-29, F2). Each
+    run tells the asker whether their passphrase matched, and a new session
+    brings a new SMP engine with its attempt limit reset. Someone holding a
+    session under the contact's address with a key of their own -- the server,
+    or an impostor at first contact or after a key change -- could otherwise
+    start session after session and have every guess answered. So the store
+    counts the runs it answered for each peer: after
+    AUTO_RESPOND_FAILURE_LIMIT "no match" results in a row it stops binding
+    that peer's passphrase, the next SMP waits for the user, and storing the
+    passphrase again (the user's own act) starts the count afresh. A match
+    resets it. Runs the user answers by hand are not counted. The count is
+    sealed in the store beside the passphrase (rc.215), so restarting the
+    client does not hand out three more guesses; a memory-only store keeps
+    it for the run.
     """
+
+    AUTO_RESPOND_FAILURE_LIMIT = 3
 
     def __init__(self, secrets_path: Optional[str] = None, *, memory_only: bool = False):
         import otrv4_core as _core
@@ -5230,9 +2934,13 @@ class SMPAutoRespondStorage:
                   "/smp-secret." % moved, file=sys.stderr)
 
     def set_secret(self, peer: str, secret) -> None:
-        """Store `secret` (str, or a bytearray this zeroes) for `peer`."""
+        """Store `secret` (str, or a bytearray this zeroes) for `peer`.
+
+        The user storing it is also the user turning auto-respond back on
+        after it paused (see the class doc).
+        """
         with self._lock:
-            self._store.set(peer, secret)
+            self._store.set(peer, secret)          # resets the count (Rust)
 
     def has_secret(self, peer: str) -> bool:
         with self._lock:
@@ -5249,13 +2957,31 @@ class SMPAutoRespondStorage:
     def bind_into(self, peer: str, session) -> bool:
         """Bind `peer`'s stored passphrase into `session`'s Rust SMP engine.
 
-        False when none is stored. The passphrase goes store -> vault -> SMP
-        inside Rust.
+        False when none is stored, or while auto-respond for `peer` is paused
+        after failed runs (the class doc). The passphrase goes store -> vault
+        -> SMP inside Rust. The session reports the run's result back through
+        `note_result`, so only runs this store answered are counted.
         """
         with self._lock:
-            if not self._store.has(peer):
+            if not self._store.has(peer) or self.is_paused(peer):
                 return False
-            return bool(session.set_smp_secret_from_store(self._store, peer))
+            bound = bool(session.set_smp_secret_from_store(self._store, peer))
+            if bound:
+                session._smp_store_result = (
+                    lambda verified, _peer=peer: self.note_result(_peer, verified))
+            return bound
+
+    def is_paused(self, peer: str) -> bool:
+        """Auto-respond for `peer` stopped after failed runs."""
+        with self._lock:
+            return self._store.failures(peer) >= self.AUTO_RESPOND_FAILURE_LIMIT
+
+    def note_result(self, peer: str, verified: bool) -> bool:
+        """The result of a run this store answered. True when this failure
+        is the one that pauses auto-respond for `peer`."""
+        with self._lock:
+            count = self._store.note_result(peer, bool(verified))
+            return not verified and count == self.AUTO_RESPOND_FAILURE_LIMIT
 
     def clear_memory(self) -> None:
         """Forget every passphrase in memory (the file is the wipe's job)."""
@@ -5440,7 +3166,7 @@ class TrustDatabase:
                 os.chmod(_tmp_path2, 0o600)
                 os.replace(_tmp_path2, self.db_path)
             except (IOError, OSError, PermissionError) as e:
-                if DEBUG_MODE:
+                if _debug.FLAGS.debug:
                     print(f"[TrustDatabase] Error saving: {e }")
                 if _tmp_path2:
                     try:
@@ -5448,7 +3174,7 @@ class TrustDatabase:
                     except Exception:
                         pass
             except Exception as e:
-                if DEBUG_MODE:
+                if _debug.FLAGS.debug:
                     print(f"[TrustDatabase] Unexpected error saving: {e }")
                 try:
                     os.unlink(f.name)
@@ -5521,69 +3247,14 @@ class TrustDatabase:
                 return False
 
     def _set_entry(self, peer: str, fingerprint: str, trusted: bool) -> None:
-        """Write the fingerprint pin, keeping the peer's ML-DSA pin (`pq`)."""
-        entry = {"fingerprint": fingerprint, "trusted": trusted}
-        pq = (self._db.get(peer) or {}).get("pq")
-        if pq:
-            entry["pq"] = pq
-        self._db[peer] = entry
-
-    class PqIdentityRefused(ValueError):
-        """A peer that authenticated with ML-DSA before did not, or used
-        another ML-DSA key, under the same Ed448 identity (audit A2).
-
-        `code` is `pq_downgrade` or `pq_key_changed`. Either is what an active
-        attacker able to forge Ed448 looks like, so the handshake is refused,
-        not merely flagged: the Ed448 fingerprint the user checks would match.
-        """
-
-        def __init__(self, peer: str, code: str):
-            self.peer = peer
-            self.code = code
-            what = ("did not authenticate with its post-quantum key"
-                    if code == "pq_downgrade" else "used a different post-quantum key")
-            super().__init__(
-                f"{peer } {what } under an identity that has used one before. "
-                "Handshake refused. If the contact reinstalled or went back to "
-                "an older version, confirm with them and reset trust for them.")
-
-    def check_or_pin_pq(self, peer: str, identity_pub: bytes,
-                        mldsa_pub: Optional[bytes], pq_auth: bool) -> None:
-        """Pin a peer's ML-DSA key on its first v2 handshake; refuse a later
-        handshake under the same Ed448 identity that drops it or changes it.
-
-        Keyed by the Ed448 identity: a peer with a new identity is the ordinary
-        fingerprint change (check_or_pin) and gets a new ML-DSA pin from its
-        next v2 handshake. Only a key that signed a v2 handshake is pinned; a
-        v1 peer's key is made per handshake and pins nothing.
-        """
-        if not peer or not identity_pub:
-            raise ValueError("Peer and identity cannot be empty")
-        ident = hashlib.sha3_256(bytes(identity_pub)).hexdigest()
-        key = hashlib.sha3_256(bytes(mldsa_pub)).hexdigest() if (pq_auth and mldsa_pub) else None
-        with self._lock:
-            if self._unsaved:
-                self._save()                 # P1: a pin made but not kept yet
-            entry = self._db.get(peer) or {}
-            pin = entry.get("pq") or {}
-            same_identity = hmac.compare_digest(pin.get("identity", "").encode(), ident.encode())
-            if not pin or not same_identity:
-                if key is not None:
-                    entry = dict(entry)
-                    entry["pq"] = {"identity": ident, "mldsa": key}
-                    self._db[peer] = entry
-                    self._save()
-                return
-            if key is None:
-                raise TrustDatabase.PqIdentityRefused(peer, "pq_downgrade")
-            if not hmac.compare_digest(pin.get("mldsa", "").encode(), key.encode()):
-                raise TrustDatabase.PqIdentityRefused(peer, "pq_key_changed")
+        """Write the fingerprint pin. A v2 entry's ML-DSA pin (`pq`) is not
+        carried over: protocol v3 has no ML-DSA key to pin, and the pin was
+        itself a record of whom this account talked to under which key."""
+        self._db[peer] = {"fingerprint": fingerprint, "trusted": trusted}
 
     def accept_new_key(self, peer: str, fingerprint: str) -> None:
         """Reset trust after a changed key was checked (P1): pin [fingerprint]
-        in place of the old pin, unconfirmed, keeping the ML-DSA pin the
-        same handshake made under the new identity, so neither half is left
-        for the next handshake to fill."""
+        in place of the old pin, unconfirmed."""
         if not peer or not fingerprint:
             raise ValueError("Peer and fingerprint cannot be empty")
         with self._lock:
@@ -5634,11 +3305,11 @@ class TrustDatabase:
                     return True
                 return False
             except (KeyError, AttributeError) as e:
-                if DEBUG_MODE:
+                if _debug.FLAGS.debug:
                     print(f"[TrustDatabase] Error removing trust: {e }")
                 return False
             except Exception as e:
-                if DEBUG_MODE:
+                if _debug.FLAGS.debug:
                     print(f"[TrustDatabase] Unexpected error removing trust: {e }")
                 return False
 
@@ -5671,710 +3342,10 @@ class TrustDatabase:
                 return {}
 
 
-class TabBar:
-    """Visual tab bar at top of terminal with Termux optimization"""
-
-    def __init__(self, terminal_width: int = TERMINAL_WIDTH):
-        self.terminal_width = terminal_width
-        self.visible_start = 0
-        self.tab_data: Dict[str, dict] = {}
-
-    def calculate_tab_width(self, tab_name: str, has_unread: int, is_active: bool) -> int:
-        """Calculate width needed for a tab"""
-        width = len(tab_name) + 2
-
-        if "🔵" in tab_name or "🟢" in tab_name or "🟡" in tab_name or "🔴" in tab_name:
-            width += 2
-
-        if has_unread > 0:
-            width += len(f"({has_unread })") + 1
-
-        width += 1
-
-        return width
-
-    def render(self, panels: Dict[str, "ChatPanel"], active_panel_name: str) -> List[str]:
-        """Render tab bar - returns list of lines to print"""
-        if not panels:
-            return []
-
-        tabs = []
-        total_width = 0
-        max_tabs_width = self.terminal_width - 10
-
-        for panel_name, panel in panels.items():
-            icon = UIConstants.SECURITY_ICONS.get(panel.security_level, "")
-
-            display_name = panel_name
-            if icon:
-                display_name = f"{display_name }{icon }"
-
-            is_active = panel_name == active_panel_name
-
-            self.tab_data[panel_name] = {
-                "display_name": display_name,
-                "icon": icon,
-                "unread": panel.unread_count,
-                "active": is_active,
-                "width": self.calculate_tab_width(display_name, panel.unread_count, is_active),
-            }
-
-            tabs.append(panel_name)
-
-        total_tabs_width = sum(self.tab_data[tab]["width"] for tab in tabs)
-        need_scroll = total_tabs_width > max_tabs_width
-
-        if need_scroll:
-            try:
-                active_index = tabs.index(active_panel_name)
-            except ValueError:
-                active_index = 0
-
-            if active_index < self.visible_start:
-                self.visible_start = active_index
-            elif active_index >= self.visible_start + self._max_visible_tabs(tabs, max_tabs_width):
-                self.visible_start = active_index - 2
-
-            self.visible_start = max(0, min(self.visible_start, len(tabs) - 1))
-
-            visible_tabs = []
-            current_width = 0
-            max_visible = self._max_visible_tabs(tabs, max_tabs_width)
-
-            for i in range(self.visible_start, min(len(tabs), self.visible_start + max_visible)):
-                tab_name = tabs[i]
-                tab_info = self.tab_data[tab_name]
-
-                if current_width + tab_info["width"] > max_tabs_width - 6:
-                    break
-
-                visible_tabs.append(tab_name)
-                current_width += tab_info["width"]
-
-            if self.visible_start > 0:
-                visible_tabs.insert(0, "<<")
-            if self.visible_start + len(visible_tabs) < len(tabs):
-                visible_tabs.append(">>")
-        else:
-            visible_tabs = tabs
-            self.visible_start = 0
-
-        tab_strings = []
-        for tab_name in visible_tabs:
-            if tab_name == "<<":
-                tab_strings.append("◀")
-                continue
-            elif tab_name == ">>":
-                tab_strings.append("▶")
-                continue
-
-            tab_info = self.tab_data[tab_name]
-            display_name = tab_info["display_name"]
-            unread = tab_info["unread"]
-            is_active = tab_info["active"]
-
-            if unread > 0:
-                tab_display = f"{display_name }({unread })"
-            else:
-                tab_display = display_name
-
-            if is_active:
-                tab_str = f"{colorize ('['+tab_display +']','bg_green')}"
-            elif unread > 0:
-
-                _hl = "magenta" if not tab_name.startswith("#") else "cyan"
-                tab_str = colorize(f"[{tab_display }]", _hl)
-            else:
-                tab_str = f"[{tab_display }]"
-
-            tab_strings.append(tab_str)
-
-        tab_line = " | ".join(tab_strings)
-        if len(tab_line) > self.terminal_width - 2:
-            tab_line = tab_line[: self.terminal_width - 4] + "…"
-        return [tab_line]
-
-    def _max_visible_tabs(self, tabs: List[str], max_width: int) -> int:
-        """Calculate maximum number of visible tabs"""
-        avg_width = 12
-        return max(1, max_width // avg_width)
-
-
-class Pager:
-    """Non-destructive inline pager - never clears the screen.
-
-    Prints paginated content inline in the terminal scrollback, so chat
-    history above is preserved.  On quit, any messages that arrived while
-    the pager was active are flushed to screen before the prompt returns.
-    """
-
-    def __init__(self, lines_per_page: int = 20):
-        self.lines_per_page = lines_per_page if not IS_TERMUX else 15
-        self.active = False
-
-    def display(self, lines: List[str], header: str = "", footer: str = "",
-                choices: Optional[List[str]] = None):
-        """Display lines with inline pager controls.
-
-        `choices` makes the page selectable: pressing 1-9 picks the matching
-        entry, closes the pager and returns it.  Returns None otherwise, so
-        callers that ignore the result behave exactly as before.
-        """
-        if not lines:
-            safe_print(colorize("  (empty)", "dim"))
-            return None
-        choices = choices or []
-        chosen = None
-
-        self.active = True
-        total_pages = (len(lines) + self.lines_per_page - 1) // self.lines_per_page
-        page = 0
-
-        try:
-            while self.active:
-                start = page * self.lines_per_page
-                end = min(start + self.lines_per_page, len(lines))
-
-                safe_print(
-                    colorize(f"── {header } ", "cyan")
-                    + colorize(f"({page +1 }/{total_pages })" if total_pages > 1 else "", "dim")
-                    + colorize(" " + "─" * 30, "cyan")
-                )
-
-                for line in lines[start:end]:
-                    # This printed the literal string "[IRC line suppressed]"
-                    # from v10.11.0 until v10.14.0, discarding the line it had
-                    # just measured and truncated.  Every pager consumer was
-                    # affected -- /names, /list and /help alike -- which is why
-                    # the channel user list looked like a suppression policy
-                    # rather than a bug.
-                    safe_print(_truncate_visible(line, TERMINAL_WIDTH))
-
-                if footer:
-                    safe_print(colorize(footer, "dim"))
-                safe_print(colorize("─" * 42, "cyan"))
-
-                if total_pages <= 1 and not choices:
-                    self.active = False
-                    break
-
-                _keys = "  [n]ext  [p]rev  [q]uit" if total_pages > 1 else "  [q]uit"
-                if choices:
-                    _keys += "   [1-%d] /otr" % len(choices)
-                safe_print(colorize(_keys, "dim"), end="  ", flush=True)
-                try:
-                    if _raw_mode_active:
-
-                        b = os.read(_stdin_fd, 1)
-                        ch = chr(b[0]).lower() if b else "q"
-                        sys.stdout.write("\n")
-                        sys.stdout.flush()
-                    else:
-                        ch = sys.stdin.readline().strip().lower()
-                except (EOFError, KeyboardInterrupt):
-                    ch = "q"
-
-                if choices and ch.isdigit() and ch != "0" and int(ch) <= len(choices):
-                    chosen = choices[int(ch) - 1]
-                    self.active = False
-                elif ch in ("n", "\r", "\n", " "):
-                    page = min(page + 1, total_pages - 1)
-                    if page >= total_pages - 1 and ch == "n":
-                        self.active = False
-                elif ch == "p":
-                    page = max(0, page - 1)
-                elif ch in ("q",):
-                    self.active = False
-        finally:
-            try:
-                import select as _sel
-
-                while True:
-                    r2, _, _ = _sel.select([_stdin_fd], [], [], 0.05)
-                    if not r2:
-                        break
-                    os.read(_stdin_fd, 64)
-            except Exception:
-                pass
-            global _input_pos
-            _input_buffer.clear()
-            _input_pos = 0
-            _flush_display_queue()
-            try:
-                _cr = getattr(__import__("builtins"), "_active_client", None)
-                if _cr and getattr(_cr, "_tui_enabled", False) and _cr._screen:
-                    _cr._screen.redraw_full()
-                elif _cr and _cr._prompt_refresh_cb:
-                    _cr._prompt_refresh_cb()
-            except Exception:
-                pass
-        return chosen
-
-
-class Screen:
-    """Region-based terminal renderer for the OTRv4+ TUI (Phase 5.5)."""
-
-    def __init__(self, client):
-        self.client = client
-        self.scroll_offset = 0
-        self.cols = TERMINAL_WIDTH if TERMINAL_WIDTH > 0 else 80
-        self.rows = TERMINAL_HEIGHT if TERMINAL_HEIGHT > 0 else 24
-
-    def _measure(self) -> None:
-        sz = shutil.get_terminal_size(fallback=(80, 24))
-        self.cols = max(20, sz.columns)
-        self.rows = max(10, sz.lines)
-        if IS_TERMUX and self.cols < 40:
-            self.cols = 80
-
-    def _sep(self) -> str:
-        if self.scroll_offset > 0:
-            tag = f" ↑ scrolled — PgDn to resume · PgUp for more "
-            pad = max(0, self.cols - len(tag))
-            left = colorize("-" * (pad // 2), "dim")
-            right = colorize("-" * (pad - pad // 2), "dim")
-            return left + colorize(tag, "yellow") + right
-        return colorize("-" * self.cols, "dim")
-
-    def _tabbar_lines(self) -> list:
-        pm = self.client.panel_manager
-        try:
-            bar = TabBar(self.cols)
-            lines = bar.render(pm.panels, pm.active_panel)
-        except Exception as exc:
-            lines = [colorize(f"[tabbar: {exc }]", "red")]
-        if isinstance(lines, str):
-            lines = [lines]
-        return lines or [""]
-
-    def _body_visual_lines(self) -> list:
-        pm = self.client.panel_manager
-        panel = pm.panels.get(pm.active_panel)
-        if panel is None:
-            return []
-        out = []
-        for entry in panel.history:
-            ts = colorize(
-                time.strftime(TIMESTAMP_FORMAT, time.localtime(entry.get("timestamp", time.time()))),
-                "dim",
-            )
-            line = f"{ts } {entry ['message']}"
-            wrapped = _word_wrap(line, self.cols)
-            out.extend(wrapped.split("\n"))
-        return out
-
-    def _input_line(self) -> str:
-        buf = _display_buffer()
-        return (_current_prompt or "") + buf
-
-    def _chrome(self, tabs):
-        return 1 + len(tabs) + 1
-
-    def _row_tab(self, tabs, i):
-        return self.rows - 1 - (len(tabs) - 1 - i)
-
-    def redraw_full(self) -> None:
-        with _print_lock:
-            self._measure()
-            tabs = self._tabbar_lines()
-            body_h = max(1, self.rows - self._chrome(tabs))
-            vlines = self._body_visual_lines()
-            if self.scroll_offset <= 0:
-                shown = vlines[-body_h:]
-            else:
-                end = max(0, len(vlines) - self.scroll_offset)
-                start = max(0, end - body_h)
-                shown = vlines[start:end]
-            if len(shown) < body_h:
-                shown = [""] * (body_h - len(shown)) + shown
-            k = "\033[K"
-            rows = [ln + k for ln in shown]
-            rows.append(self._sep() + k)
-            rows += [t + k for t in tabs]
-            rows.append(self._input_line() + k)
-            sys.stdout.write("\033[2J\033[H")
-            sys.stdout.write("\r\n".join(rows))
-            sys.stdout.flush()
-
-    def redraw_body(self) -> None:
-        with _print_lock:
-            self._measure()
-            tabs = self._tabbar_lines()
-            body_h = max(1, self.rows - self._chrome(tabs))
-            vlines = self._body_visual_lines()
-            if self.scroll_offset <= 0:
-                shown = vlines[-body_h:]
-            else:
-                end = max(0, len(vlines) - self.scroll_offset)
-                start = max(0, end - body_h)
-                shown = vlines[start:end]
-            if len(shown) < body_h:
-                shown = [""] * (body_h - len(shown)) + shown
-            out = ["\0337"]
-            for i, ln in enumerate(shown):
-                out.append(f"\033[{1 +i };1H\033[K")
-                out.append(ln)
-            _input_r = self.rows
-            _buf = _display_buffer()
-            out.append(f"\033[{_input_r };1H\033[2K")
-            out.append((_current_prompt or "") + _buf)
-            out.append("\0338")
-            out.append(f"\033[{_input_r };1H")
-            _vis = len(_ANSI_RE.sub("", (_current_prompt or "") + _buf))
-            if _vis > 0:
-                out.append(f"\033[{_vis +1 }G")
-            sys.stdout.write("".join(out))
-            sys.stdout.flush()
-
-    def redraw_tabbar(self) -> None:
-        with _print_lock:
-            self._measure()
-            tabs = self._tabbar_lines()
-            out = ["\0337"]
-            for i, t in enumerate(tabs):
-                out.append(f"\033[{self ._row_tab (tabs ,i )};1H\033[K")
-                out.append(t)
-            out.append("\0338")
-            sys.stdout.write("".join(out))
-            sys.stdout.flush()
-
-    def scroll_up(self, page: int) -> None:
-        """Scroll the active panel up by page visual lines (away from bottom)."""
-        self._measure()
-        tabs = self._tabbar_lines()
-        body_h = max(1, self.rows - self._chrome(tabs))
-        vlines = self._body_visual_lines()
-        max_offset = max(0, len(vlines) - body_h)
-        self.scroll_offset = min(self.scroll_offset + page, max_offset)
-        self.redraw_full()
-
-    def scroll_down(self, page: int) -> None:
-        """Scroll the active panel down by page visual lines (toward bottom)."""
-        self.scroll_offset = max(0, self.scroll_offset - page)
-        self.redraw_full()
-
-
-class ChatPanel:
-    """Chat panel for displaying messages.
-
-    The history is what the tab replays when you switch to it, and until
-    v10.19.0 it was unbounded and survived everything: a disconnect, a
-    reconnect, a nick change.  A tester watched a whole evening's
-    conversation reappear under a nick that had not sent any of it, with the
-    unread badge climbing system(53) -> system(105) -> system(158) as each
-    reconnect appended a fresh copy of the same connection chatter.
-
-    That is a privacy problem before it is a cosmetic one.  This client runs
-    over I2P, where the point is that a session is not linkable to the one
-    before it; carrying the previous session's messages into the next one
-    links them on the screen, in whatever the terminal has kept in its own
-    scrollback, and in any core dump taken afterwards.
-
-    So the history now has a ceiling, and it is emptied at every point where
-    one connection ends and another begins.  See
-    `OTRv4IRCClient._purge_scrollback`.
-    """
-
-    #: Hard ceiling on retained messages per panel.  Reached in a busy
-    #: channel within an hour or two; the oldest are dropped first.  A cap
-    #: is not a substitute for clearing on disconnect, it is the bound on
-    #: how much there is to clear.
-    MAX_HISTORY = 1000
-
-    def __init__(self, name: str, panel_type: str):
-        self.name = name
-        self.type = panel_type
-        self.history: List[Dict[str, Any]] = []
-        self.unread_count = 0
-        self.active = False
-        self.created = time.time()
-        self.recent_users: Set[str] = set()
-        self.secure_session = False
-        self.last_activity = time.time()
-        self.security_level = UIConstants.SecurityLevel.PLAINTEXT
-        self.smp_progress = (0, 4)
-        #: Monotonic message id.  Was `len(self.history)`, which stops being
-        #: unique the moment pruning removes an entry.
-        self._next_id = 0
-
-    def add_message(self, message: str, metadata: Optional[dict] = None) -> int:
-        """Add message to history, dropping the oldest past MAX_HISTORY.
-
-        The returned id stays monotonic across pruning: it is a message
-        identity, not an index into `history`, and `get_messages` slices the
-        list rather than looking ids up.  Handing back a reused id after a
-        prune would let a caller holding an old id address a different
-        message.
-        """
-        msg_id = self._next_id
-        self._next_id += 1
-        self.history.append(
-            {"id": msg_id, "message": message, "timestamp": time.time(), "metadata": metadata or {}}
-        )
-        if len(self.history) > self.MAX_HISTORY:
-            overflow = len(self.history) - self.MAX_HISTORY
-            for entry in self.history[:overflow]:
-                entry["message"] = ""
-                entry["metadata"] = {}
-            del self.history[:overflow]
-        self.last_activity = time.time()
-        return msg_id
-
-    def get_messages(self, start: int = 0, count: Optional[int] = None) -> List[str]:
-        """Get messages from history as strings"""
-        if not self.history:
-            return []
-
-        messages = [msg["message"] for msg in self.history]
-
-        if count is None:
-            return messages[start:]
-        else:
-            return messages[start : start + count]
-
-    def clear_unread(self):
-        """Clear unread count"""
-        self.unread_count = 0
-        self.recent_users.clear()
-
-    def mark_secure(self, level: UIConstants.SecurityLevel = UIConstants.SecurityLevel.ENCRYPTED):
-        """Mark panel as secure"""
-        self.secure_session = True
-        self.type = "secure"
-        self.security_level = level
-
-    def update_smp_progress(self, step: int, total_steps: int):
-        """Update SMP progress"""
-        self.smp_progress = (step, total_steps)
-
-    def get_progress_display(self) -> str:
-        """Get SMP progress display"""
-        step, total = self.smp_progress
-        if step == 0:
-            return ""
-        elif step == total:
-            return "✅"
-        else:
-            progress_chars = ["○", "◔", "◑", "◕", "●"]
-            progress_index = min(int((step / total) * len(progress_chars)), len(progress_chars) - 1)
-            return f"🔄 {progress_chars [progress_index ]} {step }/{total }"
-
-    def clear_history(self) -> int:
-        """Drop every retained message and return how many there were.
-
-        Each entry's text is overwritten before the list is emptied.  Be
-        precise about what that buys: a Python `str` is immutable and
-        possibly interned, so this does not scrub the characters out of the
-        process -- it drops the last reference the panel holds, which is the
-        most a pure-Python buffer can do.  The bytes stay in freed heap until
-        the allocator reuses them.  Secrets that must actually be destroyed
-        do not live here at all; they live in Rust behind `zeroize()`.  What
-        this does guarantee is that no later redraw, tab switch or reconnect
-        can put the old conversation back on the screen.
-        """
-        count = len(self.history)
-        for entry in self.history:
-            entry["message"] = ""
-            entry["metadata"] = {}
-        self.history.clear()
-        self.unread_count = 0
-        self.recent_users.clear()
-        return count
-
-
-class PanelManager:
-    """
-    Manager for chat panels - COMPLETE REPLACEMENT
-    Keeps all original methods (add_panel, switch_to_panel, panel_order, etc.)
-    and adds security-icon header rendering.
-    """
-
-    def __init__(self, client):
-        self.client = client
-        self.panels: Dict[str, ChatPanel] = {}
-        self.active_panel: Optional[str] = None
-        self.panel_order: List[str] = []
-        self.lock = threading.RLock()
-        self.auto_switch_enabled = True
-        self.tab_bar = TabBar()
-
-        self.add_panel("system", "system")
-
-    def add_panel(self, name: str, panel_type: str) -> bool:
-        """Add a new panel. Returns True if created, False if already exists."""
-        with self.lock:
-            if name not in self.panels:
-                self.panels[name] = ChatPanel(name, panel_type)
-                self.panel_order.append(name)
-                if not self.active_panel:
-                    self.active_panel = name
-                    self.panels[name].active = True
-                # Load encrypted session history for this channel/nick
-                try:
-                    cl = getattr(self.client, "channel_log", None)
-                    if cl is not None:
-                        history = cl.read_recent(name, n=50000)
-                        if history:
-                            self.panels[name].add_message("── history ─────────────────────────────")
-                            for entry in history:
-                                if "|" in entry:
-                                    ts_str, body = entry.split("|", 1)
-                                    try:
-                                        orig_ts = time.mktime(
-                                            time.strptime(ts_str, "%Y-%m-%d %H:%M:%S")
-                                        )
-                                    except Exception:
-                                        orig_ts = time.time()
-                                    self.panels[name].history.append({
-                                        "id": len(self.panels[name].history),
-                                        "message": body,
-                                        "timestamp": orig_ts,
-                                        "metadata": {},
-                                    })
-                                else:
-                                    self.panels[name].add_message(entry)
-                            self.panels[name].add_message("── live ─────────────────────────────────")
-                except Exception:
-                    pass
-                self._render_ui()
-                return True
-            return False
-
-    def get_or_create_panel(self, name: str, panel_type: str = "private") -> ChatPanel:
-        """Get existing panel or create a new one."""
-        with self.lock:
-            if name not in self.panels:
-                self.add_panel(name, panel_type)
-            return self.panels[name]
-
-    def get_panel(self, name: str) -> Optional[ChatPanel]:
-        """Get a panel by name, or None."""
-        with self.lock:
-            return self.panels.get(name)
-
-    def get_active_panel(self) -> Optional[ChatPanel]:
-        """Get the currently active panel."""
-        with self.lock:
-            if self.active_panel in self.panels:
-                return self.panels[self.active_panel]
-            return None
-
-    def switch_to_panel(self, name: str) -> bool:
-        """Switch the active panel. Returns True on success."""
-        with self.lock:
-            if name in self.panels:
-                if self.active_panel and self.active_panel in self.panels:
-                    self.panels[self.active_panel].active = False
-                    self.panels[self.active_panel].clear_unread()
-                self.active_panel = name
-                self.panels[name].active = True
-                self.panels[name].clear_unread()
-                # Snap to bottom when switching so latest messages show
-                try:
-                    scr = getattr(self.client, "_screen", None)
-                    if scr is not None:
-                        scr.scroll_offset = 0
-                except Exception:
-                    pass
-                self._render_ui()
-                return True
-            return False
-
-    def list_panels(self) -> List[str]:
-        """Return ordered list of panel names."""
-        with self.lock:
-            return list(self.panel_order)
-
-    def add_message(self, target: str, message: str) -> None:
-        """Store message in panel buffer. Printing is done by the client's emit()."""
-        with self.lock:
-            if target not in self.panels:
-                self.add_panel(target, "private")
-            panel = self.panels[target]
-            panel.add_message(message)
-            if self.active_panel != target:
-                panel.unread_count += 1
-            try:
-                cl = getattr(self.client, "channel_log", None)
-                if cl is not None:
-                    cl.append(target, message)
-            except Exception:
-                pass
-
-    def update_panel_security(self, name: str, level: UIConstants.SecurityLevel) -> None:
-        """Update the security level for a panel and re-render."""
-        with self.lock:
-            if name not in self.panels:
-                self.add_panel(name, "private")
-            panel = self.panels[name]
-            panel.security_level = level
-            if level in (
-                UIConstants.SecurityLevel.ENCRYPTED,
-                UIConstants.SecurityLevel.FINGERPRINT,
-                UIConstants.SecurityLevel.SMP_VERIFIED,
-            ):
-                panel.mark_secure(level)
-            self._render_ui()
-
-    def update_smp_progress(self, name: str, step: int, total_steps: int) -> None:
-        """Update SMP progress bar for a panel."""
-        with self.lock:
-            if name in self.panels:
-                self.panels[name].update_smp_progress(step, total_steps)
-                self._render_ui()
-
-    def clear_panel_history(self, panel_name: str) -> None:
-        """Clear message history for one panel."""
-        with self.lock:
-            if panel_name in self.panels:
-                self.panels[panel_name].clear_history()
-                self._render_ui()
-
-    def clear_all_histories(self) -> None:
-        """Clear message history for all panels."""
-        with self.lock:
-            for panel in self.panels.values():
-                panel.clear_history()
-            self._render_ui()
-
-    def render_panel_header(self, panel: ChatPanel) -> str:
-        """Build header string: [icon] name [SECURITY_NAME]"""
-        level = getattr(panel, "security_level", UIConstants.SecurityLevel.PLAINTEXT)
-        icon = UIConstants.SECURITY_ICONS.get(level, "")
-        name = colorize(panel.name, "cyan")
-        sec_name = UIConstants.SECURITY_NAMES.get(level, "PLAINTEXT")
-
-        color_map = {
-            UIConstants.SecurityLevel.PLAINTEXT: "bold_red",
-            UIConstants.SecurityLevel.ENCRYPTED: "bold_yellow",
-            UIConstants.SecurityLevel.FINGERPRINT: "bold_green",
-            UIConstants.SecurityLevel.SMP_VERIFIED: "blue",
-        }
-        sec_color = color_map.get(level, "white")
-        sec_text = colorize(f"[{sec_name }]", sec_color)
-
-        if panel.type in ("private", "secure"):
-            return f"{icon } {name } {sec_text }"
-        return name
-
-    def _render_ui(self) -> None:
-        """Refresh the input prompt, rate-limited to once per 250 ms.
-
-        Called by update_panel_security() and update_smp_progress().
-        The 250 ms gate coalesces rapid back-to-back state changes (e.g. the
-        4 SMP steps arriving in quick succession) into a single prompt redraw
-        so the user never sees a burst of prompt replacements while typing.
-        """
-        now = time.time()
-        if now - getattr(self, "_last_render_ts", 0) < 0.25:
-            return
-        self._last_render_ts = now
-        try:
-            cb = getattr(self.client, "_prompt_refresh_cb", None)
-            if cb is not None:
-                cb()
-        except Exception:
-            pass
+# The full-screen UI (tabs, panels, pager) is otrv4plus_panels.
+import otrv4plus_panels as _panels  # noqa: E402,F401  (tests patch the pager through it)
+from otrv4plus_panels import (  # noqa: E402,F401  (re-exported for callers)
+    ChatPanel, Pager, PanelManager, Screen, TabBar)
 
 
 class MessageRouter:
@@ -6486,14 +3457,8 @@ class EnhancedOTRSession(SessionSmpMixin):
         self.root_key: Optional[SecureMemory] = None
         self.remote_long_term_pub: Optional[bytes] = None
         self._remote_long_term_pub_bytes: Optional[bytes] = None
-        self._dake_chain_key_send: Optional[bytes] = None
-        self._dake_chain_key_recv: Optional[bytes] = None
-        self._dake_brace_key: Optional[bytes] = None
 
         self._dake_output = None
-
-        self.pending_messages: List[str] = []
-        self.received_messages: List[bytes] = []
 
         self.created = time.time()
         self.last_activity = time.time()
@@ -6580,7 +3545,6 @@ class EnhancedOTRSession(SessionSmpMixin):
             if new_state == SessionState.ENCRYPTED:
                 self.security_level = UIConstants.SecurityLevel.ENCRYPTED
                 self.tracer.trace(self.peer, "SECURITY", "PLAINTEXT", "ENCRYPTED", "DAKE completed")
-                self._process_queued_messages()
 
             elif new_state == SessionState.FAILED:
                 self.tracer.trace(self.peer, "ERROR", old_state.name, "FAILED", reason)
@@ -6650,19 +3614,14 @@ class EnhancedOTRSession(SessionSmpMixin):
             self._release_lock()
 
     def _initialize_ratchet(self):
-        """Initialize double ratchet after DAKE completion.
+        """Initialize the double ratchet after DAKE completion.
 
-        Prefers the chain keys derived by the DAKE engine (self._dake_chain_key_send /
-        self._dake_chain_key_recv) because they are keyed with the full DH material.
-        Falls back to deriving from the root key via _initialize_chains() when those
-        are not available - both paths produce symmetric keys, but they differ in KDF
-        inputs so mixing them between the two peers would break decryption.
-
-        Phase 4 (v10.6.3+): when self._dake_output is set (DakeOutput from Rust),
-        the ratchet is constructed via RustBackedDoubleRatchet.from_dake_output(),
-        which moves session keys directly from Rust DakeOutput → RustDoubleRatchet
-        without ever materialising them as Python bytes.  This closes audit
-        findings C2 and C3 (Critical Exposure Window) fully.
+        Only from the DAKE's `_dake_output` (a Rust DakeOutput): the ratchet
+        is built by RustBackedDoubleRatchet.from_dake_output(), which moves
+        the session keys from the DakeOutput into the RustDoubleRatchet
+        without materialising them as Python bytes (audit C2, C3). There is
+        no other source; without one this raises, and the manager's
+        `_establish_session` fails the handshake.
         """
         if not self._acquire_lock():
             raise RuntimeError("Failed to acquire lock for ratchet initialization")
@@ -6724,62 +3683,6 @@ class EnhancedOTRSession(SessionSmpMixin):
         theirs = getattr(getattr(engine, "remote_profile", None), "versions", None) or ()
         v2 = OTRConstants.PQ_RATCHET_VERSION
         return v2 in mine and v2 in theirs
-
-    def queue_outgoing_message(self, message: str):
-        """Queue outgoing message for later encryption"""
-        if not self._acquire_lock():
-            raise RuntimeError("Failed to acquire lock for queueing")
-
-        try:
-            if self.session_state == SessionState.ENCRYPTED:
-                return self.encrypt_message(message)
-
-            elif self.session_state == SessionState.DAKE_IN_PROGRESS:
-                self.pending_messages.append(message)
-                self.tracer.trace(
-                    self.peer,
-                    "QUEUE",
-                    "OUTGOING",
-                    str(len(self.pending_messages)),
-                    f"message queued (DAKE in progress)",
-                )
-                return None
-
-            elif self.session_state == SessionState.PLAINTEXT:
-                raise StateMachineError("Cannot send message: OTR not established")
-
-            else:
-                raise StateMachineError(
-                    f"Cannot send message in state: {self .session_state .name }"
-                )
-        finally:
-            self._release_lock()
-
-    def _process_queued_messages(self):
-        """Process any queued messages after encryption is ready"""
-        if not self._acquire_lock():
-            return
-
-        try:
-            if not self.pending_messages:
-                return
-
-            self.tracer.trace(
-                self.peer,
-                "QUEUE",
-                "PROCESSING",
-                str(len(self.pending_messages)),
-                "processing queued messages",
-            )
-
-            for msg in self.pending_messages:
-                self.tracer.trace(
-                    self.peer, "QUEUE", "QUEUED", "PROCESSED", f"message: {msg [:50 ]}..."
-                )
-
-            self.pending_messages.clear()
-        finally:
-            self._release_lock()
 
     def encrypt_message(self, plaintext: str) -> Optional[str]:
         """Encrypt plaintext using the full OTRv4DataMessage wire format (spec §4.4.3)."""
@@ -7159,16 +4062,6 @@ class EnhancedOTRSession(SessionSmpMixin):
             except Exception as e:
                 self.tracer.trace(self.peer, "ERROR", "TLV", f"0x{tlv .type :04x}", str(e)[:80])
 
-    def send_disconnect(self) -> Optional[str]:
-        """End the session gracefully: the closing message(s) of
-        close_with_revelation, the last carrying DISCONNECTED (L1). Returns
-        the first; any further ones wait in `final_revelation`."""
-        out = self.close_with_revelation(announce=True)
-        if not out:
-            return None
-        self.final_revelation.remove(out[0])
-        return out[0]
-
     def start_dake(self) -> Optional[str]:
         """Start DAKE as initiator (opportunistic)"""
         if not self._acquire_lock():
@@ -7258,9 +4151,6 @@ class EnhancedOTRSession(SessionSmpMixin):
 
             self.auto_smp_secret = False
 
-            self.pending_messages.clear()
-            self.received_messages.clear()
-
         except Exception as e:
             self.tracer.trace(self.peer, "ERROR", "CLEANUP", "FAILED", str(e))
 
@@ -7310,7 +4200,6 @@ class EnhancedOTRSession(SessionSmpMixin):
                 "session_id": self.session_id.hex()[:16] if self.session_id else None,
                 "created": time.ctime(self.created),
                 "last_activity": time.ctime(self.last_activity),
-                "queued_messages": len(self.pending_messages),
                 "has_ratchet": self.ratchet is not None,
                 "has_smp": self.rust_smp is not None,
                 "is_encrypted": self.session_state == SessionState.ENCRYPTED,
@@ -7346,43 +4235,63 @@ class EnhancedOTRSession(SessionSmpMixin):
             pass
 
 
-def _ephemeral_mldsa_identity() -> Optional["MLDSA87Auth"]:
-    """One ML-DSA key for an ephemeral identity's lifetime, like its Ed448
-    key: per process, not per handshake, so a peer's pin holds for the run."""
-    if not MLDSA87_AVAILABLE:
-        return None
-    try:
-        return MLDSA87Auth()
-    except Exception:
-        return None
-
-
-def _note_pq_refusal(manager, peer: str, code: str, detail: str) -> bool:
-    manager.__dict__.setdefault("pq_refusals", {})[peer] = code
+def _note_refusal(manager, peer: str, code: str, detail: str) -> bool:
+    manager.__dict__.setdefault("refusals", {})[peer] = code
     tracer = getattr(manager, "tracer", None)
     if tracer is not None:
-        tracer.trace(peer, "ERROR", "DAKE", "PQ_REFUSED", f"{code }: {detail }")
+        tracer.trace(peer, "ERROR", "DAKE", "REFUSED", f"{code }: {detail }")
     return True
 
 
 def _refuse_old_protocol(manager, peer: str, dake) -> bool:
-    """Refuse a peer whose signed profile lacks either v2 capability.
+    """Refuse a peer whose signed profile lacks the v2 ratchet or the v3
+    deniable handshake (a v2 build, which signs with ML-DSA-87).
 
     Checked by the responder on DAKE1, before it answers, and by the initiator
     on DAKE2, before anything is encrypted. The profile is signed and in the
-    transcript, so what it lists is what the peer runs.
+    transcript, so what it lists is what the peer runs. True means refused:
+    the caller abandons the handshake, and the code is kept for
+    `take_refusal` so the app can say why.
     """
     config = getattr(manager, "config", None)
-    if not getattr(config, "require_pq_v2", True):
+    if not getattr(config, "require_current_protocol", True):
         return False
     versions = getattr(getattr(dake, "remote_profile", None), "versions", None) or ()
-    needed = (OTRConstants.PQ_RATCHET_VERSION, OTRConstants.PQ_AUTH_VERSION)
+    needed = (OTRConstants.PQ_RATCHET_VERSION, OTRConstants.DENIABLE_VERSION)
     if all(v in versions for v in needed):
         return False
-    return _note_pq_refusal(
-        manager, peer, "pq_v2_required",
+    return _note_refusal(
+        manager, peer, "old_protocol",
         f"peer lists versions {list (versions )}; this build requires "
-        f"{[hex (v ) for v in needed ]} (A1, A2 fixed). Connection refused.")
+        f"{[hex (v ) for v in needed ]} (protocol v3). Connection refused.")
+
+
+def _note_old_protocol_shape(manager, peer: str, wire: str) -> bool:
+    """A DAKE1 or DAKE2 the Rust core refused: if the profile in it lists
+    v2's 0x51 and not DENIABLE_VERSION, say why (`old_protocol`).
+
+    A v2 build sends an ML-DSA-87 key (DAKE1) or key and signature (DAKE2)
+    after the profile, which v3 refuses by length before reading anything
+    else, so `_refuse_old_protocol` never sees it. ADVISORY ONLY: the message
+    is refused either way, and the versions read here are not authenticated;
+    this decides nothing, it lets the app name the likely reason -- a contact
+    still on a build before v3. Returns whether it noted one.
+    """
+    try:
+        raw = _safe_b64decode(wire[7:].strip()) if wire.startswith("?OTRv4 ") else b""
+    except Exception:
+        return False
+    types = (OTRConstants.MESSAGE_TYPE_DAKE1, OTRConstants.MESSAGE_TYPE_DAKE2)
+    off = 1 + 56 + 1568          # type | X448 | ML-KEM key or ciphertext
+    if len(raw) < off + 2 or raw[0] not in types:
+        return False
+    versions = raw[off + 2:off + 2 + min(raw[off + 1], 8)]
+    if 0x51 not in versions or OTRConstants.DENIABLE_VERSION in versions:
+        return False
+    return _note_refusal(
+        manager, peer, "old_protocol",
+        "refused as malformed; its profile lists v2 (0x51), not v3 (0x52). "
+        "Unauthenticated: the reason shown, not a decision.")
 
 
 def _open_trust_db(config) -> "TrustDatabase":
@@ -7406,586 +4315,15 @@ def _open_trust_db(config) -> "TrustDatabase":
     return db
 
 
-def _refuse_pq_identity(manager, peer: str, dake) -> bool:
-    """A2: the version policy, then the peer's ML-DSA pin, once its DAKE
-    message has verified.
-
-    True means refused: the caller abandons the handshake, and the code is
-    kept for `take_pq_refusal` so the app can say why.
-    """
-    if _refuse_old_protocol(manager, peer, dake):
-        return True
-    trust = getattr(manager, "trust_db", None)
-    identity = getattr(dake, "remote_identity_pub_bytes", None)
-    if trust is None or not identity:
-        return False
-    try:
-        trust.check_or_pin_pq(peer, identity, dake.verified_peer_mldsa_pub, dake.pq_auth)
-    except TrustDatabase.PqIdentityRefused as refused:
-        return _note_pq_refusal(manager, peer, refused.code, str(refused))
-    return False
-
-
-class SessionManager:
-    """Session manager - owns DAKE engines and delegates to EnhancedOTRSession."""
-
-    def __init__(self, config: Optional[OTRConfig] = None, logger: Optional[OTRLogger] = None):
-        self.config = config or OTRConfig(test_mode=True)
-        self.logger = logger or NullLogger()
-
-        self.trust_db = _open_trust_db(self.config)
-        self.smp_storage = SMPAutoRespondStorage(self.config.smp_secrets_path)
-        _remove_retired_key_storage(self.config.key_storage_path)
-
-        # Identity.  Ephemeral unless the caller explicitly asked otherwise,
-        # because ephemeral is the IRC contract and IRC must not acquire a
-        # persistent identity by inheriting a default.
-        self.identity_is_persistent = False
-        self.client_profile = self._build_client_profile()
-
-        self.lock = threading.RLock()
-
-        self.sessions: Dict[str, EnhancedOTRSession] = {}
-        self.pending_dakes: Dict[str, RustDAKEAdapter] = {}
-        self._disconnect_callbacks: list = []
-
-
-    def _acquire_lock(self, timeout: float = 5.0) -> bool:
-        """Acquire lock with timeout"""
-        try:
-            return self.lock.acquire(timeout=timeout)
-        except Exception:
-            return False
-
-    def _release_lock(self):
-        """Safely release lock"""
-        try:
-            self.lock.release()
-        except Exception:
-            pass
-
-    def _build_client_profile(self):
-        """Return the ClientProfile this manager will use.
-
-        Two behaviours, chosen by config and never by guesswork:
-
-        * ``persist_identity`` false -- a fresh Ed448 identity, as OTRv4+ has
-          always done (ROADMAP Phase 5.3g).  This is the IRC contract: a nick
-          is ephemeral, so an identity pinned to one is pinned to nothing.
-        * ``persist_identity`` true -- the same identity every run, loaded from
-          a sealed record.  This is the XMPP contract: a JID is durable, so an
-          identity that changed under it every launch made TOFU meaningless and
-          made every reconnect look like a MITM.
-
-        Failure is closed.  If persistence was asked for and cannot be
-        delivered this raises, rather than quietly handing back an ephemeral
-        identity -- a silent fallback would change the local fingerprint with no
-        indication, and every peer holding a pin would see the change TOFU
-        exists to report.
-        """
-        if not self.config.persist_identity:
-            profile = ClientProfile()
-            profile.mldsa_identity = _ephemeral_mldsa_identity()
-            return profile
-
-        # Imported here, not at module scope: the IRC client must never load
-        # the persistence machinery at all, and an import that only happens on
-        # the opted-in path makes that checkable rather than a promise.
-        from otrv4plus_identity import (load_or_create_identity, load_or_create_mldsa,
-                                        IdentityUnavailable)
-
-        try:
-            identity, prekey, _pub = load_or_create_identity(
-                self.config.identity_path, self.config.identity_dek_path)
-            mldsa = load_or_create_mldsa(
-                self.config.identity_path, self.config.identity_dek_path)
-        except IdentityUnavailable:
-            self._trace_identity("FAILED",
-                                 "persistent identity unavailable - failing closed")
-            raise
-
-        self.identity_is_persistent = True
-        self._trace_identity("READY", "persistent identity loaded")
-        profile = ClientProfile(identity_key=identity, prekey=prekey)
-        profile.mldsa_identity = MLDSA87Auth(handle=mldsa)
-        return profile
-
-    def _trace_identity(self, state: str, detail: str) -> None:
-        """Trace without assuming this manager has a tracer (SessionManager does not)."""
-        tracer = getattr(self, "tracer", None)
-        if tracer is not None:
-            try:
-                tracer.trace("SYSTEM", "IDENTITY", None, state, detail)
-            except Exception:
-                pass
-    def get_fingerprint(self) -> str:
-        """Get local fingerprint"""
-        return self.client_profile.get_fingerprint()
-
-    def start_session(self, peer: str) -> Optional[str]:
-        """Start a new OTR session with peer"""
-        if not self._acquire_lock():
-            return None
-
-        try:
-            if peer in self.sessions:
-                return None
-
-            dake = RustDAKEAdapter(
-                client_profile=self.client_profile, explicit_initiator=True, logger=self.logger
-            )
-
-            try:
-                dake1 = dake.generate_dake1()
-                self.pending_dakes[peer] = dake
-                return dake1
-            except Exception as e:
-                if DEBUG_MODE:
-                    print(f"Failed to start session: {e }")
-                return None
-        finally:
-            self._release_lock()
-
-    def handle_dake1(self, peer: str, dake1_msg: str) -> Optional[str]:
-        """Handle incoming DAKE1 message"""
-        if not self._acquire_lock():
-            return None
-
-        try:
-            dake = RustDAKEAdapter(
-                client_profile=self.client_profile, explicit_initiator=False, logger=self.logger
-            )
-
-            try:
-                # `peer`, not the default. Omitting it put every peer in one
-                # bucket, so the "per-peer" limit was process-wide and one
-                # sender could lock out DAKE1 from everybody else.
-                success = dake.process_dake1(dake1_msg, peer)
-                if success and _refuse_old_protocol(self, peer, dake):
-                    return None
-                if success:
-                    dake2 = dake.generate_dake2()
-                    self.pending_dakes[peer] = dake
-                    return dake2
-            except Exception as e:
-                if DEBUG_MODE:
-                    print(f"Failed to handle DAKE1: {e }")
-            return None
-        finally:
-            self._release_lock()
-
-    def handle_dake2(self, peer: str, dake2_msg: str) -> Optional[str]:
-        """Handle incoming DAKE2 message"""
-        if not self._acquire_lock():
-            return None
-
-        try:
-            if peer not in self.pending_dakes:
-                return None
-
-            dake = self.pending_dakes[peer]
-            try:
-                success = dake.process_dake2(dake2_msg)
-                if success and _refuse_pq_identity(self, peer, dake):
-                    del self.pending_dakes[peer]
-                    return None
-                if success:
-                    dake3 = dake.generate_dake3()
-
-                    session = EnhancedOTRSession(
-                        peer=peer,
-                        is_initiator=True,
-                        tracer=OTRTracer(enabled=DEBUG_MODE),
-                        logger=self.logger,
-                    )
-                    if getattr(self, "smp_notify_factory", None):
-                        session._smp_notify_cb = self.smp_notify_factory(peer)
-                    if getattr(self, "ping_refresh_cb", None):
-                        session._ping_refresh_cb = self.ping_refresh_cb
-
-                    session_keys = dake.get_session_keys()
-                    if session_keys:
-                        session.session_id = session_keys.get("session_id")
-                        session.root_key = session_keys.get("root_key")
-                        session.remote_long_term_pub = session_keys.get("peer_long_term_pub")
-
-                    session.smp_guided_prompt = getattr(
-                        self, "smp_guided_prompt", False)
-                    self.sessions[peer] = session
-                    del self.pending_dakes[peer]
-
-                    return dake3
-            except Exception as e:
-                if DEBUG_MODE:
-                    print(f"Failed to handle DAKE2: {e }")
-                del self.pending_dakes[peer]
-            return None
-        finally:
-            self._release_lock()
-
-    def handle_dake3(self, peer: str, dake3_msg: str) -> bool:
-        """Handle incoming DAKE3 message"""
-        if not self._acquire_lock():
-            return False
-
-        try:
-            if peer not in self.pending_dakes:
-                return False
-
-            dake = self.pending_dakes[peer]
-            try:
-                success = dake.process_dake3(dake3_msg)
-                if success and _refuse_pq_identity(self, peer, dake):
-                    del self.pending_dakes[peer]
-                    return False
-                if success:
-                    session = EnhancedOTRSession(
-                        peer=peer,
-                        is_initiator=False,
-                        tracer=OTRTracer(enabled=DEBUG_MODE),
-                        logger=self.logger,
-                    )
-                    if getattr(self, "smp_notify_factory", None):
-                        session._smp_notify_cb = self.smp_notify_factory(peer)
-                    if getattr(self, "ping_refresh_cb", None):
-                        session._ping_refresh_cb = self.ping_refresh_cb
-
-                    session_keys = dake.get_session_keys()
-                    if session_keys:
-                        session.session_id = session_keys.get("session_id")
-                        session.root_key = session_keys.get("root_key")
-                        session.remote_long_term_pub = session_keys.get("peer_long_term_pub")
-
-                    session.smp_guided_prompt = getattr(
-                        self, "smp_guided_prompt", False)
-                    self.sessions[peer] = session
-                    del self.pending_dakes[peer]
-                    return True
-            except Exception as e:
-                if DEBUG_MODE:
-                    print(f"Failed to handle DAKE3: {e }")
-                del self.pending_dakes[peer]
-            return False
-        finally:
-            self._release_lock()
-
-    def has_session(self, peer: str) -> bool:
-        """Check if session exists for peer"""
-        return peer in self.sessions
-
-    def get_session(self, peer: str) -> Optional[EnhancedOTRSession]:
-        """Get session for peer"""
-        return self.sessions.get(peer)
-
-    def get_security_level(self, peer: str) -> UIConstants.SecurityLevel:
-        """Get security level for session with peer. A session that is not
-        ENCRYPTED now (finished, failed, or a new handshake under way) is
-        PLAINTEXT, whatever level it reached before: nothing can be sent in
-        it (`has_encrypted_session`)."""
-        session = self.sessions.get(peer)
-        if session is None or not session.is_encrypted():
-            return UIConstants.SecurityLevel.PLAINTEXT
-        return session.security_level
-
-    def encrypt_message(self, peer: str, plaintext: str) -> Optional[str]:
-        """Encrypt message for peer"""
-        if peer not in self.sessions:
-            return None
-
-        try:
-            session = self.sessions[peer]
-            return session.encrypt_message(plaintext)
-        except Exception as e:
-            if DEBUG_MODE:
-                print(f"Encryption failed: {e }")
-            return None
-
-    def decrypt_message(self, peer: str, encrypted_msg: str) -> bytes:
-        """Decrypt message from peer.
-
-        After decrypting, the session's TLV router may have generated
-        a protocol response (SMP2, SMP3, SMP4) and stored it in
-        session._queued_smp_response.  We must drain that field and return
-        the response instead of the (empty) plaintext so the IRC client's
-        _handle_data_message receives an '?OTRv4 ...' string, detects it, and
-        calls send_otr_message.  Without this drain the SMP handshake stalls
-        after SMP1: Client B built SMP2 but it was never sent.
-        """
-        if peer not in self.sessions:
-            raise ValueError(f"No session with {peer }")
-
-        try:
-            session = self.sessions[peer]
-            plaintext = session.decrypt_message(encrypted_msg)
-
-            queued = getattr(session, "_queued_smp_response", None)
-            if queued:
-                session._queued_smp_response = None
-                return queued.encode("utf-8") if isinstance(queued, str) else queued
-
-            return plaintext
-        except Exception as e:
-            raise EncryptionError(f"Decryption failed: {e }", session=self.sessions.get(peer))
-
-    def get_session_info(self, peer: str) -> Dict[str, Any]:
-        """Get session information"""
-        if peer not in self.sessions:
-            return {}
-
-        session = self.sessions[peer]
-        return session.get_state_summary() if hasattr(session, "get_state_summary") else {}
-
-    def display_fingerprints(self, peer: str) -> str:
-        """Display fingerprints for session"""
-        if peer not in self.sessions:
-            return ""
-
-        session = self.sessions[peer]
-        local_fp = self.get_fingerprint()
-        remote_fp = session.get_fingerprint() if hasattr(session, "get_fingerprint") else ""
-
-        return f"Local: {local_fp }\nRemote: {remote_fp }"
-
-    def set_smp_secret(self, peer: str, secret: str) -> bool:
-        """Set SMP secret for auto-respond"""
-        try:
-            self.smp_storage.set_secret(peer, secret)
-            self.logger.debug("set_smp_secret: stored")
-        except Exception as e:
-            self.logger.debug("set_smp_secret: storage FAILED")
-
-        if peer in self.sessions:
-            try:
-                session = self.sessions[peer]
-                if hasattr(session, "set_smp_secret"):
-                    session.set_smp_secret(secret)
-                    self.logger.debug("set_smp_secret: session bound")
-            except Exception as e:
-                self.logger.debug("set_smp_secret: session bind FAILED")
-
-        return True
-
-    def start_smp(self, peer: str, secret: str, question: Optional[str] = None) -> Optional[str]:
-        """Start SMP verification - returns encrypted message ready to send."""
-        self.logger.debug("start_smp: called")
-
-        if peer not in self.sessions:
-            self.logger.debug("start_smp: no session")
-            return None
-
-        session = self.sessions[peer]
-
-        if hasattr(session, "start_smp"):
-            self.logger.debug("start_smp: calling session")
-            result = session.start_smp(secret, question)
-            self.logger.debug("start_smp: returned")
-            return result
-
-        self.logger.debug(f"start_smp: Session has no start_smp method")
-        return None
-
-    def process_smp_message(self, peer: str, smp_tlv: bytes) -> Optional[str]:
-        """Process SMP message and return encrypted response"""
-        if peer not in self.sessions:
-            return None
-
-        try:
-            session = self.sessions[peer]
-
-            self.smp_storage.bind_into(peer, session)
-
-            if hasattr(session, "process_smp_message"):
-                return session.process_smp_message(smp_tlv)
-
-        except Exception as e:
-            if DEBUG_MODE:
-                print("SMP message processing failed")
-
-        return None
-
-    def get_smp_status(self, peer: str) -> Dict[str, Any]:
-        """Get SMP status for session."""
-        if peer not in self.sessions:
-            self.logger.debug("get_smp_status: no session")
-            return {
-                "state": "NONE",
-                "verified": False,
-                "failed": False,
-                "progress": "0/4",
-                "is_initiator": False,
-                "can_start_smp": True,
-                "should_auto_start_smp": False,
-                "has_question": False,
-                "question": "",
-                "auto_smp_secret": self.smp_storage.has_secret(peer),
-                "auto_smp_started": False,
-                "auto_smp_completed": False,
-                "can_retry": False,
-                "retry_count": 0,
-                "expired": False,
-            }
-
-        session = self.sessions[peer]
-
-        if hasattr(session, "get_smp_status"):
-            status = session.get_smp_status()
-            if "is_initiator" not in status:
-                status["is_initiator"] = getattr(session, "is_initiator", False)
-            status["auto_smp_secret"] = self.smp_storage.has_secret(peer)
-            status["auto_smp_started"] = getattr(session, "auto_smp_started", False)
-            status["auto_smp_completed"] = getattr(session, "auto_smp_completed", False)
-            status["should_auto_start_smp"] = False
-            status["can_start_smp"] = status.get(
-                "can_start_smp",
-                session.can_start_smp() if hasattr(session, "can_start_smp") else False,
-            )
-
-            self.logger.debug("get_smp_status: returned")
-            return status
-
-        return {
-            "state": "NONE",
-            "verified": False,
-            "failed": False,
-            "progress": "0/4",
-            "is_initiator": getattr(session, "is_initiator", False),
-            "can_start_smp": hasattr(session, "can_start_smp") and session.can_start_smp(),
-            "should_auto_start_smp": False,
-            "has_question": False,
-            "question": "",
-            "auto_smp_secret": self.smp_storage.has_secret(peer),
-            "auto_smp_started": False,
-            "auto_smp_completed": False,
-            "can_retry": False,
-            "retry_count": 0,
-            "expired": False,
-        }
-
-    def get_smp_progress(self, peer: str) -> Tuple[int, int]:
-        """Get SMP progress"""
-        if peer not in self.sessions:
-            return (0, 4)
-
-        session = self.sessions[peer]
-        if hasattr(session, "get_smp_progress"):
-            return session.get_smp_progress()
-        return (0, 4)
-
-    def get_smp_question(self, peer: str) -> str:
-        """Get SMP question if any"""
-        if peer not in self.sessions:
-            return ""
-
-        session = self.sessions[peer]
-        if hasattr(session, "get_smp_question"):
-            return session.get_smp_question()
-        return ""
-
-    def is_smp_verified(self, peer: str) -> bool:
-        """Check if SMP is verified"""
-        if peer not in self.sessions:
-            return False
-
-        session = self.sessions[peer]
-        if hasattr(session, "is_smp_verified"):
-            return session.is_smp_verified()
-        status = self.get_smp_status(peer)
-        return status.get("verified", False)
-
-    def abort_smp(self, peer: str) -> bool:
-        """Abort SMP for a peer"""
-        if peer not in self.sessions:
-            return False
-
-        session = self.sessions[peer]
-        if hasattr(session, "abort_smp"):
-            return session.abort_smp()
-        return False
-
-    def process_auto_smp(self, peer: str, smp_tlv: bytes) -> Optional[str]:
-        """Process SMP message with auto-respond"""
-        if peer not in self.sessions:
-            return None
-
-        try:
-            session = self.sessions[peer]
-            if hasattr(session, "process_auto_smp_response"):
-                return session.process_auto_smp_response(smp_tlv)
-        except Exception as e:
-            if DEBUG_MODE:
-                print("Auto-SMP processing failed")
-        return None
-
-    def check_and_start_auto_smp(self, peer: str) -> Optional[str]:
-        """Check and start auto-SMP if configured and appropriate"""
-        return None
-
-    def end_session(self, peer: str):
-        """End session with peer - sends TLV_TYPE_DISCONNECTED per OTRv4 spec §3.6"""
-        if not self._acquire_lock():
-            return
-
-        try:
-            if peer in self.sessions:
-                session = self.sessions[peer]
-                try:
-                    if hasattr(session, "send_disconnect"):
-                        encrypted = session.send_disconnect()
-                        if encrypted:
-                            self._disconnect_callbacks.append((peer, encrypted))
-                except Exception:
-                    pass
-                session.terminate("session ended")
-                del self.sessions[peer]
-                self.logger.debug("end_session: ended")
-        finally:
-            self._release_lock()
-
-    def zeroize_all(self):
-        """Zeroize all sessions"""
-        if not self._acquire_lock():
-            return
-
-        try:
-            for peer, session in list(self.sessions.items()):
-                try:
-                    session.terminate("zeroize all")
-                except Exception:
-                    pass
-            self.sessions.clear()
-            self.pending_dakes.clear()
-            self.logger.debug("zeroize_all: All sessions zeroized")
-        finally:
-            self._release_lock()
-
-    def get_peer_fingerprint(self, peer: str) -> Optional[str]:
-        """Get peer's fingerprint"""
-        if peer not in self.sessions:
-            return None
-        return self.sessions[peer].get_fingerprint()
-
-    def is_peer_trusted(self, peer: str) -> bool:
-        """Check if peer is trusted"""
-        fingerprint = self.get_peer_fingerprint(peer)
-        if not fingerprint:
-            return False
-        return self.trust_db.is_trusted(peer, fingerprint)
-
-    def trust_fingerprint(self, peer: str, fingerprint: str) -> bool:
-        """Trust a fingerprint"""
-        return self.trust_db.add_trust(peer, fingerprint)
-
-
 class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
     """Session manager with opportunistic DAKE and secure key storage."""
 
-    # The refusal checks the DAKE handlers (otrv4plus_manager_dake.py) call.
-    # Kept here, beside the trust database they consult.
+    # The version checks the DAKE handlers (otrv4plus_manager_dake.py) call.
     def _refused_old_protocol(self, peer: str, dake) -> bool:
         return _refuse_old_protocol(self, peer, dake)
 
-    def _refused_pq_identity(self, peer: str, dake) -> bool:
-        return _refuse_pq_identity(self, peer, dake)
+    def _note_old_protocol_shape(self, peer: str, wire: str) -> bool:
+        return _note_old_protocol_shape(self, peer, wire)
 
     def __init__(
         self,
@@ -8048,20 +4386,15 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         exists to report.
         """
         if not self.config.persist_identity:
-            profile = ClientProfile()
-            profile.mldsa_identity = _ephemeral_mldsa_identity()
-            return profile
+            return ClientProfile()
 
         # Imported here, not at module scope: the IRC client must never load
         # the persistence machinery at all, and an import that only happens on
         # the opted-in path makes that checkable rather than a promise.
-        from otrv4plus_identity import (load_or_create_identity, load_or_create_mldsa,
-                                        IdentityUnavailable)
+        from otrv4plus_identity import load_or_create_identity, IdentityUnavailable
 
         try:
             identity, prekey, _pub = load_or_create_identity(
-                self.config.identity_path, self.config.identity_dek_path)
-            mldsa = load_or_create_mldsa(
                 self.config.identity_path, self.config.identity_dek_path)
         except IdentityUnavailable:
             self._trace_identity("FAILED",
@@ -8070,12 +4403,10 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
 
         self.identity_is_persistent = True
         self._trace_identity("READY", "persistent identity loaded")
-        profile = ClientProfile(identity_key=identity, prekey=prekey)
-        profile.mldsa_identity = MLDSA87Auth(handle=mldsa)
-        return profile
+        return ClientProfile(identity_key=identity, prekey=prekey)
 
     def _trace_identity(self, state: str, detail: str) -> None:
-        """Trace without assuming this manager has a tracer (SessionManager does not)."""
+        """Trace, if this manager was given a tracer."""
         tracer = getattr(self, "tracer", None)
         if tracer is not None:
             try:
@@ -8245,33 +4576,25 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
                     dake1 = session.start_dake()
                     if dake1:
                         self._sent_dake1[peer] = dake1
-                        session.queue_outgoing_message(message)
-
-                        self.tracer.trace(
-                            peer,
-                            "QUEUE",
-                            "MESSAGE",
-                            "QUEUED",
-                            f"message queued for later encryption",
-                        )
-
+                        # The DAKE1 is what goes. The message does not, and
+                        # no copy is kept here: the caller holds its own line
+                        # until has_encrypted_session (every app's outbox).
+                        if message:
+                            self.tracer.trace(peer, "SEND", "PLAINTEXT", "NOT_SENT",
+                                              "no session yet; handshake started")
                         return dake1, True
                     else:
                         self.tracer.trace(peer, "ERROR", "DAKE", "FAILED", "could not start DAKE")
                         return None, False
                 else:
                     self.tracer.trace(
-                        peer, "ERROR", "SEND", "BLOCKED", f"plaintext session but DAKE not started"
+                        peer, "ERROR", "SEND", "BLOCKED", "plaintext session but DAKE not started"
                     )
                     return None, False
 
             elif session.session_state == SessionState.DAKE_IN_PROGRESS:
-                session.queue_outgoing_message(message)
-
-                self.tracer.trace(
-                    peer, "QUEUE", "MESSAGE", "QUEUED", f"DAKE in progress, message queued"
-                )
-
+                self.tracer.trace(peer, "SEND", "DAKE_IN_PROGRESS", "NOT_SENT",
+                                  "handshake in progress; the caller keeps the message")
                 return None, False
 
             else:
@@ -8301,7 +4624,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
                     "ERROR",
                     "RECEIVE",
                     "PLAINTEXT",
-                    f"encrypted session but received plaintext - possible downgrade attack",
+                    "encrypted session but received plaintext - possible downgrade attack",
                 )
                 return None
 
@@ -8593,8 +4916,8 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         of the three cases: a stuck handshake has no encrypted session to send
         through, and on glare we are about to answer the peer's DAKE1 as
         responder -- telling them we disconnected first is the opposite of
-        what is happening. `SessionManager.end_session` does emit one, because
-        it is the graceful-goodbye path; this is the reset path.
+        what is happening. Sign-out and quit pass [announce]: that is the
+        graceful-goodbye path; the callers below are the reset path.
 
         The trust database is untouched. A pinned fingerprint is long-term
         identity, and forgetting it here would turn every reset into a fresh
@@ -8659,7 +4982,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         """A new identity for the next account (F2, SPEC §3.1).
 
         For an engine whose identity is NOT persisted (Android, desktop: one
-        per process): the Ed448 and ML-DSA identity it would present next is
+        per process): the Ed448 identity and prekey it would present next are
         replaced by freshly generated ones -- by the same generation code as
         at start-up -- and the old handles are zeroized in Rust. Every
         session and handshake that used the old identity is ended first
@@ -8677,7 +5000,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             raise RuntimeError("a persisted identity is per account by its path")
         return self._replace_identity(self._build_client_profile, reason)
 
-    def adopt_identity(self, identity_key, prekey, mldsa, reason: str = "account changed") -> str:
+    def adopt_identity(self, identity_key, prekey, reason: str = "account changed") -> str:
         """F3: present [account]'s own stored identity from now on.
 
         The handles come from `otrv4plus_identity.AccountIdentities.load`:
@@ -8690,9 +5013,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             raise RuntimeError("a persisted identity is per account by its path")
 
         def stored():
-            profile = ClientProfile(identity_key=identity_key, prekey=prekey)
-            profile.mldsa_identity = MLDSA87Auth(handle=mldsa)
-            return profile
+            return ClientProfile(identity_key=identity_key, prekey=prekey)
         fingerprint = self._replace_identity(stored, reason)
         self.identity_is_persistent = True
         return fingerprint
@@ -8720,7 +5041,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             old = self.client_profile
             self.client_profile = build()
             self.identity_is_persistent = False
-            for name in ("identity_key", "prekey", "mldsa_identity"):
+            for name in ("identity_key", "prekey"):
                 handle = getattr(old, name, None)
                 if handle is not None and hasattr(handle, "zeroize"):
                     try:
@@ -8749,7 +5070,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             is told to zeroize before its Python reference is dropped: each
             ratchet (keys, DH handle, pending brace keypair), each SMP state
             machine and vault, each in-flight DAKE (ephemeral scalar, ML-KEM
-            key, ML-DSA key, any unconsumed `DakeOutput`), and the long-term
+            key, any unconsumed `DakeOutput`), and the long-term
             identity and prekey handles. Python garbage collection is not the
             wipe; it only frees wrappers around keys that are already zero.
           * NO RESURRECTION. `_wiped` is set FIRST, so a frame arriving while
@@ -8902,7 +5223,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
                 return False
 
             if not hmac.compare_digest(actual_fp, fingerprint):
-                self.tracer.trace(peer, "TRUST", "VERIFY", "FAILED", f"fingerprint mismatch")
+                self.tracer.trace(peer, "TRUST", "VERIFY", "FAILED", "fingerprint mismatch")
                 return False
 
             success = self.trust_db.add_trust(peer, fingerprint)
@@ -9132,416 +5453,11 @@ class EventHandler:
             self.events.clear()
 
 
-class OTRFragmentBuffer:
-    """Reassemble fragmented OTRv4 messages.
-
-    Supports both the spec-compliant pipe format (for interoperability) and the
-    legacy bracket format (for backward compatibility with older builds):
-
-        Spec:   ?OTRv4|sender_tag|receiver_tag|k|n|data.
-        Legacy: ?OTRv4 [k/n]data
-    """
-
-    _SPEC_RE = re.compile(
-        r"^\?OTRv4"
-        r"\|([0-9A-Fa-f]{8})"
-        r"\|([0-9A-Fa-f]{8})"
-        r"\|(\d{5})"
-        r"\|(\d{5})"
-        r"\|(.*?)\.?$",
-        re.DOTALL,
-    )
-
-    _LEGACY_RE = re.compile(r"^\?OTRv4\s*" r"(?:\[(\d+)/(\d+)\])?" r"(.*?)(?:\.?)$", re.DOTALL)
-
-    def __init__(self, timeout: float = UIConstants.FRAGMENT_TIMEOUT):
-
-        self._buffers: Dict[tuple, Dict] = {}
-        self._lock = threading.RLock()
-        self.timeout = timeout
-        self.max_fragments_per_sender = UIConstants.FRAGMENT_LIMIT
-        self.max_total_senders = 100
-        self.first_fragment_cb = None
-
-    def add_fragment(self, sender: str, raw: str) -> Optional[str]:
-        """Accept one raw PRIVMSG payload from `sender`.
-
-        Returns str (fully reassembled ``?OTRv4 <payload>``) when complete,
-        or None while still waiting for more fragments.
-        """
-        with self._lock:
-            now = time.monotonic()
-            self._expire(now)
-
-            msg = raw.strip()
-
-            m_spec = self._SPEC_RE.match(msg)
-            if m_spec:
-                _sender_tag, _recv_tag, k_s, n_s, chunk = m_spec.groups()
-                idx = int(k_s)
-                total = int(n_s)
-                if total < 1 or not (1 <= idx <= total):
-                    raise ValueError(f"invalid spec fragment index {idx }/{total }")
-                return self._buffer(sender, idx, total, chunk.strip(), now)
-
-            while msg.startswith("?OTRv4 ?OTRv4"):
-                msg = "?OTRv4 " + msg[len("?OTRv4 ?OTRv4 ") :]
-            if msg.startswith("?OTRv4[") and not msg.startswith("?OTRv4 ["):
-                msg = "?OTRv4 [" + msg[7:]
-            if msg.endswith("."):
-                msg = msg[:-1]
-
-            m_leg = self._LEGACY_RE.match(msg)
-            if not m_leg:
-                return raw
-
-            idx_s, total_s, chunk = m_leg.groups()
-            chunk = chunk.strip()
-
-            if idx_s is None:
-                return f"?OTRv4 {chunk }"
-
-            idx = int(idx_s)
-            total = int(total_s)
-            if total < 1 or not (1 <= idx <= total):
-                raise ValueError(f"invalid legacy fragment index {idx }/{total }")
-            return self._buffer(sender, idx, total, chunk, now)
-
-    def _buffer(self, sender: str, idx: int, total: int, chunk: str, now: float) -> Optional[str]:
-        """Insert chunk into the reassembly buffer and return full message when done.
-
-        Buffer key is ``(sender_nick, total)`` so concurrent in-flight messages
-        with different fragment counts (e.g. a 10-frag SMP1 alongside a 2-frag
-        ratchet advance) coexist without corrupting each other.
-
-        When fragment 1 of a new sequence arrives for a ``(sender, total)`` slot
-        that already contains a partial assembly, the slot is reset - this safely
-        handles the edge case of two sequential messages with the same total count.
-        """
-
-        if total > self.max_fragments_per_sender:
-            raise ValueError(
-                f"Fragment total {total } from {sender } exceeds max "
-                f"{self .max_fragments_per_sender }. Discarding."
-            )
-        _ABSOLUTE_MAX_FRAGMENTS = 1000
-        if total > _ABSOLUTE_MAX_FRAGMENTS:
-            raise ValueError(
-                f"Fragment total {total } from {sender } exceeds absolute "
-                f"maximum of {_ABSOLUTE_MAX_FRAGMENTS }. Discarding."
-            )
-
-        key = (sender, total)
-
-        if idx == 1 or key not in self._buffers:
-            self._buffers[key] = {
-                "total": total,
-                "parts": {},
-                "first_ts": now,
-                "last_ts": now,
-            }
-            if total > 1 and idx == 1 and self.first_fragment_cb is not None:
-                try:
-                    self.first_fragment_cb(sender, total, chunk)
-                except Exception:
-                    pass
-
-        state = self._buffers[key]
-
-        if len(state["parts"]) >= self.max_fragments_per_sender:
-            self._buffers.pop(key, None)
-            raise ValueError(
-                f"Fragment flood from {sender } (total={total }): exceeded "
-                f"{self .max_fragments_per_sender } in-flight fragments. Buffer evicted."
-            )
-
-        if idx not in state["parts"]:
-
-            _MAX_REASSEMBLED_BYTES = 1_048_576
-            _current_bytes = sum(len(c) for c in state["parts"].values())
-            if _current_bytes + len(chunk) > _MAX_REASSEMBLED_BYTES:
-                self._buffers.pop(key, None)
-                raise ValueError(
-                    f"Fragment payload from {sender } exceeds 1 MiB limit - discarding."
-                )
-            state["parts"][idx] = chunk
-            state["last_ts"] = now
-
-            if DEBUG_MODE:
-                _c = getattr(__import__("builtins"), "_active_client", None)
-                if _c:
-                    _c._emit("debug", "[OTRFragment] fragment received")
-                else:
-                    _emit_line(f"[OTRFragment] {idx }/{total } for {sender }")
-
-            if total > 1:
-                try:
-                    got = len(state["parts"])
-                    _rb = "█" * got + "░" * (total - got)
-                    _set_prompt(f"\x1b[36m⟳ RX {sender } [{got }/{total }] {_rb }\x1b[0m ")
-                except Exception:
-                    pass
-
-        if len(state["parts"]) == total:
-            payload_parts = []
-            for i in range(1, total + 1):
-                if i not in state["parts"]:
-                    self._buffers.pop(key, None)
-                    return None
-                payload_parts.append(state["parts"][i])
-
-            combined = "".join(payload_parts)
-            self._buffers.pop(key, None)
-
-            if DEBUG_MODE:
-                _c = getattr(__import__("builtins"), "_active_client", None)
-                if _c:
-                    _c._emit(
-                        "debug", "[OTRFragment] fragment reassembled"
-                    )
-                else:
-                    _emit_line(f"[OTRFragment] reassembled {len (combined )} chars from {sender }")
-
-            try:
-                _cr = getattr(__import__("builtins"), "_active_client", None)
-                if _cr and _cr._prompt_refresh_cb:
-                    _cr._prompt_refresh_cb()
-            except Exception:
-                pass
-            return f"?OTRv4 {combined }"
-
-        return None
-
-    def clear_sender(self, sender: str) -> None:
-        with self._lock:
-            keys = [k for k in self._buffers if k[0] == sender]
-            for k in keys:
-                self._buffers.pop(k, None)
-
-    def clear_all(self) -> None:
-        with self._lock:
-            self._buffers.clear()
-
-    def get_pending_count(self) -> int:
-        with self._lock:
-            return len(self._buffers)
-
-    def get_pending_for(self, sender: str) -> int:
-        """Return total fragment count across all in-progress assemblies for sender."""
-        with self._lock:
-            return sum(
-                len(state["parts"]) for (s, _t), state in self._buffers.items() if s == sender
-            )
-
-    def _expire(self, now: float) -> None:
-        if len(self._buffers) > self.max_total_senders:
-            oldest = sorted(self._buffers.items(), key=lambda x: x[1].get("first_ts", 0))
-            for key, _ in oldest[: len(self._buffers) - self.max_total_senders]:
-                if DEBUG_MODE:
-                    _emit_line(
-                        f"[fragment] buffer evict: too many senders, dropping {key [0 ]}/{key [1 ]}"
-                    )
-                del self._buffers[key]
-        cutoff = now - self.timeout
-        expired = [
-            k
-            for k, st in self._buffers.items()
-            if st.get("last_ts", st.get("first_ts", 0)) < cutoff
-        ]
-        for k in expired:
-            sender_nick, frag_total = k
-            state = self._buffers.pop(k, None)
-            if state is None:
-                continue
-            got = len(state.get("parts", {}))
-            if DEBUG_MODE:
-                _emit_line(
-                    f"[fragment] timeout: {sender_nick } {got }/{frag_total } frags - type /otr {sender_nick } to retry"
-                )
-
-    def cleanup_expired(self) -> int:
-        with self._lock:
-            now = time.monotonic()
-            before = len(self._buffers)
-            self._expire(now)
-            return before - len(self._buffers)
-
-
-class OTRMessageFragmenter:
-    """Fragment OTRv4 messages for IRC/I2P transmission.
-
-    Spec §4.7 fragment wire format:
-        ?OTRv4|sender_tag|receiver_tag|k|n|data.
-
-    Where:
-      sender_tag / receiver_tag  are 8-digit zero-padded hex (32-bit instance tags)
-      k                          is the 1-based fragment index, zero-padded to 5 digits
-      n                          is the total count, zero-padded to 5 digits
-      data                       is the raw base64 chunk (no ?OTRv4 prefix, no trailing dot)
-      trailing dot               is appended by this encoder
-
-    The buffer class (OTRFragmentBuffer) accepts both this format and the legacy
-    ``?OTRv4 [k/n]data`` format produced by older builds.
-    """
-
-    _SPEC_OVERHEAD = len("?OTRv4|00000000|00000000|00001|00001|.")
-    _LEGACY_PREFIX = "?OTRv4 "
-
-    @classmethod
-    def fragment(
-        cls,
-        otr_message: str,
-        max_line: int = UIConstants.OTR_FRAGMENT_SIZE,
-        sender_tag: int = 0,
-        receiver_tag: int = 0,
-    ) -> List[str]:
-        """Fragment an OTRv4 message for IRC/I2P transmission.
-
-        Unfragmented (fits in max_line): returned as-is (``?OTRv4 <base64>``).
-        Fragmented: emits spec-compliant ``?OTRv4|stag|rtag|k|n|data.`` lines.
-
-        NOT anti-fingerprinting.  This docstring used to claim that every
-        multi-fragment message was padded to a uniform fragment count so an
-        observer could not tell DAKE1 from DAKE3 by counting IRC lines.  No
-        such padding is implemented here, and no MIN_FRAGMENTS constant
-        exists anywhere in the file -- the claim described an intention, and
-        a reader checking whether the traffic pattern is protected would have
-        found the answer and been wrong.
-
-        The fragment count is therefore a reliable signal of which protocol
-        message is in flight, to anyone who can see the lines: the IRC server
-        always, and on I2P nobody else.  Fixing it means padding every
-        message to the largest (48 fragments for SMP2/SMP3), which would cost
-        more time than the whole pacing change in v10.25.0 saves.  Recorded
-        as a known limitation rather than silently implied to be solved.
-        """
-        if not otr_message.startswith(cls._LEGACY_PREFIX):
-            return [otr_message]
-
-        payload = otr_message[len(cls._LEGACY_PREFIX) :]
-        if payload.endswith("."):
-            payload = payload[:-1]
-
-        if not payload:
-            return [otr_message]
-
-        if len(otr_message) <= max_line:
-            return [otr_message]
-
-        stag_hex = f"{sender_tag :08X}"
-        rtag_hex = f"{receiver_tag :08X}"
-        overhead = len(f"?OTRv4|{stag_hex }|{rtag_hex }|00001|00001|.")
-
-        chunk_size = max_line - overhead
-        if chunk_size < 4:
-            chunk_size = 4
-
-        chunk_size = (chunk_size // 4) * 4
-        if chunk_size < 4:
-            chunk_size = 4
-
-        total = math.ceil(len(payload) / chunk_size)
-
-        fragments: List[str] = []
-        for i in range(total):
-            start = i * chunk_size
-            end = min(start + chunk_size, len(payload))
-            chunk = payload[start:end]
-            k_str = f"{i +1 :05d}"
-            n_str = f"{total :05d}"
-            frag = f"?OTRv4|{stag_hex }|{rtag_hex }|{k_str }|{n_str }|{chunk }."
-            fragments.append(frag)
-
-        if DEBUG_MODE:
-            _c = getattr(__import__("builtins"), "_active_client", None)
-            _msg = f"[OTRMessageFragmenter] {len (fragments )} frags from {len (payload )} chars"
-            if _c:
-                _c._emit("debug", _msg)
-            else:
-                _emit_line(_msg)
-
-        return fragments
-
-    @staticmethod
-    def fragment_otr_message(
-        otr_message: str, fragment_size: int = UIConstants.OTR_FRAGMENT_SIZE
-    ) -> List[str]:
-        return OTRMessageFragmenter.fragment(otr_message, fragment_size)
-
-
-class DebugPanel(ChatPanel):
-    """Enhanced panel for debugging with detailed OTR/SMP logging"""
-
-    def __init__(self, name: str):
-        super().__init__(name, "debug")
-        self.debug_level = "FULL"
-        self.categories = {
-            "OTR": True,
-            "SMP": True,
-            "DAKE": True,
-            "RATCHET": True,
-            "NETWORK": True,
-            "SECURITY": True,
-            "TRUST": True,
-            "FINGERPRINT": True,
-            "UI": True,
-        }
-        self.max_debug_lines = 50000
-
-    def log(self, category: str, message: str, data: Optional[dict] = None):
-        """Log debug message with category"""
-        if not self.categories.get(category, False):
-            return
-
-        # `%f` is a datetime directive, not a strftime one: time.strftime
-        # left it verbatim, so [:-3] was trimming "%f" off and every debug
-        # line read "12:34:56." with nothing after the dot.
-        import datetime as _dt_module
-        timestamp = _dt_module.datetime.now().strftime(TIMESTAMP_FORMAT + ".%f")[:-3]
-        colored_cat = colorize(category, "magenta")
-        msg = f"[{timestamp }] [{colored_cat }] {message }"
-
-        if data:
-            data_str = json.dumps(data, default=str)[:200]
-            if len(json.dumps(data, default=str)) > 200:
-                data_str += "..."
-            msg += f" | {data_str }"
-
-        self.add_message(msg)
-
-        if len(self.history) > self.max_debug_lines:
-            self.history = self.history[-self.max_debug_lines :]
-
-    def set_category(self, category: str, enabled: bool):
-        """Enable/disable debug category"""
-        self.categories[category] = enabled
-
-    def toggle_category(self, category: str):
-        """Toggle debug category"""
-        self.categories[category] = not self.categories.get(category, False)
-        return self.categories[category]
-
-
-class DebugLogger:
-    """Centralized debug logger for all components"""
-
-    def __init__(self, debug_panel: Optional[DebugPanel] = None):
-        self.debug_panel = debug_panel
-        self.enabled = DEBUG_MODE
-
-    def log(self, component: str, method: str, message: str, data: Optional[dict] = None):
-        """Log debug message from any component"""
-        if not self.enabled:
-            return
-
-        full_message = f"{component }.{method }: {message }"
-
-        if self.debug_panel:
-            self.debug_panel.log(component, full_message, data)
-        else:
-            print(f"[DEBUG] [{component }] {full_message }")
-            if data:
-                print(f"  Data: {data }")
+# The IRC fragment format is otrv4plus_irc_fragment; the debug panel and
+# logger are with the rest of the full-screen UI in otrv4plus_panels.
+from otrv4plus_irc_fragment import (  # noqa: E402,F401  (re-exported)
+    OTRFragmentBuffer, OTRMessageFragmenter)
+from otrv4plus_panels import DebugLogger, DebugPanel  # noqa: E402,F401
 
 
 if __name__ == "__main__":

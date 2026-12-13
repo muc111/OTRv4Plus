@@ -39,7 +39,7 @@ def _pair(monkeypatch, alice_versions=None, bob_versions=None, rekey=3):
     a, b = E._manager(), E._manager()
     if alice_versions is not None or bob_versions is not None:
         # v1 interop needs the policy off: by default an old peer is refused.
-        a.config.require_pq_v2 = b.config.require_pq_v2 = False
+        a.config.require_current_protocol = b.config.require_current_protocol = False
     if alice_versions is not None:
         a.client_profile.versions = alice_versions
     if bob_versions is not None:
@@ -62,7 +62,7 @@ def test_this_build_advertises_v2_in_its_signed_profile():
     p = otr.ClientProfile()
     assert p.versions == [otr.OTRConstants.PROTOCOL_VERSION,
                           otr.OTRConstants.PQ_RATCHET_VERSION,
-                          otr.OTRConstants.PQ_AUTH_VERSION]
+                          otr.OTRConstants.DENIABLE_VERSION]
     back = otr.ClientProfile.decode(p.encode())
     assert otr.OTRConstants.PQ_RATCHET_VERSION in back.versions
 

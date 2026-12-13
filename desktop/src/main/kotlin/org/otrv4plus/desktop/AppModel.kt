@@ -489,6 +489,29 @@ class AppModel(
         }
     }
 
+    /** See [ChatState.canRetry]. */
+    fun canRetry(m: Message): Boolean = chat.canRetry(m)
+
+    /** See [ChatState.isServerConversation]. */
+    fun isServerConversation(jid: String): Boolean = chat.isServerConversation(jid)
+
+    /** Send a message that did not go, again: only when the person clicks Retry. */
+    fun retry(m: Message) {
+        val message = chat.beginRetry(m) ?: return
+        changed()
+        ui.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (message.replyTo.isNotEmpty())
+                        core.sendReply(message.conversationId, message.body, message.wireId, message.replyTo)
+                    else core.sendUserText(message.conversationId, message.body, message.wireId)
+                }.getOrDefault(SendOutcome.FAILED)
+            }
+            chat.completeSend(message, outcome)
+            changed()
+        }
+    }
+
     fun send(jid: String) {
         editing?.let { target ->
             if (target.conversationId == ChatState.bare(jid)) {
@@ -1256,9 +1279,6 @@ class AppModel(
     // -- secure groups: verification and calls (the gates are the engine's) ---
 
     var groupMembers by mutableStateOf<Map<String, List<GroupMember>>>(emptyMap())
-    /** room -> who our earlier keys there wait for (F4). */
-    var groupKeysWaiting by mutableStateOf<Map<String, List<String>>>(emptyMap())
-        private set
 
     fun groupVerify(room: String): GroupVerifyState = chat.groupVerifyState(room)
     fun groupCall(room: String): GroupCallState = chat.groupCallState(room)
@@ -1267,10 +1287,8 @@ class AppModel(
         val (verify, call, members) = withContext(Dispatchers.IO) {
             Triple(core.groupVerifyState(room), core.groupCallState(room), core.groupMembers(room).second)
         }
-        val waiting = withContext(Dispatchers.IO) { core.groupKeysWaiting(room) }
         chat.noteGroupState(room, verify, call)
         groupMembers = groupMembers + (room to members)
-        groupKeysWaiting = groupKeysWaiting + (room to waiting)
     }
 
     fun refreshGroupNow(room: String) { ui.launch { refreshGroup(room); changed() } }
@@ -1289,15 +1307,6 @@ class AppModel(
     fun removeFailedGroupMembers(room: String) =
         groupAction("Remove who failed") { core.removeFailedGroupMembers(room) }
     fun leaveSecureGroup(room: String) = groupAction("Leave") { core.leaveSecureGroup(room) }
-    /** F4: a new signing key here, and our earlier ones published. */
-    fun makeGroupDeniable(room: String) {
-        ui.launch {
-            val r = withContext(Dispatchers.IO) { core.makeGroupDeniable(room) }
-            chat.note(org.otrv4plus.android.crypto.GroupDeniable.apply(r.ok, r.code, chat, room))
-            if (chat.isSecureRoom(room)) refreshGroup(room)
-            changed()
-        }
-    }
     fun deleteSecureGroup(room: String) = groupAction("Delete") { core.deleteSecureGroup(room) }
 
     /**

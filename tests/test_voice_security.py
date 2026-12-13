@@ -137,9 +137,10 @@ class TestInitialKeyEstablishment(unittest.TestCase):
         self.assertEqual(bytes(C.mlkem1024_decaps(bytes(ct), bytes(dk))), bytes(ss))
 
     def test_kem_encaps_returns_ciphertext_first(self):
-        # The Rust wrapper inverts pqcrypto's (ss, ct) to (ct, ss).  Getting
-        # this backwards silently desynchronises the key agreement, so the
-        # order is pinned by length rather than by trusting the docstring.
+        # The core returns (ct, ss); the former PQClean binding gave (ss, ct).
+        # Getting this backwards silently desynchronises the key agreement,
+        # so the order is pinned by length rather than by trusting the
+        # docstring.
         import otrv4_core as C
         ek, _ = C.mlkem1024_keygen()
         first, second = C.mlkem1024_encaps(bytes(ek))
@@ -148,7 +149,7 @@ class TestInitialKeyEstablishment(unittest.TestCase):
 
     def test_the_voice_capability_is_the_rust_core_only(self):
         kem = V.kem_provider()
-        self.assertEqual(kem.name, "otrv4_core/pqcrypto-mlkem")
+        self.assertEqual(kem.name, "otrv4_core/ml-kem")
         for gone in ("keygen", "encaps", "decaps"):
             self.assertFalse(hasattr(kem, gone),
                              "the provider hands out raw KEM keys again")
@@ -833,6 +834,36 @@ class TestRekey(unittest.TestCase):
         self.assertEqual(old_rx.open(inflight[:V.VOICE_HDR_LEN],
                                      inflight[V.VOICE_HDR_LEN:]),
                          bytes(V.pad_opus(b"in flight")))
+
+    def test_a_late_frame_is_checked_against_its_own_epochs_window(self):
+        """A frame from epoch N arriving after the switch to N+1 is opened
+        with N's retained key AND checked against N's replay window: a
+        replay of it is refused, and it touches nothing of N+1's. (Review of
+        the voice design, 2026-12-01: 'the window must not be the current
+        epoch's'.)"""
+        si, sr = self._fresh()
+        old_tx = si.cipher_for_send()
+        inflight = old_tx.seal(bytes(V.pad_opus(b"in flight")))
+        hdr, sealed = inflight[:V.VOICE_HDR_LEN], inflight[V.VOICE_HDR_LEN:]
+        ci, cr = rekey_once(si, sr, 1)
+        si.commit_rekey(1, cr)
+        sr.commit_rekey(1, ci)
+        # Epoch 1 is current on both sides, and has seen counter 0 already.
+        fresh = si.cipher_for_send().seal(bytes(V.pad_opus(b"new epoch")))
+        self.assertEqual(sr.cipher_for_epoch(1).open(fresh[:V.VOICE_HDR_LEN],
+                                                     fresh[V.VOICE_HDR_LEN:]),
+                         bytes(V.pad_opus(b"new epoch")))
+        # The late epoch-0 frame (counter 0, like the epoch-1 one) is still
+        # accepted once: epoch 1's window does not judge it.
+        old_rx = sr.cipher_for_epoch(0)
+        self.assertEqual(old_rx.open(hdr, sealed), bytes(V.pad_opus(b"in flight")))
+        # Replayed, it is refused by epoch 0's own window.
+        with self.assertRaises(V.FrameError) as caught:
+            old_rx.open(hdr, sealed)
+        self.assertEqual(caught.exception.reason, V.FrameError.REPLAY)
+        # And the current epoch cannot be made to open it at all.
+        with self.assertRaises(V.FrameError):
+            sr.cipher_for_epoch(1).open(hdr, sealed)
 
     def test_old_epochs_are_retired(self):
         si, sr = self._fresh()

@@ -108,6 +108,11 @@ def test_a_failure_said_by_anyone_else_or_for_another_key_counts_for_nothing():
     va.start(ROOM, bytearray(RIGHT))
     run = vb._runs[ROOM]
     carol_fp = b.groups.member_fingerprint(ROOM, c.jid)
+    # 2026-12-03: nobody's word is taken from a creator this device has not
+    # verified itself -- not even the creator's.
+    vb._on_vouch(ROOM, a.jid, run, {"ok": [], "failed": [[c.jid, carol_fp]]})
+    assert not _member(b, c.jid)["failed"], "bob has not verified the creator"
+    b.groups.mark_member_verified(ROOM, a.jid)        # bob's own SMP with the creator
     vb._on_vouch(ROOM, c.jid, run, {"ok": [], "failed": [[c.jid, carol_fp]]})
     assert not _member(b, c.jid)["failed"], "carol is not the creator"
     vb._on_vouch(ROOM, a.jid, run, {"ok": [], "failed": [[c.jid, "00" * 32]]})

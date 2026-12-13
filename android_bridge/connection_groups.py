@@ -317,9 +317,17 @@ class GroupsControlMixin:
         if groups is None:
             return None
         try:
-            if not groups.is_secure(room) or not groups.is_creator(room):
-                return None
+            secure = bool(groups.is_secure(room))
+            creator = secure and bool(groups.is_creator(room))
         except Exception:
+            secure = creator = False
+        if not creator:
+            # Only the creator says it in the group, removes everyone and
+            # tells each member over OTRv4+. Anyone else's Delete destroys the
+            # room only, and the members learn it from the room's destroy.
+            # Said, so a report shows which ran (device reports, 2026-12-03).
+            _TRACE.record("groups", "delete_room_only", "info",
+                          reason="not_creator" if secure else "not_a_group")
             return None
 
         def confirmed():
@@ -349,15 +357,6 @@ class GroupsControlMixin:
                     "detail": self.REMOVAL_UNCONFIRMED}
         _TRACE.record("groups", "removed_before_delete", "info", members=len(removed))
         return {"ok": True, "code": "ok", "value": removed, "detail": ""}
-
-    def make_group_deniable(self, room: str) -> Dict[str, Any]:
-        """"Make Group Deniable" (F4): a new signing key for us in [room],
-        and our retired ones published once it lands (SecureGroups.make_deniable)."""
-        return self._group_call(self._app.groups.make_deniable, room)
-
-    def group_publication_waiting(self, room: str) -> Dict[str, Any]:
-        """F4: who our retired keys for [room] wait for (SecureGroups.keys_waiting)."""
-        return self._group_call(self._app.groups.keys_waiting, room)
 
     def leave_secure_group(self, room: str) -> Dict[str, Any]:
         """Forget the group's keys here, then leave the room."""

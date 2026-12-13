@@ -4,11 +4,15 @@
 
 WHY THIS MODULE EXISTS
 ----------------------
-An OTRv4+ DAKE2 carries 1568 bytes of ML-KEM ciphertext, a 2592-byte ML-DSA-87
-public key and a 4627-byte ML-DSA-87 signature -- 8787 bytes of post-quantum
-material before the base64 armour, about 11.7 KB after it. I2P drops a stream
-when a large message is written as one burst (the "SAM cliff", around 8 KB), so
-anything that size has to go as several stanzas.
+SMP carries post-quantum material on top of its 3072-bit classical fields. The
+SMP2 frame holds 1568 bytes of ML-KEM ciphertext, a 2592-byte ML-DSA-87 public
+key and a 4627-byte ML-DSA-87 signature and is about 16.5 KB on the wire;
+SMP1, SMP3 and SMP4 are 7.7 to 8.7 KB, and every MLS frame is over 6 KB (see
+`ROOM_FRAGMENT`). I2P drops a stream when a large message is written as one
+burst (the "SAM cliff", around 8 KB), so anything that size has to go as
+several stanzas. Until protocol v3 the handshake was in that class too: DAKE2
+carried the long-term ML-DSA-87 key and signature, about 11.7 KB. A v3 DAKE
+frame is under 2.6 KB.
 
 That was implemented in `otrv4plus_xmpp.py` as two methods on the terminal
 client, and the Android transport had neither. The consequence was not a

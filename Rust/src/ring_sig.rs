@@ -64,7 +64,6 @@ use ed448_goldilocks_plus::{
     Scalar, EdwardsPoint, CompressedEdwardsY, WideScalarBytes,
     elliptic_curve::group::Group,
 };
-use rand::{RngCore, rngs::OsRng};
 
 use shake::Shake256;
 use sha3::digest::{Update, ExtendableOutput, XofReader};
@@ -226,7 +225,7 @@ fn derive_ephemeral_scalar(seed: &[u8], msg: &[u8]) -> Scalar {
 
     // Fresh hedging randomness.
     let mut rnd = [0u8; 32];
-    OsRng.fill_bytes(&mut rnd);
+    crate::os_random::fill(&mut rnd);
 
     // t1 = wide-reduce SHAKE256(domain ‖ prefix ‖ rnd ‖ msg) mod Q.
     // Reduce the full 114-byte (912-bit) output so the scalar is uniform
@@ -280,17 +279,24 @@ pub fn ring_sign_bytes(
     if a2.len()   != 57 { return Err("a2 must be 57 bytes"); }
 
     // ── Step 1: signing scalar a1_scalar (signer's secret) ─────────────────
-    let a1_scalar = derive_signing_scalar(seed);
+    let mut a1_scalar = derive_signing_scalar(seed);
 
     // ── Step 2: ephemeral scalar t1 (per-signature, message-bound; audit C1) ─
-    let t1 = derive_ephemeral_scalar(seed, msg);
+    let mut t1 = derive_ephemeral_scalar(seed, msg);
 
     // ── Step 3: T1 = t1·G ──────────────────────────────────────────────────
     let t1_point = EdwardsPoint::mul_by_generator(&t1);
     let t1_enc   = encode_point(&t1_point);
 
     // ── Step 4: simulate responder (c2, r2 random; T2 = r2·G + c2·A2) ──────
-    let a2_point = decode_public_key(a2).ok_or("a2 is not an acceptable Ed448 public key")?;
+    let a2_point = match decode_public_key(a2) {
+        Some(p) => p,
+        None => {
+            a1_scalar.zeroize();
+            t1.zeroize();
+            return Err("a2 is not an acceptable Ed448 public key");
+        }
+    };
 
     let c2 = random_scalar();
     let r2 = random_scalar();
@@ -308,6 +314,11 @@ pub fn ring_sign_bytes(
 
     // ── Step 7: r1 = (t1 - c1·a1_scalar) mod Q ─────────────────────────────
     let r1 = t1 - (c1 * a1_scalar);
+    // The two secrets are done with: the long-term signing scalar, and the
+    // nonce, which would give the signing scalar away together with this
+    // signature. Wiped, as their derivations wipe their own buffers.
+    a1_scalar.zeroize();
+    t1.zeroize();
 
     // ── Encode output ──────────────────────────────────────────────────────
     let c1_bytes = scalar_to_le57(&c1);
@@ -398,7 +409,7 @@ fn random_scalar() -> Scalar {
     // bias is negligible (Q is 446 bits in a 448-bit field; the bias
     // is at most ~2^-446).
     let mut wide = [0u8; 114];
-    OsRng.fill_bytes(&mut wide);
+    crate::os_random::fill(&mut wide);
     let arr = WideScalarBytes::from(wide);
     let s = Scalar::from_bytes_mod_order_wide(&arr);
     wide.zeroize();
@@ -539,6 +550,52 @@ mod tests {
         // Both still verify (wire compatibility / correctness).
         assert!(ring_verify_bytes(&a1, &a2, b"message A", &sig_a));
         assert!(ring_verify_bytes(&a1, &a2, b"same", &sig_c));
+    }
+}
+
+#[cfg(test)]
+mod deniability {
+    //! Protocol v3 (2026-11-29): the ring signature is the only signature in
+    //! the 1:1 handshake, so what makes a transcript deniable is that either
+    //! member of the ring could have produced it.
+    use super::*;
+
+    /// A signature that verifies under (A1, A2), made by A2 with A2's key
+    /// alone: A1's half is simulated, A2's half is real.
+    fn sign_as_second(seed_b: &[u8; 57], a1: &[u8; 57], a2: &[u8; 57], msg: &[u8])
+        -> [u8; RING_SIG_BYTES]
+    {
+        let b = derive_signing_scalar(seed_b);
+        let a1_point = decode_public_key(a1).expect("a1");
+        let t2 = random_scalar();
+        let t2_enc = encode_point(&EdwardsPoint::mul_by_generator(&t2));
+        let (c1, r1) = (random_scalar(), random_scalar());
+        let t1_enc = encode_point(&(EdwardsPoint::mul_by_generator(&r1) + (a1_point * c1)));
+        let c = ring_challenge(msg, a1, a2, &t1_enc, &t2_enc);
+        let c2 = c - c1;
+        let r2 = t2 - (c2 * b);
+        let mut sig = [0u8; RING_SIG_BYTES];
+        for (n, s) in [c1, r1, c2, r2].iter().enumerate() {
+            sig[n * 57..(n + 1) * 57].copy_from_slice(&scalar_to_le57(s));
+        }
+        sig
+    }
+
+    #[test]
+    fn the_other_member_of_the_ring_can_make_the_same_signature() {
+        let (seed_a, seed_b) = ([0x11u8; 57], [0x22u8; 57]);
+        let (a, b) = (public_key_from_seed(&seed_a), public_key_from_seed(&seed_b));
+        let msg = b"KDF_1(AUTH_I_MSG, DAKE1 || DAKE2)";
+        let by_a = ring_sign_bytes(&seed_a, &a, &b, msg).expect("sign");
+        let by_b = sign_as_second(&seed_b, &a, &b, msg);
+        assert!(ring_verify_bytes(&a, &b, msg, &by_a), "the initiator's own");
+        assert!(ring_verify_bytes(&a, &b, msg, &by_b),
+                "the responder alone made a DAKE3 signature the verifier accepts");
+        // Neither verifies for a third key, so it still authenticates the
+        // pair to each other.
+        let c = public_key_from_seed(&[0x33u8; 57]);
+        assert!(!ring_verify_bytes(&a, &c, msg, &by_a));
+        assert!(!ring_verify_bytes(&a, &c, msg, &by_b));
     }
 }
 

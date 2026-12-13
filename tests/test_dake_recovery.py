@@ -62,10 +62,29 @@ class Recorder(Wire):
         super().send(peer, payload)
 
 
+class _Vault:
+    """The Kotlin `Vault` contract: get answers None for an absent record."""
+
+    def __init__(self):
+        self.entries = {}
+
+    def put(self, name, data):
+        self.entries[name] = bytes(data)
+
+    def get(self, name):
+        return self.entries.get(name)
+
+
 def _recorded_pair():
+    from android_bridge import account_identity
     p = _pair(alice_wire=Recorder())
     p.bob_wire = Recorder()
     p.bob = OtrApp(_manager(), p.bob_wire, p.bob_sink)
+    # Bob's identity lives in a store that outlives his app, as on a device
+    # (F3), so a restart (`_restart_bob`) opens the same identity again.
+    p.bob_identities = account_identity.for_android(_Vault())
+    p.bob.use_identity_store(p.bob_identities)
+    p.bob.bind_identity_account(p.bob_jid)
     p.alice_wire.peer_app = p.bob
     p.bob_wire.peer_app, p.bob_wire.peer_id = p.alice, p.bob_jid
     return p
@@ -136,9 +155,16 @@ def test_a_message_sent_into_a_lost_dake3_recovers_the_session():
 # ---------------------------------------------------------------------------
 
 def _restart_bob(p):
+    """Bob's app starts again: its sessions are gone, its identity is not.
+    It used to come back with a NEW identity (`_manager()` makes one), which
+    is a key change, not a restart: since 2026-12-12 the survivor checks a
+    handshake over its live session against the pin and refuses a new key
+    (tests/test_p1_pin_on_rehandshake.py)."""
     otr._dake1_rate_limiter._attempts.clear()
     p.bob_sink = Sink()
     p.bob = OtrApp(_manager(), p.bob_wire, p.bob_sink)
+    p.bob.use_identity_store(p.bob_identities)
+    p.bob.bind_identity_account(p.bob_jid)
     p.alice_wire.peer_app = p.bob
 
 

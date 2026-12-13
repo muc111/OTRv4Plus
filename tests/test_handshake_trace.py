@@ -86,3 +86,64 @@ def test_the_events_carry_no_frame_content():
         for value in (e.get("fields") or {}).values():
             assert "?OTRv4" not in str(value)
             assert len(str(value)) < 200
+
+
+def _resource_left_then_rehandshake(tamper_dake3=False):
+    """Device report 2026-12-12: the Pixel ended its side when the other
+    phone's connection dropped (resource_left), then started a new handshake
+    while that phone still held the old, encrypted session."""
+    TRACE.clear()
+    p = _pair()
+    p.alice.start_session(p.bob_jid)
+    old = p.bob._session_mark(p.alice_jid)
+    p.alice.note_capability(p.bob_jid, pinned_left=True)
+    assert p.alice.security_state(p.bob_jid) is SecurityState.PLAINTEXT
+    assert p.bob.security_state(p.alice_jid) is not SecurityState.PLAINTEXT
+    if tamper_dake3:
+        def tamper_on_the_way(peer, payload, _deliver=p.alice_wire.send):
+            text = str(payload)
+            if OtrApp._dake_kind(text) == "dake3":
+                text = text[:-12] + ("A" if text[-12] != "A" else "B") + text[-11:]
+            _deliver(peer, text)
+        p.alice_wire.send = tamper_on_the_way
+    TRACE.clear()
+    p.alice.start_session(p.bob_jid)
+    return p, old, _otr_events()
+
+
+def test_a_rehandshake_over_a_live_session_is_recorded_as_reestablished():
+    """The responder's level reads ENCRYPTED before and after, which used to
+    be logged as dake3_not_accepted although the new session worked."""
+    p, old, seen = _resource_left_then_rehandshake()
+    assert "dake3_received" in seen, seen
+    assert "session_reestablished" in seen, seen
+    assert not [e for e in seen if e.endswith("_not_accepted")], seen
+    assert p.bob._session_mark(p.alice_jid) not in (None, old)
+    # The new session carries messages both ways.
+    before = len(p.bob_sink.events)
+    p.alice.send_message(p.bob_jid, "after the re-handshake")
+    assert [e for e in p.bob_sink.events[before:] if type(e).__name__ == "MessageReceived"]
+    before = len(p.alice_sink.events)
+    p.bob.send_message(p.alice_jid, "and back")
+    assert [e for e in p.alice_sink.events[before:] if type(e).__name__ == "MessageReceived"]
+
+
+def test_a_refused_dake3_over_a_live_session_is_still_not_accepted():
+    """A DAKE3 that fails its check leaves the old session in place: that is
+    a refusal, and the report still says so."""
+    p, old, seen = _resource_left_then_rehandshake(tamper_dake3=True)
+    assert "dake3_received" in seen, seen
+    assert "dake3_not_accepted" in seen or "receive_failed" in seen, seen
+    assert "session_reestablished" not in seen, seen
+    assert p.bob._session_mark(p.alice_jid) == old
+
+
+def test_the_session_mark_names_no_key_or_id_in_the_report():
+    p, _old, _seen = _resource_left_then_rehandshake()
+    mark = p.bob._session_mark(p.alice_jid)
+    for e in TRACE.events():
+        for value in (e.get("fields") or {}).values():
+            for part in mark:
+                if isinstance(part, (bytes, bytearray)) and part:
+                    assert part.hex() not in str(value)
+                    assert str(part) not in str(value)

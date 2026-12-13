@@ -13,7 +13,7 @@ group = "org.otrv4plus"
 // The desktop app's own version (docs/VERSIONING.md). Not the Rust core's: it
 // started at the core's 0.13.1 only so packages already installed upgrade.
 // The README badge is tested against this line.
-version = "0.15.0"
+version = "0.17.1"
 
 dependencies {
     implementation(compose.desktop.currentOs)
@@ -48,6 +48,7 @@ val sharedFromAndroid = listOf(
     "org/otrv4plus/android/chat/AccountScope.kt",
     "org/otrv4plus/android/chat/Attention.kt",
     "org/otrv4plus/android/chat/AccountSessions.kt",
+    "org/otrv4plus/android/chat/AskPager.kt",
     "org/otrv4plus/android/chat/AvatarPixels.kt",
     "org/otrv4plus/android/chat/ChatDeletion.kt",
     "org/otrv4plus/android/chat/ChatKinds.kt",

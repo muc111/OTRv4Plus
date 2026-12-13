@@ -52,7 +52,7 @@ class DeniableChatTest {
         assertTrue("stay encrypted" in DeniableChat.BODY)
         assertTrue("asks your server to confirm" in DeniableChat.BODY)
         assertTrue("shares no keys with it" in DeniableChat.BODY)
-        // The residuals: having talked (SPEC §10.1); a copy made before the
+        // The residuals: having talked, which the server saw; a copy made before the
         // publication; a close that does not finish (TestCrashDuringClose,
         // TestMultiPartClose).
         assertTrue("does not hide that you two talked" in DeniableChat.BODY)
@@ -180,60 +180,17 @@ class DeniableChatTest {
         assertTrue("history is deleted from this device" in DeniableChat.BODY)
     }
 
-    // ── groups (F4) ─────────────────────────────────────────────────────────
+    // ── groups ──────────────────────────────────────────────────────────────
+    // No "Publish Group Keys" since rc.214 (owner): group chats are not
+    // offered as deniable. Only a member on an older build can still publish
+    // theirs, and that line is the one kept.
 
-    @Test fun `the group words describe the mechanism and claim nothing more`() {
-        val all = listOf(GroupDeniable.ACTION, GroupDeniable.TITLE, GroupDeniable.BODY,
-                         GroupDeniable.outcome(true, "ok"), GroupDeniable.outcome(false, "x"))
-        for (word in listOf("deniable messaging", "pending external audit", "no longer proves")) {
-            assertTrue(all.none { word in it.lowercase() }, word)
-        }
-        assertTrue("Not independently reviewed." in GroupDeniable.BODY)
-        assertEquals("Publish Group Keys…", GroupDeniable.ACTION)
-        for (label in listOf(GroupDeniable.ACTION, GroupDeniable.TITLE, GroupDeniable.CONFIRM)) {
-            assertFalse("deniab" in label.lowercase(), label)
-        }
-        assertTrue("any of them can make signatures under those keys" in GroupDeniable.BODY)
-        assertTrue("while the app is running" in GroupDeniable.BODY)
-        // MLS_SECURITY_HARDENING §1: release does not reach back, so no copy
-        // may say the past is deniable.
-        val group = listOf(GroupDeniable.ACTION, GroupDeniable.TITLE, GroupDeniable.BODY,
-                           GroupDeniable.outcome(true, "ok"), GroupDeniable.outcome(false, "x"))
-        assertTrue(group.none { "past messages are deniable" in it.lowercase() })
-        assertTrue(group.none { "past messages" in it.lowercase() && "deniable" in it.lowercase() })
-        assertTrue("copied before they are published stays signed" in GroupDeniable.BODY)
-        assertTrue("stay encrypted" in GroupDeniable.BODY)
-        assertTrue("stays secret" in GroupDeniable.BODY, "says the new key is not published")
-        assertTrue("history is deleted from this device" in GroupDeniable.BODY)
-    }
-
-    @Test fun `while earlier keys wait for members the button is not offered and says why`() {
-        // F4 containment (option A): keys go only once every member's app has
-        // confirmed the new key (SecureGroups.keys_waiting).
-        assertTrue(GroupDeniable.canPublish(emptyList()))
-        assertFalse(GroupDeniable.canPublish(listOf("carol@x.i2p")))
-        assertEquals("Publishing keys: waiting for 1 member", GroupDeniable.waiting(1))
-        assertEquals("Publishing keys: waiting for 3 members", GroupDeniable.waiting(3))
-        assertEquals("", GroupDeniable.waitingLine(emptyList()))
-        val seven = (1..7).map { "m$it@x.i2p" }
-        val line = GroupDeniable.waitingLine(seven)
-        assertTrue("m5@x.i2p" in line && "m6@x.i2p" !in line && "and 2 more" in line, line)
-        assertTrue("every member's app has confirmed it has your new key" in GroupDeniable.BODY)
-        assertTrue("once every member's app has confirmed it" in GroupDeniable.outcome(true, "ok"))
-        for (text in listOf(GroupDeniable.waiting(2), line)) {
-            assertFalse("deniab" in text.lowercase(), text)
-        }
-    }
-
-    @Test fun `made deniable the group's history goes and refused nothing goes`() {
+    @Test fun `a group key release from an older build still clears the group here`() {
         val room = "team@conference.otrv4plus.i2p"
-        val disk = Disk()
-        val (chat, store) = process(disk)
-        say(store, "r1", room)
-        GroupDeniable.apply(false, "commit_pending", chat, room)
-        assertEquals(1, store.messages(room).size)
-        val said = GroupDeniable.apply(true, "ok", chat, room)
-        assertTrue("history was deleted" in said, said)
-        assertTrue(store.messages(room).isEmpty())
+        val (chat, store) = process(Disk())
+        at(store, "r1", room, 1_000L)
+        chat.handle(org.otrv4plus.android.bridge.OtrEvent.KeysPublished(room, 5_000L, true, alice))
+        assertEquals(listOf("keys:5000:$alice"), store.messages(room).map { it.id })
+        assertTrue("$alice published their group keys" in store.messages(room)[0].body)
     }
 }

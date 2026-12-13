@@ -156,12 +156,12 @@ Not claimed:
 from __future__ import annotations
 
 import asyncio
+import otrv4plus_tasks as _tasks
 import hashlib
 import hmac
 import os
 import secrets
 import socket as _socket
-import struct
 import threading
 import time
 
@@ -307,7 +307,7 @@ class RateLimiter:
         sufficiently wide flood can push a real peer out and buy itself a
         fresh allowance. That is acceptable: reaching this function at all
         requires an established OTR session, which costs the attacker an
-        ML-KEM exchange, an ML-DSA signature and a ring signature per JID —
+        ML-KEM exchange and a ring signature per JID —
         far more than it costs us. Unbounded memory is the worse failure.
         """
         cutoff = now - 60.0
@@ -3173,9 +3173,22 @@ class VoiceCallManager:
         link — including the server operator — would otherwise learn who
         called whom and when, and would see the initiator's I2P destination.
         If OTR is unavailable the signal is dropped rather than downgraded.
+
+        Only into an ENCRYPTED session, checked first, as group setup does
+        (android_bridge/app_rooms.py `_send_group_signal`):
+        `handle_outgoing_message` with no session starts a handshake and
+        returns its DAKE1, so a signal sent then was reported as sent while
+        only a handshake went -- one nobody asked for (audit 2026-12-01,
+        finding 4). The real engine always has `has_encrypted_session`; a
+        stand-in without it keeps the old path.
         """
         payload = "|".join(str(f) for f in fields)
         body = CALL_PREFIX + verb + ((":" + payload) if payload else "")
+        has = getattr(self.client.otr, "has_encrypted_session", None)
+        if callable(has) and not has(peer):
+            _print("[voice] call signal dropped — no encrypted OTR session "
+                   "(signalling is never sent in the clear)")
+            return False
         try:
             frame, should_send = self.client.otr.handle_outgoing_message(
                 peer, body)
@@ -3358,7 +3371,7 @@ class VoiceCallManager:
                                  CallState.KEY_CONFIRMING,
                                  CallState.MEDIA_CONNECTING):
                 _print("[voice] no answer from %s — cancelling" % _san(peer, 64))
-                asyncio.ensure_future(self.end_call(peer))
+                _tasks.spawn(self.end_call(peer))
 
         self._timeouts[peer] = self.loop.call_later(self.INVITE_TIMEOUT, _expire)
 
@@ -3801,9 +3814,9 @@ class VoiceCallManager:
         # callback, so the manager's own loop is the only correct one and
         # naming it removes any dependence on a current-loop lookup.
         if verb == "answer":
-            self.loop.create_task(self.answer_call(peer))
+            _tasks.spawn(self.answer_call(peer), loop=self.loop)
         else:
-            self.loop.create_task(self.reject_call(peer))
+            _tasks.spawn(self.reject_call(peer), loop=self.loop)
 
     async def _on_accept(self, peer: str, fields) -> None:
         if len(fields) != 4:
@@ -4303,7 +4316,7 @@ class VoiceCallManager:
 
         otrv4plus_xmpp hands this manager asyncio.get_event_loop() -- the same
         loop slixmpp runs on. Media sendto, AEAD verify and decrypt for every
-        inbound frame, XMPP TLS and XML, OTR handling including ML-DSA-87
+        inbound frame, XMPP TLS and XML, OTR handling including ring-signature
         verification, and rekey key generation all execute on that one thread,
         and the GIL means none of it overlaps.
 
@@ -4509,7 +4522,7 @@ class VoiceCallManager:
             return
         _print("[voice] call with %s lost: %s"
                % (_san(peer, 64), _san(why, 80)))
-        asyncio.ensure_future(self.end_call(peer, notify_peer=True))
+        _tasks.spawn(self.end_call(peer, notify_peer=True))
 
     # -- teardown ---------------------------------------------------------
 
