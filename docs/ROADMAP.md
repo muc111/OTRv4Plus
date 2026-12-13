@@ -233,6 +233,31 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
   `tests/test_release_guard.py` lists the ML-DSA names each build may
   export, so the removal is recorded there too.
 
+### Group calls: found in the device test of 2026-12-13
+
+Proposed, not built: both change what a device does in a call.
+
+- **The 2-minute key change can cost every member several seconds of
+  audio.** Each device moves to the new epoch's keys when the commit
+  reaches it through the room, and over I2P that happens seconds apart;
+  the previous epoch's keys are kept only `GRACE_SECONDS` (2 s,
+  android_bridge/group_call.py). In a three-way call (two phones and the
+  desktop) all three refused 150–340 frames (`rx_bad`) for about 10 s at
+  the first change, and the desktop's watchdog took the gap for a dead
+  path and rebuilt its media session, which cost a few seconds more.
+  Proposed: keep the previous epoch's keys for receiving about 30 s when
+  the commit removed nobody (2 s still when it removed someone); keep
+  sending under the old keys for a few seconds after moving, so members
+  that get the commit later can still decrypt; and do not count refused
+  frames as silence in the watchdog.
+- **The desktop's fallback microphone.** When the echo-cancelled source
+  gives only silence, the desktop listens to the plain microphone
+  (b4394464). On the owner's desktop the default source reported muted
+  while the canceller carried the voice, so in a failure like the one of
+  2026-12-12 the fallback would have found no microphone to move to.
+  Proposed: prefer the source that feeds the canceller (the one in use)
+  over the default.
+
 ### Better trust UX
 
 `/trust` currently asks `y` or `n` after fingerprint display. Trust decisions do not persist across launches (consistent with the ephemeral-identity choice in 5.3g).

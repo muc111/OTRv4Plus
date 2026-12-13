@@ -7,7 +7,7 @@
 <p align="center"><strong>Private chat, groups, files and voice calls over I2P, on a server you can run yourself.<br>No phone number. Android, Linux desktop and terminal.</strong></p>
 
 <p align="center">
-<code>v10.33.1 · Rust core 0.16.0 · Android 0.7.0 rc.194 (pre-release) · Desktop 0.17.1 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
+<code>v10.33.1 · Rust core 0.16.0 · Android 0.7.0 (pre-release) · Desktop 0.17.1 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
 </p>
 
 OTRv4+ is an open-source messenger with end-to-end encryption, built on XMPP and the I2P network. The server is an ordinary Prosody XMPP server behind i2pd, so anyone can run one. The app comes set up for a public test server (`otrv4plus.i2p`) so you can try it straight away, and switching to your own server means changing one field. Chat also works over Tor and TLS.
@@ -60,6 +60,8 @@ You need Prosody, an i2pd server tunnel in front of it, and the free [modules an
 
 **What I tested on phones and a laptop (rc.194, 2026-11-10):** sign-in and account creation (CAPTCHA included), contacts, 1:1 chat, rooms, OTRv4+ encryption, SMP verification, encrypted files, voice notes, 1:1 calls (app, desktop and Termux), encrypted group chat, group calls with three people (two phones and the desktop), Mask my voice, the app lock, desktop echo cancellation, and a clearnet server (yax.im over TLS, certificate verified). **Not tested yet:** a group call with all five members, which is the maximum. [CHANGELOG.md](CHANGELOG.md) says what changed in each build, and [docs/ANDROID_CALL_AND_FILE_DEVICE_TEST.md](docs/ANDROID_CALL_AND_FILE_DEVICE_TEST.md) is my step-by-step test list.
 
+**Tried again on rc.217 (2026-12-13), with the diagnostic reports to show it:** new accounts on a phone and the desktop, encrypted 1:1 chats between all three, an encrypted group verified with SMP (and a member vouched for by its creator), and a six-minute group call between two phones and the desktop, the desktop on its own echo cancellation.
+
 ## Project status
 
 | Area | Status |
@@ -68,9 +70,9 @@ You need Prosody, an i2pd server tunnel in front of it, and the free [modules an
 | Chat over Tor | Implemented, not yet tested against a real hidden service |
 | Hybrid PQC handshake, ratchet and SMP | Working, not reviewed externally |
 | File transfer | Working (XMPP) |
-| Voice over I2P | Working: 1:1 calls between phones, the desktop and Termux, and group calls with three people (two phones and the desktop). Voice masking is optional. Five-person group calls not tested yet |
+| Voice over I2P | Working: 1:1 calls between phones, the desktop and Termux, and group calls with three people (two phones and the desktop, again on rc.217). Voice masking is optional. A group call takes at most five: each phone sends its voice to every other one. Five-person group calls not tested yet. Known: a gap of several seconds can follow the call's key change every 2 minutes ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 | Android app | Chat, OTRv4+, SMP, files, calls, voice masking and the app lock tested on phones (rc.194) |
-| Encrypted group chat (MLS) | Working: four clients (two Android, two Termux) on two phones send and read each other's messages, on the hybrid post-quantum suite. Group voice calls tested on phones (rc.89). Ordinary rooms, the Welcome room included, are plain XMPP rooms that the server can read. See [Encrypted group chat](#encrypted-group-chat-mls) |
+| Encrypted group chat (MLS) | Working: four clients (two Android, two Termux) on two phones send and read each other's messages, on the hybrid post-quantum suite. Group calls tested with two phones and the desktop (rc.217, 2026-12-13). Ordinary rooms, the Welcome room included, are plain XMPP rooms that the server can read. See [Encrypted group chat](#encrypted-group-chat-mls) |
 | Security review | A lot of review led by me, with AI help, plus fuzzing and known-answer and cross-implementation tests. **No paid independent audit yet.** See below, [docs/CRYPTO_AUDIT_2026-09.md](docs/CRYPTO_AUDIT_2026-09.md) and [docs/SECURITY_AUDIT_2026-10-11.md](docs/SECURITY_AUDIT_2026-10-11.md) |
 
 ## Security assessment and audit status

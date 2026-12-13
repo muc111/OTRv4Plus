@@ -11,11 +11,19 @@ protocol and the wire format are unchanged. The last full device test was
 rc.194; calls were also tested on phones on rc.199 and rc.201. **Groups made before rc.194 do not work after updating;
 recreate them** (docs/MIGRATION.md).
 
+**Tried on devices on 2026-12-13** (this build, b439446: two phones and the
+desktop, each with a diagnostic report): new accounts, encrypted 1:1 chats,
+an encrypted group verified with SMP and a vouch, and a six-minute group
+call between all three, the desktop on its own echo cancellation. **Merged
+to `main` the same day at the owner's request.** The full device checklist
+(files, voice notes, 1:1 calls, the app lock) was not run again, so the
+APK keeps its `-untested` mark (docs/VERSIONING.md).
+
 OTRv4+ is now described as a production release that has not been
 independently audited (README; the audit status is unchanged and linked from
 the top). The APK's version keeps `-experimental` and `-untested`, and its
 release notes their warning, until it is tested on devices
-(docs/VERSIONING.md). **Not for `main` until the device test passes.** The
+(docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
 - **Desktop calls: an echo canceller that gives only silence no longer
