@@ -26,6 +26,25 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: the key change every 2 minutes no longer costs audio
+  (2026-12-13; the device test of 2026-12-13). On `dev` after the merge,
+  not yet tried on devices.**
+  - Each member takes a key change when the commit reaches it through the
+    room, seconds apart over I2P. The old keys were kept 2 s, so at the
+    first change of a three-way call every member refused the others'
+    frames for about 10 s (`rx_bad` 150–340 each), and the desktop's
+    watchdog rebuilt its media session for the silence.
+  - Now a routine change (the same members, each changed key its owner's
+    own update) is received at once, sent under 15 s later (at once when
+    someone joins the call, who holds only the new keys), and its old keys
+    kept 45 s. A change that adds, removes or replaces a member stays
+    strict: new keys at once, old ones kept 2 s. The interval stays 120 s.
+  - Each epoch's keys are made once per call, so no frame counter starts
+    over; a commit announced twice no longer ends the call either.
+  - The watchdog restarts its silence clock when the call's keys change.
+  - The cost: a self-update heals 15 s later, and the old epoch's frames,
+    which only its members can make, are taken 45 s instead of 2 s
+    (docs/MLS_SECURITY_HARDENING.md §5).
 - **Desktop calls: an echo canceller that gives only silence no longer
   silences the call (2026-12-12; the desktop's log of 2026-12-12).**
   - In a three-way group call the desktop's microphone sent 154 s of

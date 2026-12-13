@@ -235,21 +235,27 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
 
 ### Group calls: found in the device test of 2026-12-13
 
-Proposed, not built: both change what a device does in a call.
+The first is built on `dev`, not yet tried on devices; the second is
+proposed, not built. Both change what a device does in a call.
 
 - **The 2-minute key change can cost every member several seconds of
   audio.** Each device moves to the new epoch's keys when the commit
   reaches it through the room, and over I2P that happens seconds apart;
-  the previous epoch's keys are kept only `GRACE_SECONDS` (2 s,
+  the previous epoch's keys were kept only `GRACE_SECONDS` (2 s,
   android_bridge/group_call.py). In a three-way call (two phones and the
   desktop) all three refused 150–340 frames (`rx_bad`) for about 10 s at
   the first change, and the desktop's watchdog took the gap for a dead
   path and rebuilt its media session, which cost a few seconds more.
-  Proposed: keep the previous epoch's keys for receiving about 30 s when
-  the commit removed nobody (2 s still when it removed someone); keep
-  sending under the old keys for a few seconds after moving, so members
-  that get the commit later can still decrypt; and do not count refused
-  frames as silence in the watchdog.
+  **Built (2026-12-13, owner's approval; the interval stays 120 s):** a
+  routine change -- the same members, each changed key its owner's own
+  update -- is received at once, sent under 15 s later, and its old keys
+  kept 45 s; a change that adds, removes or replaces a member stays
+  strict (new keys at once, old ones kept 2 s). The watchdog restarts its
+  silence clock when the call's keys change, rather than counting refused
+  frames as heard: a frame that does not open proves nothing, and anyone
+  can send one (docs/MLS_SECURITY_HARDENING.md §5,
+  tests/test_group_call_gapless_rekey.py). To check on devices: no
+  `rx_bad` burst and no `receive_stalled` at the 2-minute marks.
 - **The desktop's fallback microphone.** When the echo-cancelled source
   gives only silence, the desktop listens to the plain microphone
   (b4394464). On the owner's desktop the default source reported muted

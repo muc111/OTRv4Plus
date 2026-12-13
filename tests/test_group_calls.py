@@ -178,6 +178,10 @@ class TestLargeGroupsAreTextOnly:
 class TestKeysFollowTheGroup:
 
     def test_a_commit_moves_the_call_to_new_keys(self):
+        """A routine change (Bob's own update): the new epoch is received at
+        once, our frames follow it after SEND_DELAY_SECONDS, and the old
+        epoch goes ROUTINE_KEEP_SECONDS after the change (ROTATION; device
+        test of 2026-12-13, where members took the change ~10 s apart)."""
         w, (a, b, c), net, now, heard = _calling(3)
         _pair_all(w, [a, b, c])
         a.calls.start(ROOM)
@@ -185,15 +189,37 @@ class TestKeysFollowTheGroup:
         epoch = a.calls._calls[ROOM].voice.epoch
         b.groups.rekey(ROOM)                    # any commit
         _pair_all(w, [a, b, c])
-        assert a.calls._calls[ROOM].voice.epoch == epoch + 1
-        assert b.calls._calls[ROOM].voice.epoch == epoch + 1
+        call = a.calls._calls[ROOM]
+        assert call.newer.epoch == epoch + 1 and call.voice.epoch == epoch
+        assert b.calls._calls[ROOM].newer.epoch == epoch + 1
         a.calls.send_audio(b"\x09\x00")
         assert heard["bob@x.i2p"][-1] == ("alice@x.i2p", b"\x09\x00")
-        # The previous epoch goes after the grace period.
-        assert a.calls._calls[ROOM].voice.has_previous
+        now[0] += GroupCalls.SEND_DELAY_SECONDS + 1
+        a.calls.tick()
+        assert call.voice.epoch == epoch + 1 and call.newer is None
+        assert call.older.epoch == epoch
+        a.calls.send_audio(b"\x0c\x00")
+        assert heard["bob@x.i2p"][-1] == ("alice@x.i2p", b"\x0c\x00")
+        # The old epoch goes ROUTINE_KEEP_SECONDS after the change.
+        now[0] += GroupCalls.ROUTINE_KEEP_SECONDS - GroupCalls.SEND_DELAY_SECONDS
+        a.calls.tick()
+        assert call.older is None
+
+    def test_a_membership_change_moves_at_once(self):
+        """Strict: whoever a commit removed holds the old epoch, so our frames
+        go under the new one at once and the old is kept GRACE_SECONDS."""
+        w, (a, b, c), net, now, heard = _calling(3)
+        _pair_all(w, [a, b, c])
+        a.calls.start(ROOM)
+        b.calls.join(ROOM)
+        epoch = a.calls._calls[ROOM].voice.epoch
+        a.groups.remove(ROOM, "carol@x.i2p")
+        call = a.calls._calls[ROOM]
+        assert call.voice.epoch == epoch + 1 and call.newer is None
+        assert call.older.epoch == epoch
         now[0] += GroupCalls.GRACE_SECONDS + 1
         a.calls.tick()
-        assert not a.calls._calls[ROOM].voice.has_previous
+        assert call.older is None
 
     def test_the_starter_rekeys_every_120_seconds(self):
         w, (a, b), net, now, heard = _calling(2)
@@ -210,7 +236,8 @@ class TestKeysFollowTheGroup:
         assert a.groups.epoch(ROOM) == epoch
         a.calls.tick()
         assert a.groups.epoch(ROOM) == epoch + 1 == b.groups.epoch(ROOM)
-        assert b.calls._calls[ROOM].voice.epoch == epoch + 1
+        # Routine (ROTATION): received at once, sent under a little later.
+        assert b.calls._calls[ROOM].newer.epoch == epoch + 1
 
     def test_a_removed_member_cannot_hear_after_the_commit(self):
         w, (a, b, c), net, now, heard = _calling(3)

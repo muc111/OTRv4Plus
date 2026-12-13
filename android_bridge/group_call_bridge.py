@@ -376,10 +376,29 @@ class GroupCallBridge:
     def _reset_watch(self) -> None:
         self._mic_traced = False
         self._seen = {}
+        self._key_changes_seen = 0
         self._reopens = 0
         self._reopened_at = 0.0
         self._reopen_times = []
         self._reopening = False
+
+    def _key_change_restarts_silence(self, room: str, now: float) -> None:
+        """A change of the call's keys restarts every participant's silence
+        clock. Members take a key change seconds apart over I2P, and the gap
+        that can leave was taken for a dead path: device test of 2026-12-13,
+        the desktop rebuilt its media session for everyone's silence at the
+        first 120 s rekey ("at_once"), which cost more audio, not less.
+        Refused frames are not counted as heard instead: one that does not
+        open proves nothing, and anyone can send one."""
+        changes = getattr(self.calls, "key_changes", None)
+        try:
+            count = int(changes(room)) if changes is not None else 0
+        except Exception:
+            return
+        if count != getattr(self, "_key_changes_seen", 0):
+            self._key_changes_seen = count
+            for who in list(self._seen):
+                self._seen[who] = now
 
     def _budget(self, now: float) -> bool:
         """Whether a rebuild may start now: fewer than MAX_REOPENS in the
@@ -488,6 +507,7 @@ class GroupCallBridge:
             # spent until the room is back (`_after_reconnect`).
             return
         now = time.monotonic()
+        self._key_change_restarts_silence(room, now)
         lost, why = self.rebuild_due(room, media, now)
         if not lost:
             lost, why = self.line_due(room)

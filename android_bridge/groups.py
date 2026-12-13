@@ -1255,6 +1255,13 @@ class SecureGroups:
         with self._lock:
             return bool(self._need().group_voice_rekey(room.encode(), voice))
 
+    def rotated(self, room: str, identity: str, old: str, new: str) -> bool:
+        """Whether [identity]'s key went from [old] to [new] (fingerprints,
+        hex) by their own update, signed by the old key (F4, recorded in
+        `_on_commit`): what a group call takes for a routine key change."""
+        with self._lock:
+            return self._successors.get(room, {}).get((identity, old)) == new
+
     def member_identity(self, room: str, leaf: int) -> str:
         with self._lock:
             return bytes(self._need().member_at(room.encode(), int(leaf))).decode(

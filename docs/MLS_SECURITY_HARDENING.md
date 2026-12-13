@@ -309,10 +309,23 @@ specification, on Android and Termux:
   LP(call_id) || u64(epoch) || u32(leaf)); AES-256-GCM; nonce u32(epoch) ||
   u64(counter); ratchet every 500 frames (old key dropped); 256-frame
   replay window per sender; a forged frame never moves a chain; at most
-  16 senders; the previous epoch kept 2 s for frames in flight.
+  16 senders; the previous epoch kept for frames in flight (rotation).
 - rotation: every commit moves the call to the new epoch's keys; the
   member who started the call forces a self-update every 120 s while it
-  is up, and the commit landing is the confirmation.
+  is up, and the commit landing is the confirmation. A commit that adds,
+  removes or replaces a member is strict: frames go under the new epoch
+  at once and the previous one is kept 2 s (`GRACE_SECONDS`). A routine
+  one -- the same members, each changed key its owner's own update signed
+  by the old key (`SecureGroups.rotated`) -- is received at once, sent
+  under 15 s later (`SEND_DELAY_SECONDS`; at once when someone joins the
+  call, since a joiner holds the new epoch alone), and its previous epoch kept
+  45 s (`ROUTINE_KEEP_SECONDS`): members take a commit seconds apart over
+  I2P, and with 2 s for every commit a three-way call lost ~10 s of audio
+  at each self-update (device test of 2026-12-13). The cost: a
+  self-update heals 15 s later, and the previous epoch's frames, which
+  only its members can make, are taken 45 s instead of 2 s. Each epoch's
+  keys are made once per call (Rust refuses a second export for the same
+  call and epoch), so no frame counter starts over.
 - who: only members we hold an SMP-verified binding for; control messages
   (ring / join / here / pause / line / leave, with each member's I2P datagram
   destination)
