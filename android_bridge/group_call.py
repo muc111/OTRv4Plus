@@ -12,8 +12,16 @@ What this module decides, and where each guarantee comes from:
     member that started the call also forces a self-update every
     REKEY_SECONDS (120 s, as 1:1 voice) while the call is up. The commit
     landing in the room is the confirmation: every member that processed it
-    is in the same epoch. The previous epoch's keys are kept GRACE_SECONDS
-    for frames already in flight, then destroyed.
+    is in the same epoch -- but over I2P the members process it seconds
+    apart. A ROUTINE change (the same members, each changed key their own
+    signed rotation) is therefore gapless: the new epoch is received at
+    once, our frames go under the old one for SEND_DELAY_SECONDS so that
+    members still to process the commit can open them, and the old epoch
+    is kept for receiving ROUTINE_KEEP_SECONDS. Any other change (a member
+    added, removed or replaced) is STRICT: we send under the new epoch at
+    once and keep the old only GRACE_SECONDS, since whoever it removed
+    holds the old epoch. Each epoch gets its own RustGroupVoice, created
+    once per call, so a key's frame counter never starts over.
   * WHO IS IN THE CALL: only members we hold an SMP-verified binding for
     (the same rule as "verified" in the group). Control messages travel as
     MLS application messages, so they are encrypted, authenticated to a
@@ -121,6 +129,14 @@ CALL_PREFIX = "\x00OTRv4GC1:"
 MAX_PARTICIPANTS = 5
 REKEY_SECONDS = 120.0
 GRACE_SECONDS = 2.0
+#: A ROUTINE key change (ROTATION, above): how long our frames stay under the
+#: old epoch, so members that process the commit later can still open them,
+#: and how long the old epoch's keys are kept for receiving. Device test of
+#: 2026-12-13: the members processed the 120 s self-update about 10 s apart,
+#: and with GRACE_SECONDS alone all three refused 150-340 frames (rx_bad)
+#: and heard nothing for that long.
+SEND_DELAY_SECONDS = 15.0
+ROUTINE_KEEP_SECONDS = 45.0
 #: An unanswered ring is forgotten after this long.
 RING_SECONDS = 60.0
 #: A call this device is in, with nobody admitted for this long, ends by
@@ -203,11 +219,25 @@ class _Call:
     starter: str                       # identity of who rang
     joined: bool = False
     rang_at: float = 0.0
-    voice: Any = None                  # RustGroupVoice once joined
+    voice: Any = None                  # RustGroupVoice once joined: we send under it
     #: identity -> I2P destination, verified participants only.
     peers: Dict[str, str] = field(default_factory=dict)
     last_rekey: float = 0.0
-    drop_previous_at: float = 0.0
+    #: A routine change (ROTATION): the next epoch's keys, received under at
+    #: once and sent under from `switch_at`; `keep_until` is when the epoch
+    #: we send under now is dropped, once that switch has happened.
+    newer: Any = None
+    switch_at: float = 0.0
+    keep_until: float = 0.0
+    #: An earlier epoch's keys, for receiving only, until `drop_older_at`.
+    older: Any = None
+    drop_older_at: float = 0.0
+    #: identity -> key fingerprint of every group member at the epoch we
+    #: last moved to: tells a routine change from a membership change.
+    member_keys: Dict[str, str] = field(default_factory=dict, repr=False)
+    #: How many times this call's keys changed (the watchdog restarts its
+    #: silence clock on each: GroupCallBridge).
+    key_changes: int = 0
     #: Participants who said they paused: silent on purpose, not lost.
     paused_peers: set = field(default_factory=set)
     #: identity -> destination of members whose join/here arrived before
@@ -280,6 +310,8 @@ class GroupCalls:
     MAX_PARTICIPANTS = MAX_PARTICIPANTS
     REKEY_SECONDS = REKEY_SECONDS
     GRACE_SECONDS = GRACE_SECONDS
+    SEND_DELAY_SECONDS = SEND_DELAY_SECONDS
+    ROUTINE_KEEP_SECONDS = ROUTINE_KEEP_SECONDS
     ALONE_SECONDS = ALONE_SECONDS
     ALL_LEFT_SECONDS = ALL_LEFT_SECONDS
     ORPHAN_SILENT = ORPHAN_SILENT
@@ -418,6 +450,7 @@ class GroupCalls:
                         now = self._clock()
                         call.joined = True
                         call.joined_at = call.last_rekey = now
+                        call.member_keys = self._member_keys(room, call.voice.epoch)
                         self._active = room
                         # Who announced themselves before we joined was
                         # verified then; checked again now.
@@ -463,8 +496,9 @@ class GroupCalls:
                 # nobody admitted ends, and a newer ring supersedes it.
                 _TRACE.record("group_call", "leave_not_sent", "warning",
                               call=call.tag, error=type(exc).__name__)
-        if call.voice is not None:
-            call.voice.zeroize()
+        for keys in (call.voice, call.newer, call.older):
+            if keys is not None:
+                keys.zeroize()
         _TRACE.record("group_call", "call_closed", "info", reason=reason, call=call.tag,
                       joined=call.joined, peers=len(call.peers))
         self._emit(GroupChanged(peer=room, change="call_ended", detail=call.call_id[:8]))
@@ -744,10 +778,20 @@ class GroupCalls:
             call = self._calls.get(room) if room else None
             if call is None or call.voice is None:
                 return False
-            try:
-                sender, frame = call.voice.open(packet)
-            except ValueError:
+            # Every epoch the call holds keys for (ROTATION): a key for
+            # another epoch refuses before it decrypts or records anything.
+            opened = None
+            for keys in (call.newer, call.voice, call.older):
+                if keys is None:
+                    continue
+                try:
+                    opened = keys.open(packet)
+                    break
+                except ValueError:
+                    continue
+            if opened is None:
                 return False
+            sender, frame = opened
             try:
                 who = self._groups.member_identity(room, int(sender))
             except Exception:
@@ -791,9 +835,11 @@ class GroupCalls:
             if call is None or call.voice is None:
                 return
             now = self._clock()
-            if call.drop_previous_at and now >= call.drop_previous_at:
-                call.voice.drop_previous()
-                call.drop_previous_at = 0.0
+            if call.newer is not None and now >= call.switch_at:
+                self._switch(call)
+            if call.older is not None and now >= call.drop_older_at:
+                call.older.zeroize()
+                call.older, call.drop_older_at = None, 0.0
             # Away from the server (`connection_lost`): nothing can be said
             # in the room, so no rekey and no probe; the call ends once we
             # have been away RECONNECT_GRACE and nobody's audio arrives.
@@ -962,14 +1008,13 @@ class GroupCalls:
             if call is None or call.voice is None:
                 return
             try:
-                moved = self._groups.group_voice_rekey(room, call.voice)
+                moved = self._move_keys(room, call)
             except Exception:
                 failed = True
             else:
                 failed = False
                 if moved:
                     call.last_rekey = self._clock()
-                    call.drop_previous_at = self._clock() + self.GRACE_SECONDS
                 removed = self._apply_standing(call, standing)
         if failed:
             # The call cannot follow the group: it does not go on with keys a
@@ -978,6 +1023,84 @@ class GroupCalls:
             self.hangup(room, reason="rekey_failed")
             return
         self._said_removed(room, call, removed)
+
+    def _move_keys(self, room: str, call: _Call) -> bool:
+        """Lock held. The group is in a new epoch: a RustGroupVoice for it,
+        taken in routinely or strictly (ROTATION). False when the call holds
+        this epoch already -- an epoch's keys are made once per call (and
+        Rust refuses them twice), so no key's frame counter ever starts
+        over."""
+        newest = call.newer if call.newer is not None else call.voice
+        held = newest.epoch
+        if held is None or self._groups.epoch(room) <= held:
+            return False
+        fresh = self._groups.group_voice(room, bytes.fromhex(call.call_id))
+        keys = self._member_keys(room, fresh.epoch)
+        now = self._clock()
+        routine = self._routine(room, call.member_keys, keys)
+        call.member_keys = keys
+        call.key_changes += 1
+        if routine:
+            if call.newer is not None:
+                self._switch(call)            # the change before: ours from now
+            call.newer = fresh
+            call.switch_at = now + self.SEND_DELAY_SECONDS
+            call.keep_until = now + self.ROUTINE_KEEP_SECONDS
+            return True
+        # Strict: whoever this commit removed holds every older epoch, so we
+        # send under the new one at once and keep the last one only for
+        # frames already in flight.
+        keep = call.newer if call.newer is not None else call.voice
+        for old in (call.voice, call.newer, call.older):
+            if old is not None and old is not keep:
+                old.zeroize()
+        call.voice, call.newer, call.older = fresh, None, keep
+        call.switch_at = 0.0
+        call.drop_older_at = now + self.GRACE_SECONDS
+        return True
+
+    def _switch(self, call: _Call) -> None:
+        """Lock held. Our frames go under the newer epoch from now; the one
+        we sent under is kept for receiving until `keep_until`."""
+        if call.older is not None:
+            call.older.zeroize()
+        call.older, call.voice, call.newer = call.voice, call.newer, None
+        call.drop_older_at, call.switch_at = call.keep_until, 0.0
+
+    def _routine(self, room: str, before: Dict[str, str], after: Dict[str, str]) -> bool:
+        """Lock held. Whether a commit left the group's members as they were:
+        the same people, and every key that changed changed by its owner's
+        own update, signed by the old key (SecureGroups.rotated). A member
+        added, removed or replaced -- a new leaf under an old name -- or a
+        group that cannot be read, is not routine."""
+        if not before or not after or set(before) != set(after):
+            return False
+        rotated = getattr(self._groups, "rotated", None)
+        for who, key in after.items():
+            if key != before[who] and (rotated is None
+                                       or not rotated(room, who, before[who], key)):
+                return False
+        return True
+
+    def _member_keys(self, room: str, epoch: Optional[int]) -> Dict[str, str]:
+        """identity -> key fingerprint of every member, us included, in
+        [epoch]. Empty -- and the next key change strict -- when the group
+        cannot be read or is no longer in [epoch]: a commit taken meanwhile
+        must not be judged by the members of the one before."""
+        try:
+            if epoch is None or self._groups.epoch(room) != epoch:
+                return {}
+            keys = {m["jid"]: m["fingerprint"] for m in self._groups.members(room)}
+            return keys if self._groups.epoch(room) == epoch else {}
+        except Exception:
+            return {}
+
+    def key_changes(self, room: str) -> int:
+        """How many times the keys of the call in [room] have changed, 0 with
+        no call (GroupCallBridge restarts its silence clock on each)."""
+        with self._lock:
+            call = self._calls.get(room)
+            return call.key_changes if call is not None else 0
 
     def _on_control(self, room: str, sender: str, verified: bool, payload: str) -> None:
         if len(payload) > MAX_CONTROL_LEN:
@@ -1085,6 +1208,11 @@ class GroupCalls:
                     call.pending.pop(sender, None)
                     call.alone_since = 0.0
                     full = False
+                    if call.newer is not None:
+                        # Read in the newer epoch, so said from it: whoever
+                        # joins now holds that one alone (ROTATION). Ours go
+                        # under it at once rather than SEND_DELAY_SECONDS on.
+                        self._switch(call)
                 joined = call.joined
             if full:
                 _TRACE.record("group_call", "call_full", "warning",

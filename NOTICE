@@ -589,7 +589,7 @@ sec1 0.8.1
     copyright license to reproduce, prepare Derivative Works of,
     Copyright (c) 2021-2026 The RustCrypto Project Developers
 
-serde 1.0.229
+serde 1.0.230
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/serde-rs/serde
@@ -603,14 +603,14 @@ serde_bytes 0.11.19
     copyright notice that is included in or attached to the work
     copyright license to reproduce, prepare Derivative Works of,
 
-serde_core 1.0.229
+serde_core 1.0.230
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/serde-rs/serde
     copyright notice that is included in or attached to the work
     copyright license to reproduce, prepare Derivative Works of,
 
-serde_derive 1.0.229
+serde_derive 1.0.230
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/serde-rs/serde
