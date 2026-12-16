@@ -4,45 +4,35 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
-## Android 0.7.0-experimental.rc.217-untested — 2026-12-02 — release candidate: production, not yet independently audited
+## Android 0.7.0-experimental.rc.218-untested — 2026-12-16 — release candidate: production, not yet independently audited
 
-Client 10.33.1, Rust core 0.16.0, desktop 0.17.1. Talks to rc.216: the
-protocol and the wire format are unchanged. The last full device test was
-rc.194; calls were also tested on phones on rc.199 and rc.201. **Groups made before rc.194 do not work after updating;
-recreate them** (docs/MIGRATION.md).
+Client 10.33.2, Rust core 0.16.1, desktop 0.17.2. Talks to rc.217: the
+protocol and the wire format are unchanged. Six group call fixes, none yet
+tried on devices, so the APK keeps `-experimental` and `-untested`
+(docs/VERSIONING.md); the last full device checklist was run on rc.194.
+The Rust core's code is the same as in the last rc.217 build on `main`. Its
+number rises because that code changed after 0.16.0 was set: the Rust core
+review of 2026-12-03 and the RustSec update of 2026-12-13, both under
+rc.217 below.
 
-**Tried on devices on 2026-12-13** (this build, b439446: two phones and the
-desktop, each with a diagnostic report): new accounts, encrypted 1:1 chats,
-an encrypted group verified with SMP and a vouch, and a six-minute group
-call between all three, the desktop on its own echo cancellation. **Merged
-to `main` the same day at the owner's request.** The full device checklist
-(files, voice notes, 1:1 calls, the app lock) was not run again, so the
-APK keeps its `-untested` mark (docs/VERSIONING.md).
+**Tried on devices on the evening of 2026-12-16** (all three on 44d71ed,
+which has the last three fixes below, each with a diagnostic report): new
+accounts on both phones, an encrypted group verified with SMP and a vouch,
+and a three-way call of 1 min 40 s. At the start the desktop and the
+Android 15 phone could not hear each other. Both rebuilt their connection,
+and within about 25 s that line was good. But the line between the phones,
+fine until then, carried almost nothing either way from the Android 15
+phone's rebuild until the Pixel hung up 34 s later. The call was too short
+for a key change, and everyone hung up, so two of those three fixes were
+not exercised and the third did not act (docs/ROADMAP.md). The first three
+below answer what it showed. Not merged.
 
-**And on 2026-12-16, on `dev`** (the phones on 6b2bbf3, the desktop on
-7c9ddeb, each with a diagnostic report): new accounts on both phones, an
-encrypted group verified with SMP and a vouch, and a group call of
-6 min 45 s between all three, which tried the key-change fix below.
-**Merged to `main` the same day at the owner's request** (that fix and the
-RustSec dependency update). Same checklist caveat.
-
-**And that evening, on `dev`** (all three on 44d71ed, with the three fixes
-below, each with a diagnostic report): new accounts on both phones, an
-encrypted group verified with SMP and a vouch, and a three-way call of
-1 min 40 s. At the start the desktop and the Android 15 phone could not
-hear each other. Both rebuilt their connection, and within about 25 s that
-line was good. But the line between the phones, fine until then, carried
-almost nothing either way from the Android 15 phone's rebuild until the
-Pixel hung up 34 s later. The call was too short for a key change, and
-everyone hung up, so two of the three fixes were not exercised and the
-third did not act (docs/ROADMAP.md). Not merged.
-
-OTRv4+ is now described as a production release that has not been
-independently audited (README; the audit status is unchanged and linked from
-the top). The APK's version keeps `-experimental` and `-untested`, and its
-release notes their warning, until it is tested on devices
-(docs/VERSIONING.md). The
-owner signed off the SMP security wording below on 2026-12-02.
+**Verification run on this tree:** Python 9459 passed, 36 skipped (the
+whole suite, 21 min); Rust core 253 passed, and 253 with the `mls`
+feature (`--release --locked`); `cargo metadata --locked` accepts the
+three lockfiles that name the core. Ruff clean. Not run here: Clippy,
+the MLS crate's own tests, `cargo audit` and the app builds, which CI
+runs on the push.
 
 - **Group calls: the report says when a member moved, and when a repair
   had to wait (2026-12-16; the evening device test of 2026-12-16). On
@@ -136,6 +126,36 @@ owner signed off the SMP security wording below on 2026-12-02.
     one line, `call_keys_changed` (routine or strict, and the call's count
     of changes), and our frames moving to the new keys another,
     `call_sending_moved`. No epoch number and no key in either.
+
+## Android 0.7.0-experimental.rc.217-untested — 2026-12-02 — release candidate: production, not yet independently audited
+
+Client 10.33.1, Rust core 0.16.0, desktop 0.17.1. Talks to rc.216: the
+protocol and the wire format are unchanged. The last full device test was
+rc.194; calls were also tested on phones on rc.199 and rc.201. **Groups made before rc.194 do not work after updating;
+recreate them** (docs/MIGRATION.md).
+
+**Tried on devices on 2026-12-13** (this build, b439446: two phones and the
+desktop, each with a diagnostic report): new accounts, encrypted 1:1 chats,
+an encrypted group verified with SMP and a vouch, and a six-minute group
+call between all three, the desktop on its own echo cancellation. **Merged
+to `main` the same day at the owner's request.** The full device checklist
+(files, voice notes, 1:1 calls, the app lock) was not run again, so the
+APK keeps its `-untested` mark (docs/VERSIONING.md).
+
+**And on 2026-12-16, on `dev`** (the phones on 6b2bbf3, the desktop on
+7c9ddeb, each with a diagnostic report): new accounts on both phones, an
+encrypted group verified with SMP and a vouch, and a group call of
+6 min 45 s between all three, which tried the key-change fix below.
+**Merged to `main` the same day at the owner's request** (that fix and the
+RustSec dependency update). Same checklist caveat.
+
+OTRv4+ is now described as a production release that has not been
+independently audited (README; the audit status is unchanged and linked from
+the top). The APK's version keeps `-experimental` and `-untested`, and its
+release notes their warning, until it is tested on devices
+(docs/VERSIONING.md). The
+owner signed off the SMP security wording below on 2026-12-02.
+
 - **Group calls: the key change every 2 minutes no longer costs audio
   (2026-12-13; the device test of 2026-12-13). Tried on devices on
   2026-12-16 and merged to `main` that day.**
