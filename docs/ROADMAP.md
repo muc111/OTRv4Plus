@@ -270,8 +270,8 @@ second is proposed, not built. Both change what a device does in a call.
 ### Group calls: found in the device test of 2026-12-16
 
 The phones on 6b2bbf3, the desktop on 7c9ddeb; two calls. Each item says
-whether it is built; a built one is on `dev` and has not been tried on
-devices yet. Each changes what a device does in a call, except the
+whether it is built; a built one is on `dev`, and none has been seen
+working on devices yet (the evening test, below). Each changes what a device does in a call, except the
 report's key-change lines and the last, which is the desktop's sign-in.
 
 - **Two members who cannot hear each other are not repaired.** For the
@@ -348,6 +348,73 @@ report's key-change lines and the last, which is the desktop's sign-in.
   2026-12-11). Proposed, for the owner to decide: arm it also after a
   first sign-in that failed for a network reason, before any password was
   checked, under the same bound.
+
+### Group calls: the evening test of 2026-12-16
+
+All three on 44d71ed, which has the three items built above; one
+three-way call of 1 min 40 s, rung from the desktop. Nothing below is
+built. Each proposal changes what a device does in a call, except the
+report lines.
+
+- **One bad line was rebuilt from both ends.** From the start the desktop
+  heard about a fifth of the Android 15 phone's frames, and the Android 15
+  phone none of the desktop's. The phones heard each other, and the
+  desktop the Pixel, at about 70% or better. The desktop rebuilt at
+  19:06:50 and the Android 15 phone at 19:06:53, both `line_poor` with
+  `why=not_heard` and `poor=1`. The Pixel had joined about 10 s before,
+  and no report of its counted yet: its first covered a window that began
+  before the others had placed it (`GroupCalls._take_line`). So each
+  end's only reporter was the other end. The pair rule (`poor_pair`) never came into it. By
+  19:07:17 the desktop heard both phones at 96% or better, and by 19:07:27
+  both phones heard all of it. **Proposed:** in a call with two or more
+  others, `not_heard` needs at least two reporters. One reporter who hears
+  us poorly, while we hear them poorly, is a broken pair, and only one end
+  rebuilds first.
+- **A rebuild broke a line that was fine.** Before the Android 15 phone
+  rebuilt, the phones heard each other at 69% or better. After it, each
+  heard 0-1% of the other in every window, though the Pixel had the new
+  destination by 19:07:01 (its view of both members who moved had started
+  again by then). The desktop, which had rebuilt too, heard the new
+  destination at 62% and then 96%. The Pixel's audio began reaching the
+  other phone again 33 s after the rebuild, a second or two before the
+  Pixel hung up: the other phone's jitter buffer then counted 566 missing
+  frames, 34 s of the Pixel's audio. The reports cannot say why. The
+  likeliest cause is that the two phones had to find each other afresh on
+  I2P (a new destination is looked up in the network database, and so is
+  ours from a new one), and from the Pixel that took about 30 s. A rebuild
+  closes the old session as soon as the new one is up
+  (`GroupCallMedia.reopen`), so every line of the member who rebuilt
+  starts again, not only the bad one. **Proposed:** keep the old session
+  for 45 s after a rebuild and send each frame on both; a member that gets
+  our new destination sends to both of ours for those 45 s. A line that
+  worked then keeps working while the new path is found. A frame that
+  arrives both ways is refused the second time by the call's replay
+  window, as now, and is counted apart from bad frames. It costs twice the
+  traffic to and from that member for 45 s; no message changes.
+- **The report could not show the move, or a held repair.** That the Pixel
+  had the other phone's new destination could be read only from its line
+  view starting again, and a repair held back by the rebuild limit (2 in
+  any 5 minutes, 60 s apart) leaves no line at all. **Proposed:**
+  `participant_moved` when a member's destination changes (the member as
+  an alias, never the destination), and `line_poor_held` once when a
+  repair is due but held back (why, and the seconds until one is allowed).
+- **Not exercised.** The call was shorter than the 2-minute key change, so
+  the report has no `call_keys_changed`. Everyone hung up, so nobody was
+  taken out for vanishing. The desktop's call ended `alone` 5 s after the
+  last phone left, as it should.
+- **Also seen.** "Your microphone is sending silence" came up on the
+  Android 15 phone 14 s into the call, and was a false alarm again
+  (above). The Pixel's first try to create its account failed: six waits
+  for its new I2P router (`router_too_new`), then the server's address
+  unreachable. The second, 6 s later, worked; signing in then took 1:17,
+  66 s of it the first stream to the server. The desktop's admin account
+  was handed 143 notices from the server, 138 of them within 5 s of
+  signing in, each 115-116 characters (the report keeps only the length):
+  for the owner to look at on the server. The desktop held verified keys
+  for three members besides itself, with two phones in the test, so an
+  older account is still in the group. A group of more than five members
+  cannot have a call (`GroupCalls.too_large`), so test accounts no longer
+  used should come out of it.
 
 ### Better trust UX
 

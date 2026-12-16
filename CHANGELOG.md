@@ -26,6 +26,17 @@ encrypted group verified with SMP and a vouch, and a group call of
 **Merged to `main` the same day at the owner's request** (that fix and the
 RustSec dependency update). Same checklist caveat.
 
+**And that evening, on `dev`** (all three on 44d71ed, with the three fixes
+below, each with a diagnostic report): new accounts on both phones, an
+encrypted group verified with SMP and a vouch, and a three-way call of
+1 min 40 s. At the start the desktop and the Android 15 phone could not
+hear each other. Both rebuilt their connection, and within about 25 s that
+line was good. But the line between the phones, fine until then, carried
+almost nothing either way from the Android 15 phone's rebuild until the
+Pixel hung up 34 s later. The call was too short for a key change, and
+everyone hung up, so two of the three fixes were not exercised and the
+third did not act (docs/ROADMAP.md). Not merged.
+
 OTRv4+ is now described as a production release that has not been
 independently audited (README; the audit status is unchanged and linked from
 the top). The APK's version keeps `-experimental` and `-untested`, and its
@@ -34,8 +45,8 @@ release notes their warning, until it is tested on devices
 owner signed off the SMP security wording below on 2026-12-02.
 
 - **Group calls: two members who cannot hear each other are repaired
-  (2026-12-16; the device test of 2026-12-16). On `dev`, not yet tried on
-  devices.**
+  (2026-12-16; the device test of 2026-12-16). On `dev`, not yet seen
+  working on devices.**
   - For the first 100 s of a three-way call the Pixel heard none of the
     desktop, and the desktop a fifth of the Pixel, then none; both heard
     the other phone well, and it them. The repair acted only when everyone
@@ -48,9 +59,15 @@ owner signed off the SMP security wording below on 2026-12-02.
     rebuilds only if the pair is still poor four reports after that. Within
     the same limit as every rebuild: 2 in any 5 minutes, 60 s apart. The
     report calls it `line_poor` with `why=poor_pair`.
+  - It did not act in the evening test. The bad line at the start was
+    rebuilt from both ends by the older rule, because each end had only
+    the other's report so far. The line between the phones that the second
+    rebuild broke came back by itself after about 30 s, before this rule
+    could act: it measures a line afresh after a member moves, and a member
+    that has just rebuilt waits 60 s.
 - **Group calls: a member whose app stops mid-call is taken out of the
   call (2026-12-16; the device test of 2026-12-16). On `dev`, not yet
-  tried on devices.**
+  seen working on devices.**
   - The desktop's app stopped 80 s into a three-way call without saying
     it was leaving. The Pixel hung up, and the other phone stayed in the
     call with the desktop listed, microphone on, for 4.5 minutes, until
@@ -66,7 +83,7 @@ owner signed off the SMP security wording below on 2026-12-02.
     back: their reports could not reach us. Phones on versions that send
     no line reports are never taken out this way, as before.
 - **Group calls: the report says when the keys change (2026-12-16; the
-  device test of 2026-12-16). On `dev`, not yet tried on devices.**
+  device test of 2026-12-16). On `dev`, not yet seen working on devices.**
   - The key changes in that test's call cost no audio, but the diagnostic
     report could not show that one happened, or when. Now each change is
     one line, `call_keys_changed` (routine or strict, and the call's count
