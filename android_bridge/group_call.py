@@ -21,7 +21,9 @@ What this module decides, and where each guarantee comes from:
     added, removed or replaced) is STRICT: we send under the new epoch at
     once and keep the old only GRACE_SECONDS, since whoever it removed
     holds the old epoch. Each epoch gets its own RustGroupVoice, created
-    once per call, so a key's frame counter never starts over.
+    once per call, so a key's frame counter never starts over. The report
+    says when: `call_keys_changed` (routine or strict, with the call's
+    count of changes) and `call_sending_moved` -- never an epoch or a key.
   * WHO IS IN THE CALL: only members we hold an SMP-verified binding for
     (the same rule as "verified" in the group). Control messages travel as
     MLS application messages, so they are encrypted, authenticated to a
@@ -1042,10 +1044,12 @@ class GroupCalls:
         call.key_changes += 1
         if routine:
             if call.newer is not None:
-                self._switch(call)            # the change before: ours from now
+                self._switch(call, "next_change")   # the change before: ours from now
             call.newer = fresh
             call.switch_at = now + self.SEND_DELAY_SECONDS
             call.keep_until = now + self.ROUTINE_KEEP_SECONDS
+            _TRACE.record("group_call", "call_keys_changed", "info",
+                          call=call.tag, kind="routine", changes=call.key_changes)
             return True
         # Strict: whoever this commit removed holds every older epoch, so we
         # send under the new one at once and keep the last one only for
@@ -1057,15 +1061,23 @@ class GroupCalls:
         call.voice, call.newer, call.older = fresh, None, keep
         call.switch_at = 0.0
         call.drop_older_at = now + self.GRACE_SECONDS
+        _TRACE.record("group_call", "call_keys_changed", "info",
+                      call=call.tag, kind="strict", changes=call.key_changes)
         return True
 
-    def _switch(self, call: _Call) -> None:
+    def _switch(self, call: _Call, why: str = "on_time") -> None:
         """Lock held. Our frames go under the newer epoch from now; the one
-        we sent under is kept for receiving until `keep_until`."""
+        we sent under is kept for receiving until `keep_until`. Traced with
+        why now: `on_time` (SEND_DELAY_SECONDS after the change), `joiner`
+        (someone joined in the newer epoch) or `next_change` (another change
+        came first). A strict change moves our frames at once, so its
+        `call_keys_changed` line is the move too."""
         if call.older is not None:
             call.older.zeroize()
         call.older, call.voice, call.newer = call.voice, call.newer, None
         call.drop_older_at, call.switch_at = call.keep_until, 0.0
+        _TRACE.record("group_call", "call_sending_moved", "info",
+                      call=call.tag, why=why)
 
     def _routine(self, room: str, before: Dict[str, str], after: Dict[str, str]) -> bool:
         """Lock held. Whether a commit left the group's members as they were:
@@ -1212,7 +1224,7 @@ class GroupCalls:
                         # Read in the newer epoch, so said from it: whoever
                         # joins now holds that one alone (ROTATION). Ours go
                         # under it at once rather than SEND_DELAY_SECONDS on.
-                        self._switch(call)
+                        self._switch(call, "joiner")
                 joined = call.joined
             if full:
                 _TRACE.record("group_call", "call_full", "warning",

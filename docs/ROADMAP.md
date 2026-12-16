@@ -269,9 +269,10 @@ second is proposed, not built. Both change what a device does in a call.
 
 ### Group calls: found in the device test of 2026-12-16
 
-The phones on 6b2bbf3, the desktop on 7c9ddeb; two calls. All proposed,
-not built: each changes what a device does in a call, except the last,
-which is the desktop's sign-in.
+The phones on 6b2bbf3, the desktop on 7c9ddeb; two calls. Each item says
+whether it is built; a built one is on `dev` and has not been tried on
+devices yet. Each changes what a device does in a call, except the
+report's key-change lines and the last, which is the desktop's sign-in.
 
 - **Two members who cannot hear each other are not repaired.** For the
   first 100 s of the second call the Pixel heard none of the desktop's
@@ -317,8 +318,10 @@ which is the desktop's sign-in.
 - **The reports do not show key changes.** Nothing is recorded when the
   call's keys change, or when our frames move to the new keys. So a test
   can show that a key change cost nothing, but not that it happened.
-  Proposed: one line per change (routine or strict, no epoch numbers or
-  keys) and one when sending moves.
+  **Built on `dev` (2026-12-16):** one line per change,
+  `call_keys_changed` (routine or strict, and the call's count of changes),
+  and one when our frames move to the new keys, `call_sending_moved` (on
+  time, for a joiner, or for the next change). No epoch number, no key.
 - **"Your microphone is sending silence" while a member is only quiet.**
   The warning came up once on each of the three devices in the second
   call, and each time the microphone gave sound again a few seconds

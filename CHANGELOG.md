@@ -32,6 +32,13 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: the report says when the keys change (2026-12-16; the
+  device test of 2026-12-16). On `dev`, not yet tried on devices.**
+  - The key changes in that test's call cost no audio, but the diagnostic
+    report could not show that one happened, or when. Now each change is
+    one line, `call_keys_changed` (routine or strict, and the call's count
+    of changes), and our frames moving to the new keys another,
+    `call_sending_moved`. No epoch number and no key in either.
 - **Group calls: the key change every 2 minutes no longer costs audio
   (2026-12-13; the device test of 2026-12-13). On `dev` after the merge;
   tried on devices on 2026-12-16.**
@@ -54,9 +61,10 @@ owner signed off the SMP security wording below on 2026-12-02.
   - On devices (2026-12-16): a call of 6 min 45 s between two phones and
     the desktop, so three key changes. Over the whole call the three
     refused 1, 12 and 17 frames (372, 178 and 181 on 2026-12-13), with no
-    `receive_stalled` and no rebuild at a key change. The reports do not
-    say when a key change happened (docs/ROADMAP.md); the 120 s self-update
-    is checked against the real MLS core in tests/test_group_calls.py.
+    `receive_stalled` and no rebuild at a key change. That test's reports
+    did not say when a key change happened (they do on `dev` now:
+    `call_keys_changed`); the 120 s self-update is checked against the real
+    MLS core in tests/test_group_calls.py.
 - **Desktop calls: an echo canceller that gives only silence no longer
   silences the call (2026-12-12; the desktop's log of 2026-12-12).**
   - In a three-way group call the desktop's microphone sent 154 s of
