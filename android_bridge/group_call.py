@@ -63,7 +63,8 @@ What this module decides, and where each guarantee comes from:
     whose ring is taken up instead); answered elsewhere (nobody reached it,
     and a call in another group was started or joined: `make_room_for`);
     nobody admitted for ALONE_SECONDS (ALL_LEFT_SECONDS once everyone who
-    was in it has left); or our own connection to the server
+    was in it has left -- or is gone: their app stopped, `_gone`); or our
+    own connection to the server
     gone for RECONNECT_GRACE with nobody's audio arriving (`connection_lost`;
     until then the call says it is reconnecting, and is joined again when
     its room is: `room_back`). A call nobody reaches is also probed
@@ -187,7 +188,9 @@ RECONNECT_GRACE = 120.0
 LINE_GAP = 10.0
 #: A participant whose last report is older than this, and who is not heard
 #: either, is not reaching the room at all: their connection to the server is
-#: down, theirs to repair, not ours (`line_state` "lost").
+#: down, theirs to repair, not ours (`line_state` "lost"). Lost for
+#: RECONNECT_GRACE more -- as long as one whose connection dropped has to come
+#: back -- they are taken out of the call as if they had left (`_gone`).
 LINE_STALE = 25.0
 #: Below this share of frames arriving, a line is poor (gaps you hear); at or
 #: above GOOD_PCT it is good.
@@ -263,6 +266,9 @@ class _Call:
     #: When our stream to the server dropped during this call, 0 while
     #: connected (RECONNECT_GRACE).
     offline_since: float = 0.0
+    #: When it last came back (`room_back`): reports that could not reach us
+    #: while we were away are not counted against anyone (`_gone`).
+    back_at: float = 0.0
     #: LINE REPORTS (LINE_GAP): frames accepted from each participant since
     #: `line_since` (0 until the first window opens).
     got: Dict[str, int] = field(default_factory=dict)
@@ -617,7 +623,8 @@ class GroupCalls:
           reporting  who has sent a line report in this call (an older
                      client never does);
           lost       who reports, but whose last report and last frame are
-                     both older than LINE_STALE: their connection is down.
+                     both older than LINE_STALE: their connection is down
+                     (taken out of the call RECONNECT_GRACE later: `_gone`).
         Empty when we are in no call there."""
         with self._lock:
             call = self._calls.get(room)
@@ -688,6 +695,7 @@ class GroupCalls:
             if back:
                 away = self._clock() - call.offline_since
                 call.offline_since = 0.0
+                call.back_at = self._clock()
                 call_id, tag = call.call_id, call.tag
         if leave is not None:
             try:
@@ -811,9 +819,10 @@ class GroupCalls:
         """Call about once a second: ends a call whose group is gone, checks
         every participant again, admits who was verified since, ends a call
         nobody is left in, drops a previous epoch after the grace period, has
-        the starter force a rekey every REKEY_SECONDS, and ends a call our
-        connection has been gone from for RECONNECT_GRACE with nobody's audio
-        arriving (`connection_lost`)."""
+        the starter force a rekey every REKEY_SECONDS, takes out a participant
+        whose app stopped (`_gone`), and ends a call our connection has been
+        gone from for RECONNECT_GRACE with nobody's audio arriving
+        (`connection_lost`)."""
         with self._lock:
             room = self._active
         # The group is no longer on this device -- deleted (by its owner or a
@@ -858,6 +867,15 @@ class GroupCalls:
                      and now - call.probed_at >= self.PROBE_GAP)
             if probe:
                 call.probed_at = now
+            gone = [] if away else self._gone(call, now)
+            for who in gone:
+                call.peers.pop(who, None)
+                call.pending.pop(who, None)
+                call.paused_peers.discard(who)
+                self._forget_line(call, who)
+            if gone and not call.peers:
+                call.alone_since = call.alone_since or now
+                call.emptied = True             # the last one went, as if they left
             # Away, nothing can be said in the room: no report, and the
             # window starts again when we are back.
             line = None if away else self._close_line_window(call, now)
@@ -867,6 +885,13 @@ class GroupCalls:
         if lost:
             self._emit(GroupChanged(peer=room, change="call_connection_lost"))
             self.hangup(room, reason="connection_lost")
+            return
+        for who in gone:
+            _TRACE.record("group_call", "participant_removed", "warning", jid=who,
+                          reason="gone", peers=peers, call=tag)
+            self._emit(GroupChanged(peer=room, change="call_participant_left",
+                                    detail=who[:200]))
+        if gone and self._settle_alone(room):
             return
         if due:
             try:
@@ -1415,6 +1440,32 @@ class GroupCalls:
         for who in live:
             call.heard.setdefault(who, now)
         return bool(live) and all(now - call.heard[w] >= self.ORPHAN_SILENT for w in live)
+
+    def _gone(self, call: "_Call", now: float) -> List[str]:
+        """Lock held. Participants whose app stopped mid-call without a
+        "leave" (device test, 2026-12-16: the desktop's app stopped, the
+        Pixel hung up, and the other phone stayed in the call with the
+        desktop listed in it, microphone on, until its own connection dropped
+        4.5 minutes later). Gone: they have sent line reports in this call,
+        and for LINE_STALE + RECONNECT_GRACE no report, no frame and no new
+        destination of theirs has reached us while we could hear the room --
+        `lost` in `line_state` for as long as a participant whose connection
+        dropped has to come back. Taken out as one who said "leave", their
+        "join" or "here" admits them again. One who never reports (an older
+        client) is never gone, as before; nor is anyone while we are away."""
+        if not call.joined or call.offline_since:
+            return []
+        quiet = self.LINE_STALE + self.RECONNECT_GRACE
+        since = max(call.joined_at, call.back_at)
+        gone = []
+        for who in call.peers:
+            at = call.line_at.get(who)
+            if at is None:
+                continue
+            last = max(at, call.heard.get(who, 0.0), call.placed_at.get(who, 0.0), since)
+            if now - last > quiet:
+                gone.append(who)
+        return sorted(gone)
 
     def _could_take(self, room: str, start: bool) -> bool:
         """Whether starting ([start]) or joining [room]'s call could go ahead

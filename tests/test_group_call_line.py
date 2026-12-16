@@ -194,6 +194,102 @@ def test_a_participant_that_never_reports_is_treated_as_before():
     assert _bridge(a).line_due(ROOM) == (1, "poor_rx")
 
 
+# -- a participant whose app stopped (device test, 2026-12-16) --------------------
+
+GONE = int(GC.LINE_STALE + GC.RECONNECT_GRACE)
+
+
+def _three():
+    w, (a, b, c) = A._world(3)
+    A._found(w, a, [b, c])
+    p = A.Phones(w).equip()
+    p.verify(a, b, c)
+    for m in (a, b, c):
+        m.calls._frame_ms = 1000
+    a.calls.start(ROOM)
+    b.calls.join(ROOM)
+    c.calls.join(ROOM)
+    p.tick(a, b, c)
+    _run(p, 2 * WINDOW + 1, (a, b, c))          # everyone has reported
+    for m in (a, b, c):
+        assert A._remote(m) == A._others(m, a, b, c)
+    return w, p, a, b, c
+
+
+def _gone_lines():
+    return [e["fields"] for e in TRACE.events() if e["event"] == "participant_removed"
+            and e["fields"].get("reason") == "gone"]
+
+
+def test_the_last_one_left_is_not_kept_in_the_call_by_one_whose_app_stopped():
+    """The first call of 2026-12-16: the desktop's app stopped mid-call with
+    no "leave", the Pixel hung up, and the other phone stayed in the call --
+    microphone on, the desktop listed -- until its own connection dropped
+    4.5 minutes later. Now the one whose app stopped is taken out once it has
+    been lost for RECONNECT_GRACE, and the call ends as when everyone left."""
+    TRACE.clear()
+    _w, p, a, b, c = _three()                  # c: the desktop
+    _run(p, 5, (a, b))                          # c's app has stopped
+    b.calls.hangup(ROOM)                        # the Pixel hangs up
+    _run(p, GONE - 10, (a,))
+    assert A._remote(a) == [c.jid], "still within the grace"
+    assert a.calls.line_state(ROOM)["lost"] == [c.jid]
+    _run(p, 6, (a,))
+    assert A._remote(a) == []
+    assert "call_participant_left" in A._changes(a)
+    assert len(_gone_lines()) == 1
+    _run(p, int(GC.ALL_LEFT_SECONDS) + 1, (a,))
+    assert a.calls.active() is None, "the last one stayed in the call"
+    assert "call_ended" in A._changes(a)
+    TRACE.clear()
+
+
+def test_one_who_comes_back_is_admitted_again():
+    """Taken out, then back (the app had stalled): nobody sends to them any
+    more, so they hear nobody, say "here" (PROBE) and are admitted again."""
+    _w, p, a, b, c = _three()
+    _run(p, GONE + 2, (a, b))                   # c stalls
+    assert A._remote(a) == [b.jid] and A._remote(b) == [a.jid]
+    _run(p, int(GC.ORPHAN_SILENT + GC.PROBE_GAP) + 2, (a, b, c))
+    assert A._remote(a) == [b.jid, c.jid] and A._remote(b) == [a.jid, c.jid]
+
+
+def test_one_off_the_server_whose_audio_still_arrives_stays():
+    """No reports (their stream to the server is down) but their frames
+    arrive: they are in the call, as before."""
+    w, p, a, b, c = _three()
+    post = w.room.post
+    w.room.post = lambda sender, body: None if sender == c.jid else post(sender, body)
+    _run(p, 2 * GONE, (a, b, c))
+    assert A._remote(a) == [b.jid, c.jid]
+
+
+def test_one_who_never_reports_is_never_taken_out():
+    """An older client sends no line reports: silence alone does not take
+    them out (the probe and the rebuild handle it, as before)."""
+    _w, p, a, b = _two()
+    b.calls._send_line = lambda *_a, **_k: None
+    _run(p, 2 * GONE, (a,), ticking=(a, b))
+    assert A._remote(a) == [b.jid]
+
+
+def test_our_own_absence_takes_nobody_out():
+    """Reports cannot reach us while we are away. b is paused (silent on
+    purpose, so the call is not dead), we are away longer than the grace,
+    and come back: b is not taken out for the reports we could not get."""
+    w, p, a, b = _two()
+    b.calls.pause(True)
+    _run(p, WINDOW + 1, (a,), ticking=(a, b))
+    A._drop(w, a)
+    _run(p, GONE + 30, (a,), ticking=(a, b))
+    assert A._remote(a) == [b.jid], "taken out while we were away"
+    A._back(w, a)
+    _run(p, 3, (a,), ticking=(a, b))
+    assert A._remote(a) == [b.jid], "taken out for reports we could not get"
+    _run(p, GONE, (a,), ticking=(a, b))
+    assert A._remote(a) == [b.jid]
+
+
 # -- what is not judged ------------------------------------------------------------
 
 def test_a_paused_participant_is_not_judged():
@@ -367,3 +463,4 @@ def test_both_apps_read_the_line_and_show_it():
             assert '"%s"' % key in source, key
     for screen in (read(*kt, "ui", "ConversationGroupUi.kt"), read(*desk, "ui", "GroupPane.kt")):
         assert "callLineText(" in screen
+

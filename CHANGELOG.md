@@ -32,6 +32,23 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: a member whose app stops mid-call is taken out of the
+  call (2026-12-16; the device test of 2026-12-16). On `dev`, not yet
+  tried on devices.**
+  - The desktop's app stopped 80 s into a three-way call without saying
+    it was leaving. The Pixel hung up, and the other phone stayed in the
+    call with the desktop listed, microphone on, for 4.5 minutes, until
+    its own connection dropped. Had that held, the call would have stayed
+    up until hung up.
+  - Now a member from whom neither audio nor a line report has come for
+    2 min 25 s (25 s to count as lost, then the 2 minutes a dropped
+    connection has to come back) is taken out, as if they had hung up.
+    With nobody left, the call ends 5 s later, as when everyone hangs up.
+    If they come back, their join (or the "here" they send when they hear
+    nobody) lets them in again.
+  - Not while our own connection is down, nor for 2 min 25 s after it is
+    back: their reports could not reach us. Phones on versions that send
+    no line reports are never taken out this way, as before.
 - **Group calls: the report says when the keys change (2026-12-16; the
   device test of 2026-12-16). On `dev`, not yet tried on devices.**
   - The key changes in that test's call cost no audio, but the diagnostic

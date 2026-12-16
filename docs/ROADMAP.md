@@ -298,11 +298,14 @@ report's key-change lines and the last, which is the desktop's sign-in.
   nothing and probed the room every 30 s (`call_probe`). The call ended only
   when that phone's own connection dropped and `RECONNECT_GRACE` ran out.
   Had its connection held, the call would have stayed up until hung up.
-  Proposed: a participant `lost` (neither audio nor a line report for
-  `LINE_STALE`) for `RECONNECT_GRACE` more leaves the call here, as one
-  who said "leave". If they come back, their "join" admits them again.
-  A client that sends no line reports is never `lost`, so it is treated as
-  now.
+  **Built on `dev` (2026-12-16):** a participant `lost` (neither audio nor
+  a line report for `LINE_STALE`) for `RECONNECT_GRACE` more is taken out
+  of the call, as one who said "leave" (`GroupCalls._gone`); when nobody
+  is left the call ends `ALL_LEFT_SECONDS` later. Their "join", or the
+  "here" they send when they hear nobody, admits them again. Not while
+  our own connection is down, nor until `RECONNECT_GRACE` after it is
+  back. A client that sends no line reports is never `lost`, so it is
+  treated as before.
 - **A very late frame restarts its sender's playout.** `Playout.push`
   (client/otrv4plus_groupcall.py) takes a frame more than
   `RESTART_FRAMES` (100, 6 s) behind the newest from its sender as the
