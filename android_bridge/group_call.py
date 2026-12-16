@@ -622,6 +622,8 @@ class GroupCalls:
                      reports no older than LINE_STALE;
           reporting  who has sent a line report in this call (an older
                      client never does);
+          awaited    who has not, but was admitted (or moved) within
+                     LINE_STALE: their first report may still come;
           lost       who reports, but whose last report and last frame are
                      both older than LINE_STALE: their connection is down
                      (taken out of the call RECONNECT_GRACE later: `_gone`);
@@ -631,7 +633,8 @@ class GroupCalls:
         with self._lock:
             call = self._calls.get(room)
             if call is None or not call.joined:
-                return {"hear_them": {}, "heard_me": {}, "reporting": [], "lost": []}
+                return {"hear_them": {}, "heard_me": {}, "reporting": [], "awaited": [],
+                        "lost": []}
             now = self._clock()
             fresh = {w for w, at in call.line_at.items() if now - at <= self.LINE_STALE}
             return {
@@ -640,6 +643,8 @@ class GroupCalls:
                 "heard_me": {w: list(h) for w, h in call.heard_me.items()
                              if w in call.peers and w in fresh and h},
                 "reporting": sorted(w for w in call.line_at if w in call.peers),
+                "awaited": sorted(w for w in call.peers if w not in call.line_at
+                                  and now - call.placed_at.get(w, 0.0) <= self.LINE_STALE),
                 "lost": sorted(w for w, at in call.line_at.items()
                                if w in call.peers and now - at > self.LINE_STALE
                                and now - call.heard.get(w, 0.0) > self.LINE_STALE),

@@ -44,6 +44,20 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: one bad line at the start of a call is rebuilt from one
+  end (2026-12-16; the evening device test of 2026-12-16). On `dev`, not
+  yet tried on devices.**
+  - From the start of that three-way call the desktop and the Android 15
+    phone could not hear each other. The Pixel had joined 10 s before and
+    no report of its counted yet, so each end had only the other's report,
+    and both rebuilt their connection for "nobody hears me". The second
+    rebuild cut that phone's good line to the Pixel for about 30 s.
+  - Now, with two or more others in the call who report (or whose first
+    report may still come), "nobody hears me" needs two of them. One
+    report alone, poor both ways, is a broken pair: the end whose account
+    sorts first rebuilds first, the other only if the pair is still poor
+    four reports later. With one other in the call, or others that never
+    report (older versions), one report decides, as before.
 - **Group calls: two members who cannot hear each other are repaired
   (2026-12-16; the device test of 2026-12-16). On `dev`, not yet seen
   working on devices.**

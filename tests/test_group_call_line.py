@@ -539,3 +539,78 @@ def test_a_pair_repair_is_reported_as_a_poor_line():
     assert lines and lines[-1]["why"] == "poor_pair" and lines[-1]["poor"] == "1"
     assert br._reopens == 1, "one of the same MAX_REOPENS"
     TRACE.clear()
+
+
+# -- one bad line, one rebuild (device test, 2026-12-16 evening) --------------------
+
+def _late_third(*losses):
+    """a starts, b joins, and each line in [losses] ((from, to, keep), by
+    letter) loses frames from the start; c joins 15 s in. At 20 s a and b
+    hold two reports of each other, and c has made none yet."""
+    w, (a, b, c) = A._world(3)
+    A._found(w, a, [b, c])
+    p = A.Phones(w).equip()
+    p.verify(a, b, c)
+    for m in (a, b, c):
+        m.calls._frame_ms = 1000
+    who = {"a": a, "b": b, "c": c}
+    lossy = Lossy(p)
+    for frm, to, keep in losses:
+        lossy.set(who[frm], who[to], keep)
+    a.calls.start(ROOM)
+    b.calls.join(ROOM)
+    p.tick(a, b)
+    _run(p, 2 * WINDOW - 5, (a, b))
+    c.calls.join(ROOM)
+    p.tick(a, b, c)
+    _run(p, 5, (a, b, c))
+    return w, p, a, b, c
+
+
+def test_one_bad_line_at_the_start_is_rebuilt_from_one_end_only():
+    """The evening call of 2026-12-16: from the start the desktop and the
+    Android 15 phone could not hear each other. The Pixel had joined 10 s
+    before, and no report of its counted yet, so each end's only reporter
+    was the other end: both rebuilt ("not_heard"), and the second rebuild
+    cut its good line to the Pixel for about 30 s. Now one report is one
+    line, a broken pair: the end whose identity sorts first goes first."""
+    _w, _p, a, b, c = _late_third(("a", "b", 0.2), ("b", "a", 0.0))
+    for me in (a, b):
+        state = me.calls.line_state(ROOM)
+        assert state["awaited"] == [c.jid] and c.jid not in state["reporting"]
+    assert _bridge(a).line_due(ROOM) == (1, "poor_pair")
+    assert _bridge(b).line_due(ROOM) == (0, ""), "both ends at once"
+    assert _bridge(c).line_due(ROOM) == (0, "")
+
+
+def test_not_heard_by_both_others_waits_for_the_second_report():
+    """Our sending side failed: neither b nor c hears a. One report says so
+    first; a rebuilds once c's reports say so too."""
+    _w, p, a, b, c = _late_third(("a", "b", 0.0), ("a", "c", 0.0))
+    assert _bridge(a).line_due(ROOM) == (0, "")
+    _run(p, 2 * WINDOW, (a, b, c))
+    assert _bridge(a).line_due(ROOM) == (2, "not_heard")
+
+
+def test_one_who_never_reports_does_not_hold_the_rule_back():
+    """An older client in the call sends no reports: once its first could
+    have come (LINE_STALE), the one report there is decides, as before."""
+    w, (a, b, c) = A._world(3)
+    A._found(w, a, [b, c])
+    p = A.Phones(w).equip()
+    p.verify(a, b, c)
+    for m in (a, b, c):
+        m.calls._frame_ms = 1000
+    c.calls._send_line = lambda *_a, **_k: None          # c reports nothing
+    Lossy(p).set(a, b, 0.0)
+    a.calls.start(ROOM)
+    b.calls.join(ROOM)
+    c.calls.join(ROOM)
+    p.tick(a, b, c)
+    _run(p, 2 * WINDOW + 1, (a, b, c))
+    assert a.calls.line_state(ROOM)["awaited"] == [c.jid]
+    assert _bridge(a).line_due(ROOM) == (0, "")
+    _run(p, int(GC.LINE_STALE), (a, b, c))
+    state = a.calls.line_state(ROOM)
+    assert state["awaited"] == [] and state["reporting"] == [b.jid]
+    assert _bridge(a).line_due(ROOM) == (1, "not_heard")

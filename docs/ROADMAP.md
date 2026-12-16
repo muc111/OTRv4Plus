@@ -352,8 +352,9 @@ report's key-change lines and the last, which is the desktop's sign-in.
 ### Group calls: the evening test of 2026-12-16
 
 All three on 44d71ed, which has the three items built above; one
-three-way call of 1 min 40 s, rung from the desktop. Nothing below is
-built. Each proposal changes what a device does in a call, except the
+three-way call of 1 min 40 s, rung from the desktop. Each item says
+whether it is built; a built one is on `dev` and has not been tried on
+devices yet. Each changes what a device does in a call, except the
 report lines.
 
 - **One bad line was rebuilt from both ends.** From the start the desktop
@@ -366,9 +367,11 @@ report lines.
   before the others had placed it (`GroupCalls._take_line`). So each
   end's only reporter was the other end. The pair rule (`poor_pair`) never came into it. By
   19:07:17 the desktop heard both phones at 96% or better, and by 19:07:27
-  both phones heard all of it. **Proposed:** in a call with two or more
-  others, `not_heard` needs at least two reporters. One reporter who hears
-  us poorly, while we hear them poorly, is a broken pair, and only one end
+  both phones heard all of it. **Built on `dev` (2026-12-16):** in a call
+  with two or more others who report, or whose first report may still
+  come (`line_state` "awaited"), `not_heard` needs at least two
+  reporters (`GroupCallBridge.line_due`). One reporter who hears us
+  poorly, while we hear them poorly, is a broken pair, and only one end
   rebuilds first.
 - **A rebuild broke a line that was fine.** Before the Android 15 phone
   rebuilt, the phones heard each other at 69% or better. After it, each

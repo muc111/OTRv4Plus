@@ -71,7 +71,13 @@ REOPEN_GAP = 60.0
 # saw it. The line reports (GroupCalls, LINE GAP) say how much of each
 # direction arrives, and `line_due` repairs the side that failed:
 #   * not heard -- everyone who reports hears too little of us, in their
-#     last LINE_POOR_WINDOWS reports: our sending side; we rebuild;
+#     last LINE_POOR_WINDOWS reports: our sending side; we rebuild. With
+#     two or more others who report (or whose first report may still come:
+#     `line_state` "awaited"), two of them at least: one report is one line
+#     (device test, 2026-12-16 evening: the third member had just joined,
+#     so each end of one bad line had only the other's report, both
+#     rebuilt, and the second rebuild cut its good line to the third). One
+#     report alone, poor both ways, is a broken pair (below);
 #   * hard to hear -- we receive too little from everyone for
 #     LINE_POOR_WINDOWS windows: our receiving side; we rebuild. Except when
 #     they all say they hear US well: then their sending side is the likelier
@@ -447,7 +453,12 @@ class GroupCallBridge:
             return len(history) >= windows and max(history[-windows:]) < POOR_PCT
 
         reporters = [w for w in live if heard_me.get(w)]
-        if reporters and all(poor(heard_me[w], n) for w in reporters):
+        # With two or more others who report, or whose first report may
+        # still come, one report is one line: "not heard" takes two.
+        able = [w for w in live if w in state.get("reporting", ())
+                or w in state.get("awaited", ())]
+        if (reporters and len(reporters) >= min(2, len(able))
+                and all(poor(heard_me[w], n) for w in reporters)):
             return len(reporters), "not_heard"
         if all(poor(hear.get(w, []), n) for w in live):
             they_hear_us = (len(reporters) == len(live)
