@@ -77,7 +77,9 @@ What this module decides, and where each guarantee comes from:
     MAX_PARTICIPANTS. The transport is supplied by the caller
     (`send_datagram(destination, packet)`); this module never opens a
     socket, and never uses anything but the destinations members announced
-    inside the group.
+    inside the group. A member that moved (rebuilt its media session) is
+    sent to at the destination it moved from as well, for KEEP_OLD_SECONDS,
+    while it keeps that session.
 
 THE SAME STRUCTURE AS A 1:1 CALL (owner requirement, 2026-10-10):
 
@@ -174,6 +176,15 @@ PROBE_GAP = 30.0
 #: that drops us does not by itself end a call that still carries it. 120 s
 #: is the media path's budget elsewhere (1:1 call setup).
 RECONNECT_GRACE = 120.0
+#: A member's destination moved (their media session was rebuilt: "here").
+#: Their old session is kept this long (otrv4plus_groupcall.KEEP_OLD_SECONDS),
+#: and we send to it as well as to the new one, so a line that worked keeps
+#: working while the new destination is found (device test, 2026-12-16
+#: evening: from one phone the new one was not reached for about 30 s, and
+#: that line, fine until the rebuild, carried nothing for all of it). Only
+#: while they are in the call, only a destination they announced here, and
+#: not for a move we learn of while away or just back (`_place`).
+KEEP_OLD_SECONDS = 45.0
 # LINE REPORTS (device report, 2026-12-12). Two phones in a call each heard
 # the other in fragments or not at all, and each could see only what reached
 # it: in a call of two a phone cannot tell its own side's failure from the
@@ -287,6 +298,9 @@ class _Call:
     #: When our own destination last moved (`announce`): their reports on a
     #: window that began before it are about our old path.
     moved_at: float = 0.0
+    #: identity -> (the destination they moved from, until when it is sent
+    #: to as well): KEEP_OLD_SECONDS.
+    kept: Dict[str, Tuple[str, float]] = field(default_factory=dict)
 
 
 def mix(frames: List[bytes]) -> bytes:
@@ -327,6 +341,7 @@ class GroupCalls:
     RECONNECT_GRACE = RECONNECT_GRACE
     LINE_GAP = LINE_GAP
     LINE_STALE = LINE_STALE
+    KEEP_OLD_SECONDS = KEEP_OLD_SECONDS
 
     def __init__(self, groups: Any, *,
                  send_datagram: Callable[[str, bytes], None],
@@ -774,7 +789,10 @@ class GroupCalls:
     # -- media ------------------------------------------------------------------
 
     def send_audio(self, frame: bytes) -> int:
-        """Seal one frame and send it to every participant. Returns how many."""
+        """Seal one frame and send it to every participant -- and, for
+        KEEP_OLD_SECONDS after one moved, to the destination they moved
+        from: the same sealed packet, so no nonce is used twice. Returns how
+        many participants."""
         with self._lock:
             room = self._active
             call = self._calls.get(room) if room else None
@@ -782,12 +800,19 @@ class GroupCalls:
                 return 0
             packet = bytes(call.voice.seal(frame))
             dests = list(call.peers.values())
+            count = len(dests)
+            now = self._clock()
+            for who, (old, until) in list(call.kept.items()):
+                if now >= until or who not in call.peers:
+                    del call.kept[who]
+                elif old != call.peers[who]:
+                    dests.append(old)
         for dest in dests:
             try:
                 self._send_datagram(dest, packet)
             except Exception:
                 pass
-        return len(dests)
+        return count
 
     def on_datagram(self, packet: bytes) -> bool:
         """One media packet from the network. True if it was played."""
@@ -1004,13 +1029,23 @@ class GroupCalls:
 
     def _place(self, call: "_Call", who: str, dest: str) -> None:
         """Lock held. [who] is admitted at [dest]: newly, or moved there (a
-        rebuilt destination). A new path is measured afresh."""
+        rebuilt destination). A new path is measured afresh, and the one
+        they moved from is sent to as well for KEEP_OLD_SECONDS -- unless we
+        learn of the move while away, or catching up within LINE_STALE of
+        coming back (the room's replay, the answers to our join): such a
+        move is of unknown age, and its old session may be long closed."""
         old = call.peers.get(who)
         call.peers[who] = dest
         if old != dest:
-            call.placed_at[who] = self._clock()
+            now = self._clock()
+            call.placed_at[who] = now
             call.hear_them.pop(who, None)
             call.heard_me.pop(who, None)
+            live = not call.offline_since and now - call.back_at >= self.LINE_STALE
+            if old is not None and live:
+                call.kept[who] = (old, now + self.KEEP_OLD_SECONDS)
+            else:
+                call.kept.pop(who, None)
 
     @staticmethod
     def _forget_line(call: "_Call", who: str) -> None:

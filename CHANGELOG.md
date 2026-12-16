@@ -44,6 +44,25 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: a rebuild keeps the old connection for 45 s (2026-12-16;
+  the evening device test of 2026-12-16). On `dev`, not yet tried on
+  devices.**
+  - A rebuild closed the old connection the moment the new one was up, so
+    every line of the member who rebuilt started again, not only the bad
+    one. In that test the Pixel had the Android 15 phone's new address
+    within 8 s but reached it only about 30 s later, and the two phones,
+    fine until then, heard almost nothing of each other all that time.
+  - Now the old connection stays open for 45 s after a rebuild. It still
+    receives, every frame goes out on it too, and the others send to both
+    of that member's addresses for those 45 s, so a line that worked keeps
+    working while the new one is found. The same encrypted packet goes
+    both ways: nothing is encrypted twice, so no nonce is used twice, and
+    no message changes. A copy that arrives both ways is played once and
+    counted as `rx_dup`; `rx_kept` and `tx_kept` count what came in and
+    went out on the old connection. It costs twice the traffic to and from
+    that member for 45 s. Nothing goes to the old address of a member who
+    has left the call, nor to one learned while our own connection was
+    down or had just come back: that move is of unknown age.
 - **Group calls: one bad line at the start of a call is rebuilt from one
   end (2026-12-16; the evening device test of 2026-12-16). On `dev`, not
   yet tried on devices.**

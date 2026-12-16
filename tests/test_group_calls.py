@@ -419,6 +419,147 @@ class TestTermuxMedia:
         media._on_datagram(b"A" * 516 + b"\npayload")
         assert got == [b"payload"] and media.stats["rx"] == 1
 
+    # A rebuild keeps the old session a while (device test, 2026-12-16
+    # evening: the rebuild closed it at once, and a line that had worked
+    # through it carried nothing for 30 s while the new one was found).
+
+    @staticmethod
+    def _rebuilt_media():
+        """A media session on "old", with `reopen` making "new" -- no router."""
+        import otrv4plus_groupcall as gc
+
+        class Transport:
+            def __init__(self):
+                self.sent, self.closed = [], False
+
+            def sendto(self, data, addr):
+                self.sent.append(data)
+
+            def close(self):
+                self.closed = True
+
+        class Handle:
+            cancelled = False
+
+            def cancel(self):
+                self.cancelled = True
+
+        class Loop:
+            def __init__(self):
+                self.later = []
+
+            def call_later(self, delay, callback):
+                handle = Handle()
+                self.later.append((delay, callback, handle))
+                return handle
+
+        loop = Loop()
+        media = gc.GroupCallMedia(loop=loop, sam_host="127.0.0.1", sam_port=7656)
+        old = (Transport(), Transport())
+        new = (Transport(), Transport())
+        media._transport, media._control, media._session_id = old[0], old[1], "old"
+
+        async def create():
+            return None, new[0], new[1], "new", "NEWDEST"
+
+        media._create = create
+        return gc, media, loop, old, new
+
+    def test_a_rebuild_keeps_the_old_session_for_a_while(self):
+        import asyncio
+        from android_bridge import group_call as GC
+        gc, media, loop, old, new = self._rebuilt_media()
+        assert asyncio.run(media.reopen()) == "NEWDEST"
+        assert not old[0].closed and not old[1].closed
+        [(delay, close_kept, _handle)] = loop.later
+        assert delay == gc.KEEP_OLD_SECONDS == GC.KEEP_OLD_SECONDS
+        media.send_datagram("DEST", b"packet")
+        assert new[0].sent == [b"3.0 new DEST\npacket"]
+        assert old[0].sent == [b"3.0 old DEST\npacket"], "the same datagram on both"
+        assert media.stats["tx"] == 1 and media.stats["tx_kept"] == 1
+        close_kept()
+        assert old[0].closed and old[1].closed
+        media.send_datagram("DEST", b"packet2")
+        assert len(old[0].sent) == 1 and len(new[0].sent) == 2
+
+    def test_a_datagram_that_came_both_ways_is_played_once(self):
+        _gc, media, _loop, _old, _new = self._rebuilt_media()
+        played = []
+        media._calls = type("C", (), {"on_datagram": lambda self, p: played.append(p) or True})()
+        media._session_id = "new"
+        media._on_datagram(b"A" * 516 + b"\nframe-1", "old")    # by the kept session first
+        media._on_datagram(b"B" * 516 + b"\nframe-1", "new")    # its copy
+        media._on_datagram(b"A" * 516 + b"\nframe-2", "new")
+        assert played == [b"frame-1", b"frame-2"]
+        assert media.stats["rx"] == 2 and media.stats["rx_kept"] == 1
+        assert media.stats["rx_dup"] == 1 and media.stats["rx_bad"] == 0
+
+    def test_a_refused_datagram_is_not_taken_for_a_copy(self):
+        """Only datagrams played are remembered: one refused (its keys not
+        there yet, say) is tried again when it comes again."""
+        _gc, media, _loop, _old, _new = self._rebuilt_media()
+        answers = iter([False, True])
+        media._calls = type("C", (), {"on_datagram": lambda self, p: next(answers)})()
+        media._on_datagram(b"A" * 516 + b"\nframe")
+        media._on_datagram(b"A" * 516 + b"\nframe")
+        assert (media.stats["rx_bad"], media.stats["rx"], media.stats["rx_dup"]) == (1, 1, 0)
+
+    def test_the_datagrams_remembered_are_bounded(self):
+        gc, media, _loop, _old, _new = self._rebuilt_media()
+        media._calls = type("C", (), {"on_datagram": lambda self, p: True})()
+        for n in range(gc.RECENT_PACKETS + 10):
+            media._on_datagram(b"A" * 516 + b"\n" + str(n).encode())
+        assert len(media._recent) == gc.RECENT_PACKETS
+
+    def test_one_session_is_kept_at_a_time_and_none_after_hanging_up(self):
+        import asyncio
+        _gc, media, loop, old, new = self._rebuilt_media()
+        asyncio.run(media.reopen())
+        newer = (type(new[0])(), type(new[1])())
+
+        async def create():
+            return None, newer[0], newer[1], "newer", "NEWERDEST"
+
+        media._create = create
+        asyncio.run(media.reopen())
+        assert old[0].closed and old[1].closed, "the session kept from the first"
+        assert loop.later[0][2].cancelled
+        assert media._kept[2] == "new" and not new[0].closed
+        media.close()
+        assert new[0].closed and new[1].closed and newer[0].closed
+        assert loop.later[1][2].cancelled and media._kept is None
+
+    def test_each_session_says_which_it_is(self, monkeypatch):
+        """What reaches a session is counted against it (rx_kept): the
+        session a path built before the call becomes says its own id."""
+        import asyncio
+        import socket
+        import otrv4plus_groupcall as gc
+        import otrv4plus_warmpath as warm
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.bind(("127.0.0.1", 0))
+        sock.setblocking(False)
+        spare = type("Spare", (), {"sock": sock, "control": None,
+                                   "session_id": "warm-sid", "dest": "WARMDEST"})()
+        monkeypatch.setattr(warm.WARM, "take", lambda endpoint=None: spare)
+
+        async def go():
+            loop = asyncio.get_running_loop()
+            media = gc.GroupCallMedia(loop=loop, sam_host="127.0.0.1", sam_port=7656)
+            arrived = loop.create_future()
+            media._on_datagram = lambda data, sid=None: arrived.done() or arrived.set_result(
+                (data, sid))
+            made = await media._create()
+            out = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                out.sendto(b"hello", sock.getsockname())
+                return await asyncio.wait_for(arrived, 5.0)
+            finally:
+                out.close()
+                made[1].close()
+
+        assert asyncio.run(go()) == (b"hello", "warm-sid")
+
 
 def test_pause_stops_our_audio_but_keeps_us_in_the_call():
     w, (a, b), net, now, heard = _calling(2)

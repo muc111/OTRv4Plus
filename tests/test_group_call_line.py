@@ -614,3 +614,82 @@ def test_one_who_never_reports_does_not_hold_the_rule_back():
     state = a.calls.line_state(ROOM)
     assert state["awaited"] == [] and state["reporting"] == [b.jid]
     assert _bridge(a).line_due(ROOM) == (1, "not_heard")
+
+
+# -- a rebuild keeps the old path a while (device test, 2026-12-16 evening) ------
+
+def _sent(p):
+    """Every (sender, destination, packet) the mesh is asked to carry, from
+    now on."""
+    log = []
+    send = p.mesh.send
+
+    def logged(frm, dest, packet):
+        log.append((frm, dest, bytes(packet)))
+        send(frm, dest, packet)
+
+    p.mesh.send = logged
+    return log
+
+
+def test_one_who_moved_is_sent_to_at_both_destinations_for_a_while():
+    """b rebuilt. b keeps the session it moved from KEEP_OLD_SECONDS
+    (otrv4plus_groupcall), so a sends each frame there as well as to the
+    new one -- the same sealed packet -- and then to the new one only."""
+    _w, p, a, b, c = _three()
+    _moved(p, b)
+    old, new = "dest-" + b.jid, "dest-new-" + b.jid
+    assert a.calls._calls[ROOM].peers[b.jid] == new
+    log = _sent(p)
+    assert a.calls.send_audio(b"\x01\x02" * 80) == 2, "two participants"
+    mine = {dest: packet for frm, dest, packet in log if frm == a.jid}
+    assert sorted(mine) == sorted([old, new, "dest-" + c.jid])
+    assert mine[old] == mine[new], "sealed once"
+    p.clock.advance(GC.KEEP_OLD_SECONDS)
+    del log[:]
+    a.calls.send_audio(b"\x01\x02" * 80)
+    assert sorted(d for f, d, _p in log if f == a.jid) == sorted([new, "dest-" + c.jid])
+
+
+def test_a_line_that_worked_keeps_working_while_the_new_destination_is_not_reached():
+    """The evening call: after the Android 15 phone rebuilt, the Pixel had
+    its new destination within 8 s but reached it only about 30 s later,
+    and heard nothing of it, nor it of the Pixel, all that time. The old
+    path still worked: now it carries the line until the new one does."""
+    _w, p, a, b, c = _three()
+    _moved(p, b)
+    new = "dest-new-" + b.jid
+    found = []
+    send = p.mesh.send
+    p.mesh.send = lambda frm, dest, packet: (
+        None if dest == new and frm == a.jid and not found else send(frm, dest, packet))
+    _run(p, 3 * WINDOW + 1, (a, b, c))          # 31 s: a reaches b by the old path only
+    assert b.calls.line_state(ROOM)["hear_them"][a.jid][-1] >= GC.GOOD_PCT
+    assert a.calls.line_state(ROOM)["heard_me"][b.jid][-1] >= GC.GOOD_PCT
+    for m in (a, b, c):
+        assert _bridge(m).line_due(ROOM) == (0, "")
+    found.append(True)                          # the new destination is reached
+    del p.mesh.calls["dest-" + b.jid]           # and b closes the old session
+    _run(p, 3 * WINDOW, (a, b, c))
+    assert b.calls.line_state(ROOM)["hear_them"][a.jid][-1] >= GC.GOOD_PCT
+
+
+def test_a_frame_that_comes_both_ways_counts_once():
+    """Both of b's paths work: b takes a's frame once (the second copy is
+    refused by the call's replay window), so its report on a stays true."""
+    _w, p, a, b, c = _three()
+    _moved(p, b)
+    call = b.calls._calls[ROOM]
+    before = call.got.get(a.jid, 0)
+    a.calls.send_audio(b"\x01\x02" * 80)
+    assert call.got.get(a.jid, 0) == before + 1
+
+
+def test_nothing_goes_to_the_old_destination_of_one_who_left():
+    _w, p, a, b, c = _three()
+    _moved(p, b)
+    b.calls.hangup(ROOM)
+    log = _sent(p)
+    a.calls.send_audio(b"\x01\x02" * 80)
+    assert [d for f, d, _p in log if f == a.jid] == ["dest-" + c.jid]
+    assert a.calls._calls[ROOM].kept == {}

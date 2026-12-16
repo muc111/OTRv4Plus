@@ -387,13 +387,17 @@ report lines.
   ours from a new one), and from the Pixel that took about 30 s. A rebuild
   closes the old session as soon as the new one is up
   (`GroupCallMedia.reopen`), so every line of the member who rebuilt
-  starts again, not only the bad one. **Proposed:** keep the old session
-  for 45 s after a rebuild and send each frame on both; a member that gets
-  our new destination sends to both of ours for those 45 s. A line that
-  worked then keeps working while the new path is found. A frame that
-  arrives both ways is refused the second time by the call's replay
-  window, as now, and is counted apart from bad frames. It costs twice the
-  traffic to and from that member for 45 s; no message changes.
+  starts again, not only the bad one. **Built on `dev` (2026-12-16):** the
+  old session is kept `KEEP_OLD_SECONDS` (45 s) after a rebuild, still
+  receiving, and each datagram is sent on it too (`GroupCallMedia._keep`);
+  a member that gets our new destination sends to both of ours for as long
+  (`GroupCalls.send_audio`), only while we are in the call, and not when it
+  learns of the move while away or just back (`GroupCalls._place`). The same
+  sealed packet goes both ways. A copy that arrives both ways is played
+  once and counted (`rx_dup`) before it reaches the replay window, which
+  stays the check; `rx_kept` and `tx_kept` count what the kept session
+  carried. It costs twice the traffic to and from that member for 45 s;
+  no message changes.
 - **The report could not show the move, or a held repair.** That the Pixel
   had the other phone's new destination could be read only from its line
   view starting again, and a repair held back by the rebuild limit (2 in

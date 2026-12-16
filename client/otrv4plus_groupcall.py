@@ -10,6 +10,11 @@
   * Inbound datagrams are forwarded by the router to a local UDP socket;
     each is handed to `GroupCalls.on_datagram`, which decrypts in Rust and
     drops anything not from a verified participant.
+  * A rebuild (`reopen`, the watchdog's repair) keeps the session it
+    replaces for KEEP_OLD_SECONDS, receiving on it and sending every
+    datagram on it too, as the others send to both of our destinations for
+    that long: a line that worked keeps working while the new destination is
+    found. A datagram that came both ways is played once (`rx_dup`).
   * Audio: the SAME chain as a 1:1 call (rc.62; group calls had a bare
     one -- no jitter buffer, no loss repair, no levelling):
       - send: microphone compressor and gain, Opus at the 1:1 settings
@@ -32,6 +37,7 @@ import otrv4plus_repo  # noqa: F401  (android_bridge importable from client/)
 import array
 import asyncio
 import collections
+import hashlib
 import secrets
 import socket
 import sys
@@ -65,7 +71,7 @@ def frame_peak(raw: bytes) -> int:
     return max(max(samples), -min(samples))
 import otrv4plus_audio as _audio
 import otrv4plus_mediapath as _mediapath
-from android_bridge.group_call import mix
+from android_bridge.group_call import KEEP_OLD_SECONDS, mix
 
 __all__ = ["GroupCallMedia", "Playout", "frame_number"]
 
@@ -76,6 +82,9 @@ MAX_DECODERS = 8
 RESTART_FRAMES = 100
 #: Concealment for a gap: at most this many synthesised frames (as 1:1).
 MAX_CONCEAL = 3
+#: Datagrams played that are remembered, to tell one that came both ways
+#: (KEEP_OLD_SECONDS): about 15 s of four others' frames at 60 ms.
+RECENT_PACKETS = 1024
 
 
 def frame_number(send_ts_ms: int) -> int:
@@ -243,13 +252,24 @@ class GroupCallMedia:
         self._speaker_comp = _audio.make_speaker_compressor()
         self._speaker_gain = _audio.make_speaker_gain()
         #: tx/rx: datagrams sent and accepted; rx_bad: received but refused
-        #: (not a participant, failed authentication, replay); decoded: Opus
-        #: frames decoded; heard: frames played that had someone's audio in
-        #: them; play_err/cap_err: the speaker or microphone failing. Read by
-        #: the app's diagnostics to tell which leg of a call is silent.
-        self.stats = {"tx": 0, "rx": 0, "rx_bad": 0, "decoded": 0, "heard": 0,
+        #: (not a participant, failed authentication, replay); rx_dup: the
+        #: same datagram again, come the other way after a rebuild; rx_kept,
+        #: tx_kept: of those accepted, how many came in on the session a
+        #: rebuild replaced, and datagrams sent on it (KEEP_OLD_SECONDS);
+        #: decoded: Opus frames decoded; heard: frames played that had
+        #: someone's audio in them; play_err/cap_err: the speaker or
+        #: microphone failing. Read by the app's diagnostics to tell which
+        #: leg of a call is silent.
+        self.stats = {"tx": 0, "rx": 0, "rx_bad": 0, "rx_dup": 0, "rx_kept": 0,
+                      "tx_kept": 0, "decoded": 0, "heard": 0,
                       "captured": 0, "play_err": 0, "cap_err": 0, "oversize": 0,
                       "reopened": 0}
+        #: The session a rebuild replaced, (transport, control, session id),
+        #: until KEEP_OLD_SECONDS after it; and the timer that closes it.
+        self._kept: Optional[tuple] = None
+        self._kept_timer = None
+        #: Digests of the datagrams played, oldest first (RECENT_PACKETS).
+        self._recent: "collections.OrderedDict[bytes, None]" = collections.OrderedDict()
         #: member -> monotonic time their last frame arrived (the watchdog's
         #: evidence that a leg of the call is alive; see GroupCallBridge).
         self._heard_at: Dict[str, float] = {}
@@ -320,23 +340,46 @@ class GroupCallMedia:
 
     async def reopen(self) -> str:
         """A NEW datagram session (new tunnels, new destination) in place of
-        the current one, which is closed once the new one is up -- we keep
-        sending on the old one meanwhile. For a call where audio stopped
-        arriving: our inbound tunnels, or the peer's cached route to them,
-        are what a fresh destination replaces. Returns the new destination,
-        which the caller announces to the group."""
+        the current one -- we keep sending on the old one meanwhile. For a
+        call where audio stopped arriving: our inbound tunnels, or the peer's
+        cached route to them, are what a fresh destination replaces. The old
+        one is kept KEEP_OLD_SECONDS once the new one is up (`_keep`).
+        Returns the new destination, which the caller announces to the
+        group."""
         made = await self._create()
-        old_transport, old_control = self._transport, self._control
+        old = (self._transport, self._control, self._session_id)
         (self._sock, self._transport, self._control, self._session_id,
          self._dest) = made
         self.stats["reopened"] += 1
-        for thing in (old_transport, old_control):
+        self._keep(old)
+        return self._dest
+
+    def _keep(self, old: tuple) -> None:
+        """On the loop. The session a rebuild replaced still receives, and
+        every datagram goes out on it too (`send_datagram`), for
+        KEEP_OLD_SECONDS: the others send to it as long (GroupCalls), and
+        from some of them the new destination may take that long to reach
+        (device test, 2026-12-16 evening). Then it is closed. One at a time:
+        a session kept from an earlier rebuild is closed now."""
+        self._drop_kept()
+        if old[0] is None and old[1] is None:
+            return
+        self._kept = old
+        self._kept_timer = self._loop.call_later(KEEP_OLD_SECONDS, self._drop_kept)
+
+    def _drop_kept(self) -> None:
+        kept, self._kept = self._kept, None
+        timer, self._kept_timer = self._kept_timer, None
+        if timer is not None:
+            timer.cancel()
+        if kept is None:
+            return
+        for thing in kept[:2]:
             if thing is not None:
                 try:
                     thing.close()
                 except Exception:
                     pass
-        return self._dest
 
     async def _create(self):
         # A path built before the call (otrv4plus_warmpath) skips the tunnel
@@ -351,7 +394,7 @@ class GroupCallMedia:
 
             class _WarmProto(asyncio.DatagramProtocol):
                 def datagram_received(self, data, addr):
-                    media._on_datagram(data)
+                    media._on_datagram(data, spare.session_id)
 
             transport, _ = await self._loop.create_datagram_endpoint(
                 _WarmProto, sock=spare.sock)
@@ -391,7 +434,7 @@ class GroupCallMedia:
 
         class _Proto(asyncio.DatagramProtocol):
             def datagram_received(self, data, addr):
-                media._on_datagram(data)
+                media._on_datagram(data, session_id)
 
         transport, _ = await self._loop.create_datagram_endpoint(_Proto, sock=sock)
         return sock, transport, control, session_id, dest
@@ -399,16 +442,40 @@ class GroupCallMedia:
     def send_datagram(self, dest: str, packet: bytes) -> None:
         if self._transport is None:
             return
+        sam = (self._sam_host, _voice.sam_udp_port())
         header = _voice.build_datagram_send_header(self._session_id, dest)
-        self._transport.sendto(header + packet, (self._sam_host, _voice.sam_udp_port()))
+        self._transport.sendto(header + packet, sam)
         self.stats["tx"] += 1
+        kept = self._kept
+        if kept is not None and kept[0] is not None:
+            # The same datagram on the session a rebuild replaced
+            # (KEEP_OLD_SECONDS): sealed once, so no nonce is used twice.
+            header = _voice.build_datagram_send_header(kept[2], dest)
+            kept[0].sendto(header + packet, sam)
+            self.stats["tx_kept"] += 1
 
-    def _on_datagram(self, data: bytes) -> None:
+    def _on_datagram(self, data: bytes, session_id: Optional[str] = None) -> None:
+        """A datagram that reached the session [session_id] (None: the one
+        we send on)."""
         _source, payload = _voice.split_datagram_receive(data)
         if not payload or self._calls is None:
             return
+        # A copy of one already played, come the other way after a rebuild
+        # (KEEP_OLD_SECONDS): counted, not refused as bad. Only datagrams
+        # that were played are remembered, so a copy of one refused (keys
+        # not yet there) still gets its chance; the replay window in Rust
+        # stays the check.
+        digest = hashlib.blake2b(payload, digest_size=8).digest()
+        if digest in self._recent:
+            self.stats["rx_dup"] += 1
+            return
         if self._calls.on_datagram(payload):
             self.stats["rx"] += 1
+            if session_id is not None and session_id != self._session_id:
+                self.stats["rx_kept"] += 1
+            self._recent[digest] = None
+            if len(self._recent) > RECENT_PACKETS:
+                self._recent.popitem(last=False)
         else:
             self.stats["rx_bad"] += 1
 
@@ -533,6 +600,7 @@ class GroupCallMedia:
             if t is not current and t.is_alive():
                 t.join(timeout=2.0)
         self._threads = []
+        self._drop_kept()
         if self._transport is not None:
             self._transport.close()
             self._transport = None
