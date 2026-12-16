@@ -78,7 +78,17 @@ REOPEN_GAP = 60.0
 #     fault, and they rebuild first (their reports of us tell them so); we
 #     wait LINE_HOLD_WINDOWS before rebuilding ours;
 #   * lost -- a participant whose reports stopped as well as their audio is
-#     off the server: theirs to repair, and no rebuild is spent on them.
+#     off the server: theirs to repair, and no rebuild is spent on them;
+#   * a broken pair -- one participant (or more) we hear too little of AND
+#     who hears too little of us, for LINE_POOR_WINDOWS, while the rest of
+#     the call is fine (device test, 2026-12-16: the Pixel and the desktop
+#     heard each other not at all for 100 s; both heard the other phone, and
+#     it them, so neither rule above applied). The path between the two
+#     failed, and either side's rebuild may mend it; each costs the rest of
+#     the call some of that side's audio, so one goes first: the side whose
+#     identity sorts first, after LINE_POOR_WINDOWS; the other only if the
+#     pair is still poor LINE_HOLD_WINDOWS after that (its view of the first
+#     side's line starts again when the first side's new destination comes).
 #: Consecutive poor windows before a line is repaired.
 LINE_POOR_WINDOWS = 2
 #: ...when the others hear us well, and so repair first.
@@ -418,7 +428,8 @@ class GroupCallBridge:
 
     def line_due(self, room: str) -> Tuple[int, str]:
         """(participants, why) when the line reports say our side should be
-        rebuilt, else (0, ""): "not_heard" or "poor_rx" (A BAD LINE, above)."""
+        rebuilt, else (0, ""): "not_heard", "poor_rx" or "poor_pair" (A BAD
+        LINE, above)."""
         from .group_call import GOOD_PCT, POOR_PCT
         state = self._line(room)
         if not state:
@@ -443,6 +454,15 @@ class GroupCallBridge:
                             and all(heard_me[w][-1] >= GOOD_PCT for w in live))
             if not they_hear_us or all(poor(hear[w], LINE_HOLD_WINDOWS) for w in live):
                 return len(live), "poor_rx"
+        pair = [w for w in reporters if poor(heard_me[w], n) and poor(hear.get(w, []), n)]
+        if pair:
+            me = state.get("me") or ""
+            if me and all(me < w for w in pair):
+                return len(pair), "poor_pair"
+            held = [w for w in pair if poor(heard_me[w], LINE_HOLD_WINDOWS)
+                    and poor(hear[w], LINE_HOLD_WINDOWS)]
+            if held:
+                return len(held), "poor_pair"
         return 0, ""
 
     def silent_participants(self, room: str, media: Any, now: float) -> list:
@@ -529,7 +549,7 @@ class GroupCallBridge:
                 self._reopened_at = time.monotonic()
                 self._reopen_times = getattr(self, "_reopen_times", []) + [self._reopened_at]
         if stalled:
-            line = why in ("not_heard", "poor_rx")
+            line = why in ("not_heard", "poor_rx", "poor_pair")
             _TRACE.record("group_call", "line_poor" if line else "receive_stalled", "warning",
                           silent=None if line else stalled, poor=stalled if line else None,
                           attempt=self._reopens, why=why or None)

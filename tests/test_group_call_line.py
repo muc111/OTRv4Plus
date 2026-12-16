@@ -464,3 +464,78 @@ def test_both_apps_read_the_line_and_show_it():
     for screen in (read(*kt, "ui", "ConversationGroupUi.kt"), read(*desk, "ui", "GroupPane.kt")):
         assert "callLineText(" in screen
 
+
+# -- a broken pair (device test, 2026-12-16) ----------------------------------------
+
+def _moved(p, m):
+    """[m]'s media session was rebuilt: a new destination, announced."""
+    dest = "dest-new-" + m.jid
+    p.mesh.calls[dest] = m.calls
+    m.calls._local_destination = lambda: dest
+    m.calls.announce(ROOM)
+
+
+def test_two_who_cannot_hear_each_other_are_repaired_one_side_first():
+    """The second call of 2026-12-16: the Pixel heard none of the desktop,
+    the desktop little and then none of the Pixel, for 100 s; both heard the
+    other phone well, and it them. Neither old rule fired (not everyone
+    hears us poorly; we do not hear everyone poorly). Now the side whose
+    identity sorts first repairs; the other waits."""
+    _w, p, a, b, c = _three()                   # alice < bob < carol
+    lossy = Lossy(p)
+    lossy.set(b, c, 0.0)
+    lossy.set(c, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b, c))
+    assert _bridge(b).line_due(ROOM) == (1, "poor_pair")
+    assert _bridge(c).line_due(ROOM) == (0, ""), "both sides at once"
+    assert _bridge(a).line_due(ROOM) == (0, ""), "a's lines are fine"
+
+
+def test_the_other_side_repairs_if_the_first_ones_repair_did_not_help():
+    _w, p, a, b, c = _three()
+    lossy = Lossy(p)
+    lossy.set(b, c, 0.0)
+    lossy.set(c, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b, c))
+    _moved(p, b)                                # b repairs: no better
+    lossy.owner["dest-new-" + b.jid] = b.jid    # the new path fails the same way
+    _run(p, 3 * WINDOW, (a, b, c))
+    assert _bridge(c).line_due(ROOM) == (0, ""), "c gives b's repair its chance"
+    _run(p, 2 * WINDOW, (a, b, c))
+    assert _bridge(c).line_due(ROOM) == (1, "poor_pair")
+
+
+def test_nobody_else_repairs_once_the_first_repair_mended_the_pair():
+    _w, p, a, b, c = _three()
+    lossy = Lossy(p)
+    lossy.set(b, c, 0.0)
+    lossy.set(c, b, 0.0)
+    _run(p, 2 * WINDOW + 1, (a, b, c))
+    _moved(p, b)
+    lossy.set(b, c, 1.0)                        # the new path carries both ways
+    lossy.set(c, b, 1.0)
+    _run(p, 6 * WINDOW, (a, b, c))
+    for m in (a, b, c):
+        assert _bridge(m).line_due(ROOM) == (0, "")
+    assert c.calls.line_state(ROOM)["hear_them"][b.jid][-1] >= GC.GOOD_PCT
+
+
+def test_a_pair_poor_one_way_only_is_left_as_before():
+    _w, p, a, b, c = _three()
+    Lossy(p).set(b, c, 0.0)                     # c does not hear b; b hears c
+    _run(p, 4 * WINDOW + 1, (a, b, c))
+    for m in (a, b, c):
+        assert _bridge(m).line_due(ROOM) == (0, "")
+
+
+def test_a_pair_repair_is_reported_as_a_poor_line():
+    import threading
+    TRACE.clear()
+    _w, p, a, b, c = _three()
+    br = _bridge(b)
+    br._lock, br._loop, br._media = threading.Lock(), None, None
+    br._rebuild(object(), ROOM, stalled=1, why="poor_pair")
+    lines = [e["fields"] for e in TRACE.events() if e["event"] == "line_poor"]
+    assert lines and lines[-1]["why"] == "poor_pair" and lines[-1]["poor"] == "1"
+    assert br._reopens == 1, "one of the same MAX_REOPENS"
+    TRACE.clear()

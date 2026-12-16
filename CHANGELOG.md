@@ -32,6 +32,21 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: two members who cannot hear each other are repaired
+  (2026-12-16; the device test of 2026-12-16). On `dev`, not yet tried on
+  devices.**
+  - For the first 100 s of a three-way call the Pixel heard none of the
+    desktop, and the desktop a fifth of the Pixel, then none; both heard
+    the other phone well, and it them. The repair acted only when everyone
+    heard us poorly or we heard everyone poorly, so neither side repaired
+    until the Pixel's other line dipped too.
+  - Now a member we hear poorly who also hears us poorly, for two reports
+    in a row (about 20 s), is a broken pair. One side rebuilds its
+    connection first, the one whose account sorts first, so the rest of
+    the call loses one side's audio for a moment, not both. The other side
+    rebuilds only if the pair is still poor four reports after that. Within
+    the same limit as every rebuild: 2 in any 5 minutes, 60 s apart. The
+    report calls it `line_poor` with `why=poor_pair`.
 - **Group calls: a member whose app stops mid-call is taken out of the
   call (2026-12-16; the device test of 2026-12-16). On `dev`, not yet
   tried on devices.**

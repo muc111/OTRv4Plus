@@ -285,11 +285,14 @@ report's key-change lines and the last, which is the desktop's sign-in.
   (`line_poor` with `poor=2`). Within 30 s the Pixel and the desktop heard
   each other at 96-100%. The rebuild cost the other phone part of the
   Pixel's audio for about 20 s (79%, then 47%), so only one side of a
-  pair should rebuild. Proposed: a participant whose line is poor both ways for
-  `LINE_POOR_WINDOWS` reports, while they still report, is a broken pair
-  path. The side whose identity sorts first rebuilds; the other rebuilds
-  after `LINE_HOLD_WINDOWS` if the pair is still poor. Both are within the
-  same rebuild budget as now.
+  pair should rebuild. **Built on `dev` (2026-12-16):** a participant whose
+  line is poor both ways for `LINE_POOR_WINDOWS` reports, while they still
+  report, is a broken pair path (`GroupCallBridge.line_due`, "poor_pair").
+  The side whose identity sorts first rebuilds; the other rebuilds after
+  `LINE_HOLD_WINDOWS` if the pair is still poor (its view of the first
+  side's line starts again when the first side's new destination comes).
+  Both are within the same rebuild budget as before. A pair poor one way
+  only is left as before.
 - **A member whose app stops mid-call is never taken out of it.** The
   desktop app stopped about 80 s into the first call (the reports cannot
   say whether it was closed or crashed) and sent no "leave". The Pixel hung

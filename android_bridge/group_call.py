@@ -624,7 +624,9 @@ class GroupCalls:
                      client never does);
           lost       who reports, but whose last report and last frame are
                      both older than LINE_STALE: their connection is down
-                     (taken out of the call RECONNECT_GRACE later: `_gone`).
+                     (taken out of the call RECONNECT_GRACE later: `_gone`);
+          me         our own identity: which side of a broken pair repairs
+                     first (GroupCallBridge.line_due).
         Empty when we are in no call there."""
         with self._lock:
             call = self._calls.get(room)
@@ -641,6 +643,7 @@ class GroupCalls:
                 "lost": sorted(w for w, at in call.line_at.items()
                                if w in call.peers and now - at > self.LINE_STALE
                                and now - call.heard.get(w, 0.0) > self.LINE_STALE),
+                "me": self._me(),
             }
 
     def line_summary(self, room: str) -> Dict[str, Any]:
