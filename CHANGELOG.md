@@ -19,6 +19,12 @@ to `main` the same day at the owner's request.** The full device checklist
 (files, voice notes, 1:1 calls, the app lock) was not run again, so the
 APK keeps its `-untested` mark (docs/VERSIONING.md).
 
+**And on 2026-12-16, on `dev`** (the phones on 6b2bbf3, the desktop on
+7c9ddeb, each with a diagnostic report): new accounts on both phones, an
+encrypted group verified with SMP and a vouch, and a group call of
+6 min 45 s between all three, which tried the key-change fix below. Same
+checklist caveat.
+
 OTRv4+ is now described as a production release that has not been
 independently audited (README; the audit status is unchanged and linked from
 the top). The APK's version keeps `-experimental` and `-untested`, and its
@@ -27,8 +33,8 @@ release notes their warning, until it is tested on devices
 owner signed off the SMP security wording below on 2026-12-02.
 
 - **Group calls: the key change every 2 minutes no longer costs audio
-  (2026-12-13; the device test of 2026-12-13). On `dev` after the merge,
-  not yet tried on devices.**
+  (2026-12-13; the device test of 2026-12-13). On `dev` after the merge;
+  tried on devices on 2026-12-16.**
   - Each member takes a key change when the commit reaches it through the
     room, seconds apart over I2P. The old keys were kept 2 s, so at the
     first change of a three-way call every member refused the others'
@@ -45,6 +51,12 @@ owner signed off the SMP security wording below on 2026-12-02.
   - The cost: a self-update heals 15 s later, and the old epoch's frames,
     which only its members can make, are taken 45 s instead of 2 s
     (docs/MLS_SECURITY_HARDENING.md §5).
+  - On devices (2026-12-16): a call of 6 min 45 s between two phones and
+    the desktop, so three key changes. Over the whole call the three
+    refused 1, 12 and 17 frames (372, 178 and 181 on 2026-12-13), with no
+    `receive_stalled` and no rebuild at a key change. The reports do not
+    say when a key change happened (docs/ROADMAP.md); the 120 s self-update
+    is checked against the real MLS core in tests/test_group_calls.py.
 - **Desktop calls: an echo canceller that gives only silence no longer
   silences the call (2026-12-12; the desktop's log of 2026-12-12).**
   - In a three-way group call the desktop's microphone sent 154 s of

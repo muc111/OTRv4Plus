@@ -235,8 +235,8 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
 
 ### Group calls: found in the device test of 2026-12-13
 
-The first is built on `dev`, not yet tried on devices; the second is
-proposed, not built. Both change what a device does in a call.
+The first is built on `dev` and was tried on devices on 2026-12-16; the
+second is proposed, not built. Both change what a device does in a call.
 
 - **The 2-minute key change can cost every member several seconds of
   audio.** Each device moves to the new epoch's keys when the commit
@@ -254,8 +254,11 @@ proposed, not built. Both change what a device does in a call.
   silence clock when the call's keys change, rather than counting refused
   frames as heard: a frame that does not open proves nothing, and anyone
   can send one (docs/MLS_SECURITY_HARDENING.md §5,
-  tests/test_group_call_gapless_rekey.py). To check on devices: no
-  `rx_bad` burst and no `receive_stalled` at the 2-minute marks.
+  tests/test_group_call_gapless_rekey.py). **Tried on devices on
+  2026-12-16:** in a call of 6 min 45 s between the same three (three
+  key changes) the devices refused 1, 12 and 17 frames in all, against
+  372, 178 and 181 on 2026-12-13, with no `receive_stalled` and no
+  rebuild at a key change.
 - **The desktop's fallback microphone.** When the echo-cancelled source
   gives only silence, the desktop listens to the plain microphone
   (b4394464). On the owner's desktop the default source reported muted
@@ -263,6 +266,79 @@ proposed, not built. Both change what a device does in a call.
   2026-12-12 the fallback would have found no microphone to move to.
   Proposed: prefer the source that feeds the canceller (the one in use)
   over the default.
+
+### Group calls: found in the device test of 2026-12-16
+
+The phones on 6b2bbf3, the desktop on 7c9ddeb; two calls. All proposed,
+not built: each changes what a device does in a call, except the last,
+which is the desktop's sign-in.
+
+- **Two members who cannot hear each other are not repaired.** For the
+  first 100 s of the second call the Pixel heard none of the desktop's
+  frames, and the desktop heard about a fifth of the Pixel's, then none.
+  Both heard the other phone, and the other phone heard both, well. The
+  line reports showed it from the first report on both sides, but
+  `GroupCallBridge.line_due` acts only when everyone hears us poorly, or
+  we hear everyone poorly, so nobody rebuilt. The repair came at
+  16:19:40, when the Pixel's link to the other phone dipped as well
+  (`line_poor` with `poor=2`). Within 30 s the Pixel and the desktop heard
+  each other at 96-100%. The rebuild cost the other phone part of the
+  Pixel's audio for about 20 s (79%, then 47%), so only one side of a
+  pair should rebuild. Proposed: a participant whose line is poor both ways for
+  `LINE_POOR_WINDOWS` reports, while they still report, is a broken pair
+  path. The side whose identity sorts first rebuilds; the other rebuilds
+  after `LINE_HOLD_WINDOWS` if the pair is still poor. Both are within the
+  same rebuild budget as now.
+- **A member whose app stops mid-call is never taken out of it.** The
+  desktop app stopped about 80 s into the first call (the reports cannot
+  say whether it was closed or crashed) and sent no "leave". The Pixel hung
+  up. The other phone stayed in the call with the desktop listed in it,
+  microphone on and sending, for another 4.5 minutes. In that time it heard
+  nothing and probed the room every 30 s (`call_probe`). The call ended only
+  when that phone's own connection dropped and `RECONNECT_GRACE` ran out.
+  Had its connection held, the call would have stayed up until hung up.
+  Proposed: a participant `lost` (neither audio nor a line report for
+  `LINE_STALE`) for `RECONNECT_GRACE` more leaves the call here, as one
+  who said "leave". If they come back, their "join" admits them again.
+  A client that sends no line reports is never `lost`, so it is treated as
+  now.
+- **A very late frame restarts its sender's playout.** `Playout.push`
+  (client/otrv4plus_groupcall.py) takes a frame more than
+  `RESTART_FRAMES` (100, 6 s) behind the newest from its sender as the
+  sender's stream starting over: the sender's buffer and decoder are
+  dropped and the stale frame is played. Over I2P a stalled tunnel can
+  deliver frames that late after newer ones. That happened 8 times on the
+  Android 15 phone, during two short stalls in the second call, and 2 times
+  on the Pixel. No sender's numbering restarted: nobody rejoined, and a
+  rebuild keeps the numbering. Proposed: start a sender afresh only when
+  the frame's number is near the start of a stream, or when nothing near
+  the old position has arrived for a second or two. Otherwise the frame
+  goes to the jitter buffer, which drops it as late.
+- **The reports do not show key changes.** Nothing is recorded when the
+  call's keys change, or when our frames move to the new keys. So a test
+  can show that a key change cost nothing, but not that it happened.
+  Proposed: one line per change (routine or strict, no epoch numbers or
+  keys) and one when sending moves.
+- **"Your microphone is sending silence" while a member is only quiet.**
+  The warning came up once on each of the three devices in the second
+  call, and each time the microphone gave sound again a few seconds
+  later, with nothing done. It also came up in the tests of 2026-12-12
+  and 2026-12-13. Apart from the desktop on 2026-12-12, whose echo
+  canceller really did give 154 s of silence, each of those silences
+  ended by itself as well. With echo
+  cancellation and noise suppression a quiet room comes out as near-zero
+  samples, so 5 s of silence (`MIC_SILENT_WARN`) cannot tell quiet from
+  muted. Proposed: warn when the microphone has given no sound since the
+  call began, or after a longer stretch.
+- **The desktop does not retry a sign-in that failed after it started.**
+  The desktop's first sign-in after starting failed at 15:57:42 (the
+  server's I2P address was unreachable, as it was for the phones soon
+  after). It was tried again only at 16:13:38, by hand. The automatic
+  reconnect is armed only by a successful sign-in, because it holds the
+  password (android_bridge/reconnect.py, the owner's terms of
+  2026-12-11). Proposed, for the owner to decide: arm it also after a
+  first sign-in that failed for a network reason, before any password was
+  checked, under the same bound.
 
 ### Better trust UX
 

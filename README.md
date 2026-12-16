@@ -62,6 +62,8 @@ You need Prosody, an i2pd server tunnel in front of it, and the free [modules an
 
 **Tried again on rc.217 (2026-12-13), with the diagnostic reports to show it:** new accounts on a phone and the desktop, encrypted 1:1 chats between all three, an encrypted group verified with SMP (and a member vouched for by its creator), and a six-minute group call between two phones and the desktop, the desktop on its own echo cancellation.
 
+**And on the `dev` build (2026-12-16):** new accounts on both phones, an encrypted group verified with SMP and a vouch, and a call of almost seven minutes between the two phones and the desktop. The call's 2-minute key change no longer costs audio: over the whole call the three devices refused 1, 12 and 17 frames, where on 2026-12-13 they refused 372, 178 and 181.
+
 ## Project status
 
 | Area | Status |
@@ -70,9 +72,9 @@ You need Prosody, an i2pd server tunnel in front of it, and the free [modules an
 | Chat over Tor | Implemented, not yet tested against a real hidden service |
 | Hybrid PQC handshake, ratchet and SMP | Working, not reviewed externally |
 | File transfer | Working (XMPP) |
-| Voice over I2P | Working: 1:1 calls between phones, the desktop and Termux, and group calls with three people (two phones and the desktop, again on rc.217). Voice masking is optional. A group call takes at most five: each phone sends its voice to every other one. Five-person group calls not tested yet. Known: on rc.217 a gap of several seconds can follow the call's key change every 2 minutes; the fix is built but not yet tried on devices ([docs/ROADMAP.md](docs/ROADMAP.md)) |
+| Voice over I2P | Working: 1:1 calls between phones, the desktop and Termux, and group calls with three people (two phones and the desktop, again on rc.217). Voice masking is optional. A group call takes at most five: each phone sends its voice to every other one. Five-person group calls not tested yet. The gap of several seconds that followed the call's 2-minute key change on rc.217 is fixed on `dev` and was tried on devices on 2026-12-16. Known: two members who cannot hear each other, while both hear everyone else, are not repaired by themselves; and a member whose app stops mid-call stays in the call, so the last one left stays in it too, microphone on, until they hang up ([docs/ROADMAP.md](docs/ROADMAP.md)) |
 | Android app | Chat, OTRv4+, SMP, files, calls, voice masking and the app lock tested on phones (rc.194) |
-| Encrypted group chat (MLS) | Working: four clients (two Android, two Termux) on two phones send and read each other's messages, on the hybrid post-quantum suite. Group calls tested with two phones and the desktop (rc.217, 2026-12-13). Ordinary rooms, the Welcome room included, are plain XMPP rooms that the server can read. See [Encrypted group chat](#encrypted-group-chat-mls) |
+| Encrypted group chat (MLS) | Working: four clients (two Android, two Termux) on two phones send and read each other's messages, on the hybrid post-quantum suite. Group calls tested with two phones and the desktop (rc.217, 2026-12-13; `dev`, 2026-12-16). Ordinary rooms, the Welcome room included, are plain XMPP rooms that the server can read. See [Encrypted group chat](#encrypted-group-chat-mls) |
 | Security review | A lot of review led by me, with AI help, plus fuzzing and known-answer and cross-implementation tests. **No paid independent audit yet.** See below, [docs/CRYPTO_AUDIT_2026-09.md](docs/CRYPTO_AUDIT_2026-09.md) and [docs/SECURITY_AUDIT_2026-10-11.md](docs/SECURITY_AUDIT_2026-10-11.md) |
 
 ## Security assessment and audit status
