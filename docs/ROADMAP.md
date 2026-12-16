@@ -401,10 +401,13 @@ report lines.
 - **The report could not show the move, or a held repair.** That the Pixel
   had the other phone's new destination could be read only from its line
   view starting again, and a repair held back by the rebuild limit (2 in
-  any 5 minutes, 60 s apart) leaves no line at all. **Proposed:**
-  `participant_moved` when a member's destination changes (the member as
-  an alias, never the destination), and `line_poor_held` once when a
-  repair is due but held back (why, and the seconds until one is allowed).
+  any 5 minutes, 60 s apart) leaves no line at all. **Built on `dev`
+  (2026-12-16):** `participant_moved` when a member's destination changes
+  (the member as an alias, and whether the old destination is kept; never
+  a destination: `GroupCalls._place`), and `line_poor_held` once when a
+  repair is due but held back, `receive_stalled_held` for the silence
+  rules (why, and the seconds until one is allowed, `wait_s`:
+  `GroupCallBridge._watch`).
 - **Not exercised.** The call was shorter than the 2-minute key change, so
   the report has no `call_keys_changed`. Everyone hung up, so nobody was
   taken out for vanishing. The desktop's call ended `alone` 5 s after the

@@ -1033,7 +1033,10 @@ class GroupCalls:
         they moved from is sent to as well for KEEP_OLD_SECONDS -- unless we
         learn of the move while away, or catching up within LINE_STALE of
         coming back (the room's replay, the answers to our join): such a
-        move is of unknown age, and its old session may be long closed."""
+        move is of unknown age, and its old session may be long closed.
+        A move is traced, `participant_moved`: the member (an alias in the
+        report) and whether the old destination is kept -- never either
+        destination."""
         old = call.peers.get(who)
         call.peers[who] = dest
         if old != dest:
@@ -1046,6 +1049,9 @@ class GroupCalls:
                 call.kept[who] = (old, now + self.KEEP_OLD_SECONDS)
             else:
                 call.kept.pop(who, None)
+            if old is not None:
+                _TRACE.record("group_call", "participant_moved", "info", jid=who,
+                              kept=who in call.kept, call=call.tag)
 
     @staticmethod
     def _forget_line(call: "_Call", who: str) -> None:

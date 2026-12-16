@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import threading
 import time
 from typing import Any, Callable, Dict, Tuple
@@ -62,6 +63,9 @@ RX_SILENT = 20.0
 #: budget, not one per call (owner, 2026-12-12: spread the attempts across
 #: the call rather than spend them in its first two minutes), and still a
 #: bound: a tunnel build costs 30-120 s, and an unbounded retry is a storm.
+#: A repair due while the budget is spent is said once, `line_poor_held` or
+#: `receive_stalled_held`, with the seconds until one may start (device
+#: test, 2026-12-16 evening: a held repair left no line at all).
 MAX_REOPENS = 2
 REOPEN_WINDOW = 300.0
 REOPEN_GAP = 60.0
@@ -99,6 +103,9 @@ REOPEN_GAP = 60.0
 LINE_POOR_WINDOWS = 2
 #: ...when the others hear us well, and so repair first.
 LINE_HOLD_WINDOWS = 4
+#: `line_due`'s reasons: its repairs are traced `line_poor`, those of the
+#: silence rules (`rebuild_due`) `receive_stalled`.
+LINE_WHYS = ("not_heard", "poor_rx", "poor_pair")
 #
 # WHOSE SILENCE (device reports, 2026-12-10). A rebuild replaces OUR side of
 # the path; it can only help when our side is what failed. The two rebuilds
@@ -397,6 +404,8 @@ class GroupCallBridge:
         self._reopened_at = 0.0
         self._reopen_times = []
         self._reopening = False
+        #: A due repair held back by the budget is traced (`_watch`).
+        self._held = False
 
     def _key_change_restarts_silence(self, room: str, now: float) -> None:
         """A change of the call's keys restarts every participant's silence
@@ -424,6 +433,18 @@ class GroupCallBridge:
         if len(times) >= MAX_REOPENS:
             return False
         return not (self._reopened_at and now - self._reopened_at < REOPEN_GAP)
+
+    def _budget_wait(self, now: float) -> int:
+        """Whole seconds until `_budget` lets a rebuild start, for the
+        report: the oldest of the last MAX_REOPENS must leave REOPEN_WINDOW,
+        and REOPEN_GAP must pass since the last."""
+        times = sorted(t for t in getattr(self, "_reopen_times", []) if now - t < REOPEN_WINDOW)
+        wait = 0.0
+        if len(times) >= MAX_REOPENS:
+            wait = times[len(times) - MAX_REOPENS] + REOPEN_WINDOW - now
+        if self._reopened_at:
+            wait = max(wait, REOPEN_GAP - (now - self._reopened_at))
+        return max(0, math.ceil(wait))
 
     def _line(self, room: str) -> Dict[str, Any]:
         state = getattr(self.calls, "line_state", None)
@@ -542,8 +563,20 @@ class GroupCallBridge:
         lost, why = self.rebuild_due(room, media, now)
         if not lost:
             lost, why = self.line_due(room)
-        if not lost or not self._budget(now):
+        if not lost:
+            self._held = False
             return
+        if not self._budget(now):
+            # Said once while it lasts: until nothing is due, or a rebuild starts.
+            if not getattr(self, "_held", False):
+                self._held = True
+                line = why in LINE_WHYS
+                _TRACE.record("group_call", "line_poor_held" if line else "receive_stalled_held",
+                              "warning", silent=None if line else lost,
+                              poor=lost if line else None, why=why or None,
+                              wait_s=self._budget_wait(now))
+            return
+        self._held = False
         self._rebuild(media, room, stalled=lost, why=why)
 
     def _rebuild(self, media: Any, room: str, stalled: int = 0, why: str = "") -> None:
@@ -560,7 +593,7 @@ class GroupCallBridge:
                 self._reopened_at = time.monotonic()
                 self._reopen_times = getattr(self, "_reopen_times", []) + [self._reopened_at]
         if stalled:
-            line = why in ("not_heard", "poor_rx", "poor_pair")
+            line = why in LINE_WHYS
             _TRACE.record("group_call", "line_poor" if line else "receive_stalled", "warning",
                           silent=None if line else stalled, poor=stalled if line else None,
                           attempt=self._reopens, why=why or None)

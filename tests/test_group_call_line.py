@@ -693,3 +693,24 @@ def test_nothing_goes_to_the_old_destination_of_one_who_left():
     a.calls.send_audio(b"\x01\x02" * 80)
     assert [d for f, d, _p in log if f == a.jid] == ["dest-" + c.jid]
     assert a.calls._calls[ROOM].kept == {}
+
+
+# -- the report says who moved (device test, 2026-12-16 evening) --------------------
+
+def test_a_member_who_moved_is_reported_by_alias_and_never_the_destination():
+    """The evening report could show that the Pixel had the other phone's new
+    destination only by its line view starting again. Now one line says it:
+    the member (an alias), the call, and whether the old destination is
+    kept. Being admitted is not a move."""
+    TRACE.clear()
+    _w, p, a, b, c = _three()
+    assert not [e for e in TRACE.events() if e["event"] == "participant_moved"]
+    _moved(p, b)
+    moved = [e["fields"] for e in TRACE.events() if e["event"] == "participant_moved"]
+    assert len(moved) == 2, "a and c each saw b move, once"
+    for fields in moved:
+        assert set(fields) == {"jid", "kept", "call"} and fields["kept"] == "true"
+        assert b.jid not in fields["jid"]
+    b.calls.announce(ROOM)                      # the same destination again
+    assert len([e for e in TRACE.events() if e["event"] == "participant_moved"]) == 2
+    TRACE.clear()

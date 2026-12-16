@@ -1651,7 +1651,10 @@ class TestOurConnectionDropsMidCall:
         but not one we learn of while away or catching up just after (the
         room's replay, the answers to our join): such a move is of unknown
         age, and its old session may be long closed. One made once we are
-        settled again is kept as usual."""
+        settled again is kept as usual. The report says which
+        (`participant_moved`)."""
+        from android_bridge.trace import TRACE
+        TRACE.clear()
         w, p, (a, b, c) = _verified_three()
         _in_call(p, a, b, c)
         _drop(w, c)
@@ -1661,6 +1664,10 @@ class TestOurConnectionDropsMidCall:
         _back(w, c)
         call = c.calls._calls[ROOM]
         assert call.peers[b.jid] == "dest-b2" and call.kept == {}
+        kept = [e["fields"]["kept"] for e in TRACE.events()
+                if e["event"] == "participant_moved"]
+        assert sorted(kept) == ["false", "true"], "kept by a; not by c, away"
+        TRACE.clear()
         p.clock.advance(GroupCalls.LINE_STALE)
         p.mesh.calls["dest-b3"] = b.calls
         b.calls._local_destination = lambda: "dest-b3"

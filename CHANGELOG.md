@@ -44,6 +44,20 @@ release notes their warning, until it is tested on devices
 (docs/VERSIONING.md). The
 owner signed off the SMP security wording below on 2026-12-02.
 
+- **Group calls: the report says when a member moved, and when a repair
+  had to wait (2026-12-16; the evening device test of 2026-12-16). On
+  `dev`, not yet tried on devices.**
+  - In that test, the only sign that the Pixel had the Android 15 phone's
+    new address was its view of that line starting again. A repair held
+    back by the rebuild limit (2 in any 5 minutes, 60 s apart) left no
+    line at all.
+  - Now `participant_moved` says that a member's address changed. It names
+    the member by an alias and says whether the old address is still sent
+    to (below), never either address. `line_poor_held` (a bad line) or
+    `receive_stalled_held` (silence) says once that a rebuild was due but
+    had to wait: why, and the seconds until one is allowed (`wait_s`). It
+    is said again only after the line mended or a rebuild started. Report
+    lines only: what the app does in a call is unchanged.
 - **Group calls: a rebuild keeps the old connection for 45 s (2026-12-16;
   the evening device test of 2026-12-16). On `dev`, not yet tried on
   devices.**
