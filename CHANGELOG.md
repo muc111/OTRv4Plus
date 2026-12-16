@@ -22,8 +22,9 @@ APK keeps its `-untested` mark (docs/VERSIONING.md).
 **And on 2026-12-16, on `dev`** (the phones on 6b2bbf3, the desktop on
 7c9ddeb, each with a diagnostic report): new accounts on both phones, an
 encrypted group verified with SMP and a vouch, and a group call of
-6 min 45 s between all three, which tried the key-change fix below. Same
-checklist caveat.
+6 min 45 s between all three, which tried the key-change fix below.
+**Merged to `main` the same day at the owner's request** (that fix and the
+RustSec dependency update). Same checklist caveat.
 
 OTRv4+ is now described as a production release that has not been
 independently audited (README; the audit status is unchanged and linked from
@@ -72,8 +73,8 @@ owner signed off the SMP security wording below on 2026-12-02.
     of changes), and our frames moving to the new keys another,
     `call_sending_moved`. No epoch number and no key in either.
 - **Group calls: the key change every 2 minutes no longer costs audio
-  (2026-12-13; the device test of 2026-12-13). On `dev` after the merge;
-  tried on devices on 2026-12-16.**
+  (2026-12-13; the device test of 2026-12-13). Tried on devices on
+  2026-12-16 and merged to `main` that day.**
   - Each member takes a key change when the commit reaches it through the
     room, seconds apart over I2P. The old keys were kept 2 s, so at the
     first change of a three-way call every member refused the others'
