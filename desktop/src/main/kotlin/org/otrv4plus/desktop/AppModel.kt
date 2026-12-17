@@ -24,6 +24,7 @@ import org.otrv4plus.android.bridge.OtrEvent
 import org.otrv4plus.android.bridge.SendOutcome
 import org.otrv4plus.android.chat.AccountScope
 import org.otrv4plus.android.connection.PasswordChange
+import org.otrv4plus.android.chat.ChatDeletion
 import org.otrv4plus.android.chat.ChatState
 import org.otrv4plus.android.chat.Conversation
 import org.otrv4plus.android.chat.Message
@@ -433,6 +434,66 @@ class AppModel(
     }
 
     fun close() { chat.closeConversation(); changed() }
+
+    // -- delete chat (ChatDeletion), as on Android ----------------------------------
+
+    /** The chat a "Delete chat" question is open for (its row or its header), or null. */
+    var deletingChat by mutableStateOf<String?>(null)
+
+    fun deletionKind(jid: String): ChatDeletion.Kind =
+        if (chat.isRoom(jid)) ChatDeletion.Kind.ROOM else ChatDeletion.Kind.DIRECT
+
+    /**
+     * Whether "Delete and leave room" is offered: a plain room this session
+     * is in. Not an encrypted group: leaving one is Leave group, on its
+     * members' panel, which leaves the group's keys as well as its room.
+     */
+    fun canLeaveOnDelete(jid: String): Boolean =
+        deletionKind(jid) == ChatDeletion.Kind.ROOM && chat.inRoomThisSession(jid) &&
+            !chat.isSecureRoom(jid) && groups.none { it.equals(ChatState.bare(jid), ignoreCase = true) }
+
+    /**
+     * "Delete chat" (ChatDeletion), as Android's ChatViewModel.deleteChat:
+     * this device's history, draft and unread count first, unconditionally,
+     * and the row stays gone until something new arrives in it. Then, if
+     * asked, leave the room (never destroy it); then ask the server what it
+     * keeps, and say exactly that. No contact is removed, no room is
+     * destroyed, and no OTR or verification state is touched.
+     */
+    fun deleteChat(jid: String, leaveRoom: Boolean = false) {
+        deletingChat = null
+        val bare = ChatState.bare(jid.trim())
+        if (bare.isEmpty()) return
+        // Before the history goes: a room not joined this session is a room
+        // only by its stored history.
+        val kind = deletionKind(bare)
+        val leave = leaveRoom && canLeaveOnDelete(bare)
+        val deleted = chat.deleteConversation(bare)
+        changed()
+        ui.launch {
+            var left: Boolean? = null
+            if (leave) {
+                left = withContext(Dispatchers.IO) {
+                    runCatching { core.leaveRoom(bare, "").ok }.getOrDefault(false)
+                }
+                if (left == true) chat.forgetRoom(bare)
+            }
+            val (probe, mam) = if (!chat.canSend()) null to null
+                else withContext(Dispatchers.IO) {
+                    runCatching {
+                        core.archiveSupport(if (kind == ChatDeletion.Kind.ROOM) bare else "")
+                    }.getOrNull() ?: (null to null)
+                }
+            chat.note(ChatDeletion.Outcome(
+                kind = kind,
+                deletedLocally = deleted,
+                left = left,
+                server = ChatDeletion.serverArchive(
+                    answered = probe?.ok == true && mam != null, mam = mam == true),
+            ).notice)
+            changed()
+        }
+    }
 
     // -- reply, correct, delete for everyone, react (otrv4plus_actions) --------
 

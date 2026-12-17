@@ -90,6 +90,15 @@ Working now:
     search, sections by verification with counts; invite over OTRv4+,
     remove (the creator only, and it asks), verify members, leave, and
     delete for everyone.
+* **Delete chat**: right-click a chat in the list (**Delete chat…**), or
+  click the bin in the open chat's header, and confirm. It works as on
+  Android ([docs/ANDROID_CHAT_DELETION.md](../docs/ANDROID_CHAT_DELETION.md)):
+  * the conversation's messages go from this window, and the contact stays;
+  * a plain room you are in can be left at the same time, never destroyed;
+  * nothing is deleted on the server, and the notice says what the server
+    keeps;
+  * the desktop keeps no history on disk, so a contact still on your
+    contact list gets an empty row back the next time the app starts.
 * **People**: contacts and subscription requests.
 * **Rooms**: join a room, create an encrypted MLS group, accept group
   invites.

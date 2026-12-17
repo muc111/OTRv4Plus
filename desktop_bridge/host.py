@@ -76,6 +76,9 @@ CONTROLLER_OPS: Dict[str, tuple] = {
     "block_contact": ("jid", "report"),
     "unblock_contact": ("jid",),
     "blocked_contacts": (),
+    # "Delete chat": what the server says it keeps, so the app can say so
+    # (ChatDeletion). A question; nothing is deleted on the server.
+    "archive_support": ("jid",),
     "room_occupants": ("room",),
     "joined_rooms": (),
     "owned_rooms": (),

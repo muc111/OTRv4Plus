@@ -34,6 +34,21 @@ three lockfiles that name the core. Ruff clean. Not run here: Clippy,
 the MLS crate's own tests, `cargo audit` and the app builds, which CI
 runs on the push.
 
+- **Desktop: Delete chat (2026-12-17; owner's request). On `dev`, after
+  the rc.218 APK; not yet tried on the desktop.**
+  - The Android app could delete a chat (a long press on its row); the
+    desktop had no way to.
+  - Now the desktop can: right-click a chat in the list (**Delete chat…**)
+    or click the bin in the open chat's header, then confirm. Same words
+    and rules as Android (`ChatDeletion`). The conversation's messages go
+    from this window and the contact stays. A plain room you are in can be
+    left at the same time, never destroyed. Nothing is deleted on the
+    server, and the notice says what the server keeps (`archive_support`,
+    newly allowed through the desktop's engine host).
+  - An encrypted group is not left from this dialog: that is Leave group,
+    on its members' panel. The desktop keeps no history on disk, so a
+    contact still on the contact list gets an empty row back when the app
+    next starts (docs/ANDROID_CHAT_DELETION.md).
 - **Group calls: the report says when a member moved, and when a repair
   had to wait (2026-12-16; the evening device test of 2026-12-16). On
   `dev`, not yet tried on devices.**
