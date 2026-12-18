@@ -32,7 +32,7 @@ a scripted engine (CI uploads them on every change).
   Rust as the Android app (through Chaquopy) and as the Termux/Ubuntu
   terminal client. It talks the same wire protocol, so the desktop app,
   the APK and Termux all talk to each other.
-* **Shared rules, not copied ones.** About 55 plain-Kotlin files from the
+* **Shared rules, not copied ones.** About 75 plain-Kotlin files from the
   Android app are compiled straight from `android/` (see the
   `sharedFromAndroid` list in `build.gradle.kts`). They cover:
   * the engine models and events (`OtrCore.kt`);
@@ -126,8 +126,8 @@ sudo apt install -y git && git clone -b dev https://github.com/muc111/OTRv4Plus.
 sudo apt install -y git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
 ```
 
-Both ends of a conversation need the same protocol: `main` has v2 since
-2026-10-25, and a clone from before that is refused by `dev` and the APK. Already have the clone? `bash ~/OTRv4Plus/desktop/install.sh`.
+Both ends of a conversation need the same protocol: v3 since rc.214
+(2026-11-29), and a clone from before that is refused by current builds. Already have the clone? `bash ~/OTRv4Plus/desktop/install.sh`.
 Running it again later pulls the branch you are on and rebuilds; keys and
 settings in `~/.otrv4plus` stay. Switch branch with
 `git fetch origin dev && git checkout dev` (or `git checkout main`), then run it again.

@@ -550,5 +550,6 @@ so media does not starve XMPP callbacks either.
 * Recovery cannot help if the peer's inbound is the broken direction — but it
   does not need to: that side runs the same watchdog and rebuilds its own.
 * The thresholds are reasoned from existing constants and exercised by
-  deterministic tests. They have not yet been observed against a real network
-  transition.
+  deterministic tests. They have been observed against one real network
+  transition since (Wi-Fi off mid-call, authenticated media back 51 s later;
+  docs/TECHNICAL.md), not against many.

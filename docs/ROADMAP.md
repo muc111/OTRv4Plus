@@ -194,7 +194,8 @@ defend against.
 
 ### Next minor release (logged 2026-12-02)
 
-Deferred by the owner after the rc.217 review. None of these is built yet.
+Deferred by the owner after the rc.217 review. None of these is done yet;
+the Opus fuzz target's harness runs nightly (below).
 
 - **Publish MAC keys during a long incoming file.** A file of more than
   about 62.5 MiB received without a reply wipes the oldest unpublished MAC
@@ -213,13 +214,14 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
   a compromised device, not a remote attacker: a voice frame is
   authenticated before it is decoded, so only the contact, or whoever
   controls the contact's device, can send the decoder bytes
-  (docs/SECURITY_AUDIT_2026-11-29.md:294). A device change (the call path's
+  (docs/SECURITY_AUDIT_2026-11-29.md:300). A device change (the call path's
   audio), so its own cycle.
 - **Opus decoder fuzz target (`fuzz/opus_decode`), nightly CI, corpus
   cached, crashes open issues.** Harness and wiring added 2026-12-02
-  (fuzz/README.md, .github/workflows/fuzz-opus.yml). Not yet a result: it
-  starts running nightly once the workflow is on `main`, and nothing is
-  claimed for libopus until it has run for weeks.
+  (fuzz/README.md, .github/workflows/fuzz-opus.yml). It has run nightly
+  since the workflow reached `main`: five runs, 2026-12-14 to 2026-12-18,
+  none of which found a crash. Nothing is claimed for libopus until it has
+  run for weeks.
 - **Drop `mldsa87_verify`, the last ML-DSA-87 Python export (a device
   change, so its own cycle).** Checked 2026-12-02: it is the only ML-DSA
   name in a release build (`Rust/src/lib.rs:120`), and nothing calls it
@@ -236,8 +238,8 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
 
 ### Group calls: found in the device test of 2026-12-13
 
-The first is built on `dev` and was tried on devices on 2026-12-16; the
-second is proposed, not built. Both change what a device does in a call.
+The first is built, was tried on devices on 2026-12-16 and has been on
+`main` since that day; the second is proposed, not built. Both change what a device does in a call.
 
 - **The 2-minute key change can cost every member several seconds of
   audio.** Each device moves to the new epoch's keys when the commit
@@ -271,8 +273,8 @@ second is proposed, not built. Both change what a device does in a call.
 ### Group calls: found in the device test of 2026-12-16
 
 The phones on 6b2bbf3, the desktop on 7c9ddeb; two calls. Each item says
-whether it is built; a built one is on `dev`, and none has been seen
-working on devices yet (the evening test, below). Each changes what a device does in a call, except the
+whether it is built; a built one is in rc.218 (on `main` since 2026-12-18),
+and none has been seen working on devices yet (the evening test, below). Each changes what a device does in a call, except the
 report's key-change lines and the last, which is the desktop's sign-in.
 
 - **Two members who cannot hear each other are not repaired.** For the
@@ -354,8 +356,8 @@ report's key-change lines and the last, which is the desktop's sign-in.
 
 All three on 44d71ed, which has the three items built above; one
 three-way call of 1 min 40 s, rung from the desktop. Each item says
-whether it is built; a built one is on `dev` and has not been tried on
-devices yet. Each changes what a device does in a call, except the
+whether it is built; a built one is in rc.218 (on `main` since 2026-12-18)
+and has not been tried on devices yet. Each changes what a device does in a call, except the
 report lines.
 
 - **One bad line was rebuilt from both ends.** From the start the desktop

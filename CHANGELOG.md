@@ -13,7 +13,9 @@ tried on devices, so the APK keeps `-experimental` and `-untested`
 The Rust core's code is the same as in the last rc.217 build on `main`. Its
 number rises because that code changed after 0.16.0 was set: the Rust core
 review of 2026-12-03 and the RustSec update of 2026-12-13, both under
-rc.217 below.
+rc.217 below. **Merged to `main` on 2026-12-18 at the owner's request**,
+before these fixes were tried on devices, with the desktop's Delete chat and
+the documentation corrections below.
 
 **Tried on devices on the evening of 2026-12-16** (all three on 44d71ed,
 which has the last three fixes below, each with a diagnostic report): new
@@ -25,7 +27,7 @@ fine until then, carried almost nothing either way from the Android 15
 phone's rebuild until the Pixel hung up 34 s later. The call was too short
 for a key change, and everyone hung up, so two of those three fixes were
 not exercised and the third did not act (docs/ROADMAP.md). The first three
-below answer what it showed. Not merged.
+below answer what it showed.
 
 **Verification run on this tree:** Python 9459 passed, 36 skipped (the
 whole suite, 21 min); Rust core 253 passed, and 253 with the `mls`
@@ -34,8 +36,22 @@ three lockfiles that name the core. Ruff clean. Not run here: Clippy,
 the MLS crate's own tests, `cargo audit` and the app builds, which CI
 runs on the push.
 
-- **Desktop: Delete chat (2026-12-17; owner's request). On `dev`, after
-  the rc.218 APK; not yet tried on the desktop.**
+- **Documentation checked against the code (2026-12-18; owner's request).**
+  No code change.
+  - SECURITY.md and docs/SECURITY_INVARIANTS.md named the voice ML-KEM key
+    and shared secrets, and the identity key file, as held in Python. They
+    have been Rust's since Android 0.6.0 and 0.7.0. The audit handoff,
+    MIGRATION, FEATURES and other pages had stale statements of the same kind:
+    voice on Python's `cryptography`, the retired PQClean crates, old crate
+    versions and an old Rust minimum (1.91 now).
+  - README, TECHNICAL and FEATURES say plainly which post-quantum primitives
+    each part uses: 1:1 chat and calls, X448 + ML-KEM-1024; groups, X448 +
+    ML-KEM-1024 and Ed448 + ML-DSA-87; SMP, ML-KEM-1024 + ML-DSA-87.
+  - TECHNICAL's status and history describe the apps as they are (both
+    working; group calls tested; voice at 24 kHz; protocol v3), and dated
+    reports that read as current have a dated note.
+- **Desktop: Delete chat (2026-12-17; owner's request). After the rc.218
+  APK; not yet tried on the desktop.**
   - The Android app could delete a chat (a long press on its row); the
     desktop had no way to.
   - Now the desktop can: right-click a chat in the list (**Delete chat…**)
@@ -50,8 +66,8 @@ runs on the push.
     contact still on the contact list gets an empty row back when the app
     next starts (docs/ANDROID_CHAT_DELETION.md).
 - **Group calls: the report says when a member moved, and when a repair
-  had to wait (2026-12-16; the evening device test of 2026-12-16). On
-  `dev`, not yet tried on devices.**
+  had to wait (2026-12-16; the evening device test of 2026-12-16). Not
+  yet tried on devices.**
   - In that test, the only sign that the Pixel had the Android 15 phone's
     new address was its view of that line starting again. A repair held
     back by the rebuild limit (2 in any 5 minutes, 60 s apart) left no
@@ -64,7 +80,7 @@ runs on the push.
     is said again only after the line mended or a rebuild started. Report
     lines only: what the app does in a call is unchanged.
 - **Group calls: a rebuild keeps the old connection for 45 s (2026-12-16;
-  the evening device test of 2026-12-16). On `dev`, not yet tried on
+  the evening device test of 2026-12-16). Not yet tried on
   devices.**
   - A rebuild closed the old connection the moment the new one was up, so
     every line of the member who rebuilt started again, not only the bad
@@ -83,8 +99,7 @@ runs on the push.
     has left the call, nor to one learned while our own connection was
     down or had just come back: that move is of unknown age.
 - **Group calls: one bad line at the start of a call is rebuilt from one
-  end (2026-12-16; the evening device test of 2026-12-16). On `dev`, not
-  yet tried on devices.**
+  end (2026-12-16; the evening device test of 2026-12-16). Not yet tried on devices.**
   - From the start of that three-way call the desktop and the Android 15
     phone could not hear each other. The Pixel had joined 10 s before and
     no report of its counted yet, so each end had only the other's report,
@@ -97,7 +112,7 @@ runs on the push.
     four reports later. With one other in the call, or others that never
     report (older versions), one report decides, as before.
 - **Group calls: two members who cannot hear each other are repaired
-  (2026-12-16; the device test of 2026-12-16). On `dev`, not yet seen
+  (2026-12-16; the device test of 2026-12-16). Not yet seen
   working on devices.**
   - For the first 100 s of a three-way call the Pixel heard none of the
     desktop, and the desktop a fifth of the Pixel, then none; both heard
@@ -118,7 +133,7 @@ runs on the push.
     could act: it measures a line afresh after a member moves, and a member
     that has just rebuilt waits 60 s.
 - **Group calls: a member whose app stops mid-call is taken out of the
-  call (2026-12-16; the device test of 2026-12-16). On `dev`, not yet
+  call (2026-12-16; the device test of 2026-12-16). Not yet
   seen working on devices.**
   - The desktop's app stopped 80 s into a three-way call without saying
     it was leaving. The Pixel hung up, and the other phone stayed in the
@@ -135,7 +150,7 @@ runs on the push.
     back: their reports could not reach us. Phones on versions that send
     no line reports are never taken out this way, as before.
 - **Group calls: the report says when the keys change (2026-12-16; the
-  device test of 2026-12-16). On `dev`, not yet seen working on devices.**
+  device test of 2026-12-16). Not yet seen working on devices.**
   - The key changes in that test's call cost no audio, but the diagnostic
     report could not show that one happened, or when. Now each change is
     one line, `call_keys_changed` (routine or strict, and the call's count

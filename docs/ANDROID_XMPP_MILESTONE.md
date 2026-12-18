@@ -3,11 +3,11 @@
 
 # The XMPP foundation milestone: register, rooms, and a log that names nobody
 
-> OTRv4+ is an I2P-first private communications client. It has three surfaces:
-> the IRC terminal client, the XMPP terminal client, and this — a **native
-> Android app under construction**. The terminal clients running under Termux
-> are the supported way to use OTRv4+ today; this app is not yet a replacement
-> for them. See [README.md](../README.md#project-status).
+> OTRv4+ is an I2P-first private communications client: an Android app, a
+> Linux desktop app, and terminal clients for IRC and XMPP. This document
+> records the Android app at an earlier stage, while it was being built and
+> the terminal clients under Termux were the supported way to use OTRv4+.
+> Where things stand now: [README.md](../README.md#project-status).
 
 Covers the work from `52da9ea` onward on
 `claude/otrv4plus-android-spec-a3oq4d`, the milestone immediately before OTR

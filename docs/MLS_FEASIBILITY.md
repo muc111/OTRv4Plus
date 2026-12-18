@@ -7,7 +7,8 @@
 > The status line below describes the code when the study was written, as do
 > its library and crate facts (the core's ML-KEM / ML-DSA are now RustCrypto's
 > `ml-kem` / `ml-dsa`, not `pqcrypto-*`). What groups do now:
-> [SPEC_GROUP.md](SPEC_GROUP.md) and [MLS_SECURITY_HARDENING.md](MLS_SECURITY_HARDENING.md).
+> [TECHNICAL.md](TECHNICAL.md#encrypted-group-chat-mls) and
+> [MLS_SECURITY_HARDENING.md](MLS_SECURITY_HARDENING.md).
 
 **Status: study only. OTRv4Plus contains no MLS implementation, and no screen
 claims one.** `MlsProvider` (Android) is a named seam that reports

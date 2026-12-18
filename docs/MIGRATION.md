@@ -180,8 +180,9 @@ New environment switches, all optional:
 | `OTRV4PLUS_RECOVER_ATTEMPTS` | `2` | endpoint rebuild attempts; `0` disables recovery and restores the plain fail-safe |
 | `OTRV4PLUS_M2E_GOOD_MS` / `_WARN_MS` | `1000` / `1500` | latency colour bands, calibrated for I2P since v10.28.1 (was `400`/`800`, ITU-T G.114's terrestrial scale — set those to restore it on a LAN); `NO_COLOR` disables banding |
 
-If you are building voice for the first time, note that it needs the Python
-`cryptography` package and `libopus`, which chat does not. See
+If you were building voice for the first time at this version, it needed the
+Python `cryptography` package and `libopus`, which chat does not. (Since
+v10.13.2 voice needs only `libopus`: its crypto is in the Rust core.) See
 [SECURITY.md](../SECURITY.md) caveat 11 for why that is the case and what it costs.
 
 ## To v10.10.0 – v10.11.1

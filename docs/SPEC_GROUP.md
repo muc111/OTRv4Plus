@@ -1,7 +1,9 @@
 # OTRv4+ Group Protocol Specification
 
 **Version:** 1 (draft)
-**Status:** specification only. No implementation exists.
+**Status:** specification only. No implementation exists. The encrypted groups
+the apps ship are MLS+, a different design (MLS, RFC 9420, on a private hybrid
+suite): see [TECHNICAL.md](TECHNICAL.md#encrypted-group-chat-mls).
 **Companion to:** [SPEC.md](SPEC.md), which specifies the two-party protocol
 this one is built on and does not replace.
 

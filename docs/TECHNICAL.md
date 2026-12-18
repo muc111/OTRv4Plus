@@ -72,7 +72,9 @@ application looks like when:
   traffic today;
 - and the user chooses I2P, Tor or TLS according to what they actually need.
 
-It is a research prototype and reads like one. [WHY.md](WHY.md) is the longer
+It is a production release that has not been independently audited
+([Security assessment](../README.md#security-assessment-and-audit-status)).
+[WHY.md](WHY.md) is the longer
 version of this argument.
 
 ### How it got here
@@ -87,9 +89,11 @@ by version, all traceable in [CHANGELOG.md](../CHANGELOG.md):
 | **Hybrid post-quantum** | ML-KEM-1024 in the handshake and folded into the ratchet; ML-DSA-87 in SMP (the identity check itself, v10.9.1) and group chats; 1:1 handshake authentication is classical, as in PQXDH (protocol v3, rc.214; SPEC §4.3, §10.1) |
 | **XMPP alongside IRC** | A durable identity needs a durable name, which a JID is and an IRC nick is not: persistent identity and fingerprint pinning followed |
 | **Encrypted voice over I2P** | v10.11.0. Then v10.12.0 added liveness detection and authenticated recovery, because an anonymising network's media path moves and stops |
-| **The voice key path into Rust** | v10.13.2 — the epoch root, media keys and X448 scalar, finishing what the chat migration started |
+| **The voice key path into Rust** | v10.13.2 — the epoch root, media keys and X448 scalar; the exchange's ML-KEM key and shared secrets followed at Android 0.6.0, finishing what the chat migration started |
 | **Encrypted file transfer** | `/sendfile`, inside the established session, with a fresh key per transfer |
-| **A native Android app** | In progress. The terminal clients under Termux remain the supported way to run OTRv4+ |
+| **Encrypted groups (MLS+)** | MLS (RFC 9420) on a private hybrid suite, `0xF0A1`: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87. In the Android app from rc.5 (2026-09-28), then the Termux client and the desktop app |
+| **The Android and desktop apps** | The Android app carries its own I2P router; it was tested on phones and a laptop at rc.194 (2026-11-10). The Linux desktop app runs the same engine. The terminal clients remain, for Termux and Linux |
+| **Group calls** | Over I2P datagrams, with keys from the group's MLS epoch; up to five people. Three-way calls on two phones and the desktop were tested at rc.194 (2026-11-10) and again on 2026-12-13 and 2026-12-16 |
 
 Version numbers here start at v10.6.x because the public repository begins
 mid-history; the work before that point predates this git history and is not
@@ -136,7 +140,7 @@ network and not over a direct IP connection between the two people talking.
   own cryptographic predicate, not a badge or a log line: if SMP has not
   succeeded, there is no call. A peer whose pinned fingerprint has changed is
   refused until that is cleared deliberately.
-- **Opus, shaped for privacy.** Opus at 16 kHz, sent as a constant 279-byte
+- **Opus, shaped for privacy.** Opus at 24 kHz, sent as a constant 279-byte
   packet every 60 ms for the whole call, with mute sending digital silence — so
   packet size and timing carry no speech information.
 - **Built for a high-latency network.** An adaptive jitter buffer, Opus in-band
@@ -149,8 +153,9 @@ ITU-T G.114 calls 400 ms the edge of comfortable — that is the cost of three
 garlic-routed hops in each direction, and reducing it by using fewer hops is
 the one trade this project will not make. It is not a phone replacement. A
 4-hour continuous call has been sustained and a Wi-Fi-to-mobile transition
-recovered authenticated media in 51 seconds, but that is one pair of devices on
-a small number of network paths, and voice remains the newest and
+recovered authenticated media in 51 seconds (two Termux phones, v10.12). Calls
+have since run between phones, the desktop and Termux, and in groups of three,
+but on a handful of devices and network paths, and voice remains the
 least-reviewed surface here.
 
 Deeper: [VOICE_MEDIA_PATH.md](VOICE_MEDIA_PATH.md) ·
@@ -288,9 +293,10 @@ private communications features — voice, file transfer and an I2P-first
 transport layer.
 
 It is **not stock OTRv4, and it is wire-incompatible with it.** Implementations
-such as `pidgin-otr4` and CoyIM cannot talk to OTRv4+: the ML-DSA-87 extension,
-the ML-KEM-1024 brace key and the SHAKE-256 transcript hashing are additions
-with no negotiation path. Both peers must run OTRv4+.
+such as `pidgin-otr4` and CoyIM cannot talk to OTRv4+: the ML-KEM-1024 brace
+key and its re-keying in the ratchet (and, until protocol v3, an ML-DSA-87
+signature) and the SHAKE-256 transcript hashing are additions with no
+negotiation path. Both peers must run OTRv4+.
 
 The full wire-level protocol is [SPEC.md](SPEC.md) — enough detail to write an
 independent implementation.
@@ -370,14 +376,15 @@ section keeps those apart.
 | **Chat over TLS 1.3** | Working. Live-verified for IRC on Libera.chat |
 | **Chat over Tor** | Implemented, **live-unverified** — the code path exists and has not been exercised against a real hidden service |
 | **Hybrid PQC DAKE, ratchet and SMP** | Working, live-verified. **Unreviewed** — see caveats |
-| **Encrypted file transfer** (`/sendfile`) | Implemented, XMPP only. Two-phone validation plan written; see [FILE_TRANSFER_TEST_PLAN.md](FILE_TRANSFER_TEST_PLAN.md) |
-| **Encrypted voice over I2P** | **Actively tested, still developing.** Two-way audio verified between two Android phones over I2P, with mid-call hybrid rekeys, a 4-hour soak and a network transition. One pair of devices; latency reduction is open work |
-| **Native Android app** | **Under active development.** Sign-in, the roster, contacts, presence, 1:1 conversations and rooms have been driven on a handset against the live server, and so have **OTRv4+ end to end, SMP verification and encrypted file transfer with a Termux peer**. **Voice calls from the APK have not run yet**; for calls, Termux is the reference. Open gates, item by item: [ANDROID_XMPP_MILESTONE.md](ANDROID_XMPP_MILESTONE.md) §7; root causes and history: [ANDROID_FOUNDATION_REPORT.md](ANDROID_FOUNDATION_REPORT.md) |
-| **Encrypted group chat (MLS)** | **Working.** Secure groups over MLS (RFC 9420) on the hybrid suite X448 + ML-KEM-1024 / Ed448 + ML-DSA-87, in the Android app and the Termux XMPP client; four clients (two apps, two Termux) on two phones have sent and read each other's messages. Group voice calls are implemented, not yet run on a phone. See [Encrypted group chat (MLS)](#encrypted-group-chat-mls). An ordinary XMPP room (XEP-0045) is **not** this: it is readable by the server hosting it. [SPEC_GROUP.md](SPEC_GROUP.md) is an earlier, unimplemented design |
+| **Encrypted file transfer** | Working, XMPP only: tested on phones and the desktop (rc.194, 2026-11-10). `/sendfile` in the terminal client; see [FILE_TRANSFER_TEST_PLAN.md](FILE_TRANSFER_TEST_PLAN.md) |
+| **Encrypted voice over I2P** | **Working, still developing.** 1:1 calls between phones, the desktop and Termux (rc.194, 2026-11-10), and group calls of three, two phones and the desktop (rc.194; again on 2026-12-13 and 2026-12-16). Earlier, two Termux phones: mid-call hybrid rekeys, a 4-hour soak and a network transition. Five-person group calls not tested yet; latency reduction is open work. What is not yet tried on devices is in the README's *Project status* and [ROADMAP.md](ROADMAP.md) |
+| **Android app** | **Working.** Chat, OTRv4+, SMP, files, voice notes, 1:1 and group calls, voice masking and the app lock tested on phones (rc.194, 2026-11-10), and again in part since (README, *Android app*). It keeps `-experimental` and `-untested` in its version until the full checklist passes on a later build ([VERSIONING.md](VERSIONING.md)). Open gates, item by item: [ANDROID_XMPP_MILESTONE.md](ANDROID_XMPP_MILESTONE.md) §7; root causes and history: [ANDROID_FOUNDATION_REPORT.md](ANDROID_FOUNDATION_REPORT.md) |
+| **Desktop app** | **Working.** The Linux app (Ubuntu, Debian, Qubes OS) on the same engine: chat, groups, files, voice notes and calls. Its 1:1 and group calls and its echo cancellation were tested with the phones (rc.194, 2026-11-10; group calls again on 2026-12-13 and 2026-12-16) ([desktop/README.md](../desktop/README.md)) |
+| **Encrypted group chat (MLS)** | **Working.** Secure groups over MLS+ (RFC 9420 on the hybrid suite `0xF0A1`: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87), in the Android app, the desktop app and the Termux XMPP client. Four clients (two apps, two Termux) on two phones have sent and read each other's messages; two phones and the desktop share groups and group calls (2026-12-13, 2026-12-16). See [Encrypted group chat (MLS)](#encrypted-group-chat-mls). An ordinary XMPP room (XEP-0045) is **not** this: it is readable by the server hosting it. [SPEC_GROUP.md](SPEC_GROUP.md) is an earlier design, not implemented |
 | **External security review** | **None.** This is the single largest gap |
 
-The terminal clients are the supported way to run OTRv4+ today. The native
-Android app is being built alongside them and is not yet a replacement.
+Most people use the Android and desktop apps. The terminal clients remain,
+for Termux and Linux, and for IRC.
 
 ## Documentation
 
@@ -394,7 +401,7 @@ Android app is being built alongside them and is not yet a replacement.
 - [SPEC.md](SPEC.md) — the formal wire-level protocol specification
 - [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md) — the machine-checked invariant list
 - [SECURITY_ISSUES.md](SECURITY_ISSUES.md) — open and resolved security findings
-- [SPEC_GROUP.md](SPEC_GROUP.md) — the group protocol design (specification only)
+- [SPEC_GROUP.md](SPEC_GROUP.md) — an earlier group protocol design, not implemented (the groups that ship are MLS+)
 
 **Transports and I2P**
 
@@ -459,9 +466,9 @@ Android app is being built alongside them and is not yet a replacement.
   <img src="images/xmpp-call-sendfile.png" width="420" alt="OTRv4+ XMPP client: encrypted voice call and file transfer after SMP verification">
 </p>
 
-<p align="center"><em>The same session continuing into <code>/call</code> and <code>/sendfile</code>. Voice is Opus 16 kHz over I2P datagrams with constant-rate shaping, so packet size and timing carry no speech information; <code>/hangup</code> reports what was sent, what was dropped, and that every media key was zeroized. File transfer runs inside the established OTR session and waits for the peer to accept.</em></p>
+<p align="center"><em>The same session continuing into <code>/call</code> and <code>/sendfile</code>. Voice is Opus 24 kHz over I2P datagrams with constant-rate shaping, so packet size and timing carry no speech information; <code>/hangup</code> reports what was sent, what was dropped, and that every media key was zeroized. File transfer runs inside the established OTR session and waits for the peer to accept.</em></p>
 
-<p align="center"><em><strong>Both clients are terminal programs.</strong> There is no GUI: they run in a shell — Termux on Android, or any terminal on desktop — and everything above is the client's own output.</em></p>
+<p align="center"><em><strong>Both clients above are terminal programs.</strong> They run in a shell — Termux on Android, or any terminal on Linux — and everything above is the client's own output. The Android and desktop apps have screens of their own (see the README's Screenshots).</em></p>
 
 ---
 
@@ -470,13 +477,13 @@ Android app is being built alongside them and is not yet a replacement.
 The sections above are the product. This is the construction underneath it, and
 it is the part that most needs reviewing.
 
-OTRv4+ ships as a pair of command-line clients — one for IRC, one for XMPP —
-implementing OTRv4 with a post-quantum hybrid layer added at each stage of the
-protocol, including the SMP identity-verification step and, as of v10.11.0,
-encrypted voice calls carried over I2P — which as of v10.12.0 detect, diagnose
-and recover from a media path that stops. They run on Termux (Android) over
-I2P, Tor, or TLS clearnet, with a Rust crypto core wrapped by a thin Python
-orchestration layer. A native Android app is under construction alongside them
+OTRv4+ ships as an Android app, a Linux desktop app and two command-line
+clients (one for IRC, one for XMPP), implementing OTRv4 with a post-quantum
+hybrid layer added at each stage of the protocol, including the SMP
+identity-verification step and encrypted voice calls carried over I2P, which
+detect, diagnose and recover from a media path that stops. The apps and the
+XMPP client speak XMPP, over I2P, Tor or TLS; all of them run the same Rust
+crypto core, wrapped by a thin Python orchestration layer
 ([Project status](#project-status)).
 
 Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key
@@ -525,7 +532,7 @@ see [Hybrid PQC SMP](#hybrid-pqc-smp-v1091) — but every SMP message travels as
 a TLV through the ratchet above, so it is AES-256-GCM in transit like anything
 else.
 
-**Single-author research prototype. Not a finished product, and not audited.** The author is not a cryptographer. The protocol composition (the DAKE wiring, the hybrid SMP construction) has had no external review, and the Rust crypto crates it depends on (`ed448-goldilocks-plus`, whose `kex` feature also gives X448, and RustCrypto's `ml-kem` and `ml-dsa`) have had no formal review either. Use it to study or extend, not because you need a hardened tool today. If your safety depends on the security of your messaging, use something audited.
+**Single-author project: a production release that has not been independently audited.** The author is not a cryptographer. The protocol composition (the DAKE wiring, the hybrid SMP construction) has had no external review, and the Rust crypto crates it depends on (`ed448-goldilocks-plus`, whose `kex` feature also gives X448, and RustCrypto's `ml-kem` and `ml-dsa`) have had no formal review either. If your safety depends on the security of your messaging, use something that has been audited.
 
 ## Authorship
 
@@ -547,7 +554,7 @@ OTRv4+ occupies a narrow niche. Here is roughly where it sits relative to other 
 | Deniable auth | Ed448 ring signature, no long-term signature (v3); group chats are signed | Yes (X3DH/PQXDH) | Yes | No |
 | Network-layer anonymity | I2P (new destination per session) | No | Depends | No |
 
-**The niche:** synchronous, pseudonymous, end-to-end encrypted conversation — chat and voice — where both parties are online, no phone number or account exists, the network layer hides your IP, and Category-5 post-quantum parameters are used throughout, including the SMP identity check and the voice media key. Whether that hardening holds depends on the construction being correct, which has not been reviewed.
+**The niche:** synchronous, pseudonymous, end-to-end encrypted conversation — chat and voice — where both parties are online, no phone number is needed and no account is tied to who you are, the network layer hides your IP, and Category-5 post-quantum parameters are used throughout, including the SMP identity check and the voice media key. Whether that hardening holds depends on the construction being correct, which has not been reviewed.
 
 On the KEM row, since it is easy to get wrong: Signal's PQXDH also uses ML-KEM-1024, so both are at the same parameter level. The difference is *placement* — PQXDH applies the KEM to the initial key agreement; OTRv4+ also folds fresh ML-KEM-1024 secrets into the ratchet (about every round trip, once the first DH step has happened), and uses ML-KEM in SMP and per voice call and rekey. That is the distinction; it is not a claim to be "more post-quantum" than Signal.
 
@@ -1014,7 +1021,7 @@ Two-peer testing over a Prosody server reachable via I2P SAM (`.b32.i2p` address
 
 A second live run measured 1m 15s end to end. That is roughly 13–14× faster than the IRC client's ~15–16 minutes over the same I2P network. The speed difference is entirely the IRC fragment rate limit: `irc.postman.i2p` enforces strict flood limits so the IRC client paces sends at 2 fragments then a 6-second pause; SMP2 alone spans ~49 fragments. The XMPP path carries multi-kilobyte stanzas directly and fragments only above ~6 KB (I2P streaming cliff), so the same crypto payload transits in far fewer round trips.
 
-XMPP support is newer than IRC and has had fewer live runs. Treat it as more experimental until it accumulates more testing.
+These were the first XMPP runs (v10.10, two Termux phones). XMPP has since become the transport of the Android and desktop apps, and most live testing since has been on it (README, *Android app*).
 
 ## Encrypted group chat (MLS)
 
@@ -1076,16 +1083,18 @@ How a group works:
   you type meanwhile waits and then goes, encrypted, in order.
 - **Never plaintext.** A secure room refuses to send anything unencrypted,
   and never shows anything it could not decrypt.
-- **Group voice calls** derive their keys from the group's current epoch
-  (tested on phones, rc.89).
+- **Group voice calls** derive their keys from the group's current epoch,
+  and take at most five people (`MAX_PARTICIPANTS`); tested on phones at
+  rc.89, and with two phones and the desktop at rc.194 and again on
+  2026-12-13 and 2026-12-16.
 
 What the group does **not** hide: the server still sees the room's name,
 who is in it, and when and how much is sent. Caveats: 0xF0A1 is a private
 code point, so other MLS apps cannot join these groups; the hybrid KEM
 combiner and the composite signature are this project's own constructions
 (modelled on current IETF drafts), and like the rest of OTRv4+ they have not
-been independently audited. Group chat is available in the Android app and
-the Termux XMPP client, not over IRC. Design, threat model and decisions:
+been independently audited. Group chat is available in the Android app, the
+desktop app and the Termux XMPP client, not over IRC. Design, threat model and decisions:
 [MLS_SECURITY_HARDENING.md](MLS_SECURITY_HARDENING.md) and
 [GROUP_CRYPTO_AUDIT.md](GROUP_CRYPTO_AUDIT.md).
 
@@ -1244,8 +1253,11 @@ replayed or rolled-back announcement cannot move where audio is sent. See
 
 ### Audio backend
 
-Voice does **not** use PulseAudio. On Android it drives **AAudio**
-(`libaaudio.so`) through `ctypes`.
+On Android (Termux and the app) voice does **not** use PulseAudio: it drives
+**AAudio** (`libaaudio.so`) through `ctypes`. On Linux, which has no AAudio
+(the desktop app and the terminal client), it uses PulseAudio or PipeWire
+through `parec`/`pacat`, with echo cancellation; that fallback is reported,
+never silent (below).
 
 `android.media.AudioRecord` is a Java class and needs a JNI attachment to a
 live ART VM. Termux runs a plain Linux userland with no JVM, so it is
@@ -1274,7 +1286,8 @@ zeroes are exactly what a revoked `RECORD_AUDIO` or a null source produces.
 
 **Codec and jitter:**
 
-- Opus 16 kHz mono, 60 ms frames, **24 kbit/s CBR**, DTX off. A 60 ms frame is
+- Opus 24 kHz mono (super-wideband since rc.61; 16 kHz before, and still
+  decoded), 60 ms frames, **24 kbit/s CBR**, DTX off. A 60 ms frame is
   180 bytes in the fixed 232-byte slot. 60 ms was measured against 40 ms and
   20 ms and chosen because I2P charges by the packet, not by the byte: it is
   16.7 packets/s against 25, for 6% less wire bitrate. It costs 20 ms more
@@ -1440,8 +1453,9 @@ where a MITM would want the user.
 
 ### Incoming calls on Android
 
-The phone is usually screen-off and face-down when a call arrives, and a tone
-from a backgrounded terminal is easy to miss. So an incoming call rings three
+This is the terminal client on Termux; the Android and desktop apps have call
+screens of their own. The phone is usually screen-off and face-down when a call
+arrives, and a tone from a backgrounded terminal is easy to miss. So an incoming call rings three
 ways at once: a synthesised double-ring through the same audio backend the
 call will use (no audio file is ever read or written), a Termux:API
 notification at max priority, and an 800 ms vibration.
@@ -1508,8 +1522,10 @@ read the buffer.
   of ms each way; echo cancellers are built for tens.
 - **Requires `RECORD_AUDIO` held by the Termux app itself.** Termux:API holding
   it is not enough — this process runs under Termux's UID.
-- **Both ends must run v10.11.0+.** The voice wire format changed; older builds
-  are rejected cleanly by the version byte rather than producing garbled audio.
+- **Both ends must run protocol v3** (client 10.32.0, Android rc.214, or
+  later): an older peer is refused at the handshake (`old_protocol`). Voice
+  frames carry their own version byte, so an older voice format is rejected
+  cleanly rather than producing garbled audio.
 
 ## TUI mode
 
@@ -1560,7 +1576,7 @@ During a clean DAKE in `--debug` mode, you should see lines like:
 ...
 [OTR:DAKE] STATE: IDLE → RECEIVED_DAKE1 | received DAKE1 (Identity)
 [OTR:DAKE] STATE: RECEIVED_DAKE1 → SENT_DAKE2 | generated DAKE2 (Auth-R)
-[OTR:DAKE] STATE: SENT_DAKE2 → ESTABLISHED | DAKE3 verified — hybrid (ring-sig ✓ + ML-DSA-87 ✓)
+[OTR:DAKE] STATE: SENT_DAKE2 → ESTABLISHED | DAKE3 verified - ring signature (deniable)
 [OTR:peer] RATCHET: None → ACTIVE | ratchet: Rust (Phase-4 opaque handle; keys never in Python)
 [OTR:peer] SMP: VERIFIED → STATE_UPDATED | role=responder
 🔵✅ SMP VERIFIED — identity confirmed! (ML-KEM-1024 + ML-DSA-87 + ZKP)
@@ -1643,7 +1659,7 @@ When the handle is garbage-collected, Rust's `ZeroizeOnDrop` runs and wipes the 
 
 Chain keys advance per message via SHAKE-256 KDF. The first DH ratchet step is forced at the rekey boundary (100 messages in one direction or 24 hours); after it, every reply under a new DH key is a step. Protocol v2 (SPEC §5.1–5.2): each sending chain carries an ML-KEM-1024 encapsulation key or the answer to the peer's, bound into the AEAD, and each new shared secret rotates the brace key, which is folded into every root step. Skipped message keys cached for out-of-order delivery (max 1000 skip).
 
-As of v10.7, the ratchet's X448 Diffie-Hellman runs entirely in the Rust core via `X448KeyHandle`. The `x448` crate clamps the scalar per RFC 7748 and rejects low-order points; an RFC 7748 §5.2 known-answer test gates the build.
+As of v10.7, the ratchet's X448 Diffie-Hellman runs entirely in the Rust core via `X448KeyHandle`. Its X448 is `ed448-goldilocks-plus`'s RFC 7748 implementation (the `x448` crate until 2026-11), which clamps the scalar; the core refuses an off-curve peer key and an all-zero (low-order) result; an RFC 7748 §5.2 known-answer test gates the build.
 
 As of v10.11.1 both decrypt paths **authenticate before mutating any ratchet
 state**. `decrypt_same_dh` and `decrypt_new_dh` derive every chain key and
@@ -1828,15 +1844,15 @@ limits: [VOICE_NOTES.md](VOICE_NOTES.md).
 
 5. **Ephemeral identity on IRC, persistent identity on XMPP.** IRC regenerates identity keys at every launch and fingerprints change on every restart — a deliberate threat-model choice for an I2P privacy client, not a missing feature. Tor Browser, Cwtch (default) and Briar all keep identities short-lived for similar reasons. **XMPP is the opposite as of v10.12.0**: a JID is a durable name, so the identity behind it persists and peer fingerprints are pinned. Its at-rest protection is filesystem permissions, not a passphrase — see [SECURITY.md](../SECURITY.md) caveat 5b. See ROADMAP Phase 5.3g for both halves.
 
-6. **Wire-incompatible with stock OTRv4.** Implementations such as `pidgin-otr4` and CoyIM cannot talk to OTRv4+. The ML-DSA-87 extension, the ML-KEM-1024 brace key, and the SHAKE-256 transcript hashing are OTRv4+ additions and there is no negotiation path. Both peers must run OTRv4+.
+6. **Wire-incompatible with stock OTRv4.** Implementations such as `pidgin-otr4` and CoyIM cannot talk to OTRv4+. The ML-KEM-1024 brace key and its re-keying in the ratchet (and, until protocol v3, an ML-DSA-87 signature), and the SHAKE-256 transcript hashing are OTRv4+ additions and there is no negotiation path. Both peers must run OTRv4+.
 
-7. **Voice is the newest and least-tested surface.** The hybrid voice key exchange, two-phase rekey, and AAudio backend landed in v10.11.0; the security fixes above landed in v10.11.1. v10.12.0 added liveness detection and authenticated endpoint recovery around it. Coverage is 239 Python tests in the root voice/audio suites (113 adversarial voice-protocol, 61 audio backend, 48 voice/audio integration, 17 MAC-key-revelation) inside a repo total of 1992 passed / 43 skipped / 1 xfailed, plus 87 Rust tests. Two-way audio has been verified live between two Android phones over I2P, with mid-call hybrid rekeys, a 4-hour soak, and a Wi-Fi-to-mobile transition from which authenticated media recovered in 51 s. That is still one pair of devices on a small number of network paths — unit tests and a working call are not the same as review. Treat voice as less proven than chat.
+7. **Voice is the least-reviewed surface.** The hybrid voice key exchange, two-phase rekey and audio backend landed in v10.11.0, the security fixes above in v10.11.1, and liveness detection and authenticated endpoint recovery in v10.12.0; group calls came later, with keys from the group's MLS epoch. Two Termux phones carried mid-call hybrid rekeys, a 4-hour soak and a Wi-Fi-to-mobile transition (media back in 51 s). Since then 1:1 calls have run between phones, the desktop and Termux, and group calls of three on two phones and the desktop. That is still a handful of devices and network paths, and unit tests and a working call are not the same as review. Treat voice as less proven than chat. The test counts for each release are in CHANGELOG.md.
 
 8. **Termux/aarch64 build flags (resolved in v10.32).** The former `pqcrypto-mlkem` and `pqcrypto-mldsa` C bindings had to be built with `default-features = false` because their NEON-optimised paths triggered `SIGILL` on some aarch64 phones. Their pure-Rust replacements, `ml-kem` and `ml-dsa`, have no platform-specific assembly, so the concern is gone (docs/DEVELOPMENT.md).
 
 ## Reviewers welcome
 
-This project is published to invite exactly the review it has not had. The highest-value targets are the hybrid SMP construction (`smp.rs`, 1828 lines and the least-reviewed file here), the DAKE wiring, and the voice key schedule — the AI-generated composition, not the upstream primitives. RT-1 above is the kind of thing that was sitting in this codebase unnoticed until someone read the order of operations. [SPEC.md](SPEC.md) describes the wire format in enough detail to follow the construction or write an independent implementation. If you find a flaw, an issue or a PR is genuinely wanted; "this is broken because X" is more useful than silence.
+This project is published to invite exactly the review it has not had. The highest-value targets are the hybrid SMP construction (`smp.rs`, the least-reviewed file here), the DAKE wiring, and the voice key schedule — the AI-generated composition, not the upstream primitives. RT-1 above is the kind of thing that was sitting in this codebase unnoticed until someone read the order of operations. [SPEC.md](SPEC.md) describes the wire format in enough detail to follow the construction or write an independent implementation. If you find a flaw, an issue or a PR is genuinely wanted; "this is broken because X" is more useful than silence.
 
 ## License
 
@@ -1907,7 +1923,7 @@ full-graph count are different numbers.
 - [WHY.md](WHY.md) - design rationale
 - [MIGRATION.md](MIGRATION.md) - moving from earlier versions
 - [VERSIONING.md](VERSIONING.md) - the version scheme, and which version numbers are wire formats that must never be bumped for a release
-- [SPEC_GROUP.md](SPEC_GROUP.md) - the group protocol: an authenticated group-state layer over independent pairwise channels. Epochs, a signed state chain, membership transitions and consensus policy — and deliberately **no group key, no group ratchet and no group cipher**
+- [SPEC_GROUP.md](SPEC_GROUP.md) - an earlier group protocol design, not implemented (the groups that ship are MLS+, [Encrypted group chat (MLS)](#encrypted-group-chat-mls)): an authenticated group-state layer over independent pairwise channels, with epochs, a signed state chain, membership transitions and consensus policy
 - [GROUP_CRYPTO_AUDIT.md](GROUP_CRYPTO_AUDIT.md) - what the Rust core already provides for a future group layer, and ML-KEM-1024 cross-checked against Go's FIPS 140-validated `crypto/mlkem` in both directions
 - [tests/group_vectors/](../tests/group_vectors/) - the group protocol test vectors, generated from SPEC_GROUP.md **before** any implementation exists, signed by a transcription of the RFC 8032 reference algorithm rather than by this project's own Ed448. A disagreement between an implementation and a vector is a question about which one misread the spec — not a reason to regenerate the vector
 - [FILE_TRANSFER_TEST_PLAN.md](FILE_TRANSFER_TEST_PLAN.md) - the ten-step two-phone validation for `/sendfile`, smallest file first, with the misbehaving-sender recipes for the replay, corruption and wrong-metadata cases

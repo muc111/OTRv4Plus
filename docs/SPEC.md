@@ -1117,7 +1117,7 @@ ID, and both fingerprints. This is purely classical and symmetric (it does NOT
 incorporate ML-KEM material; see §6.7 for the rationale).
 
 The inputs of a 1:1 session's SMP, exactly as the clients pass them
-(`client/otrv4+.py`, `DAKEEngine.generate_dake2` and `process_dake2`;
+(`client/otrv4+.py`, `RustDAKEAdapter.generate_dake2` and `process_dake2`;
 `client/otrv4plus_session_smp.py`):
 
 - **`session_id`** = the DAKE's 8-byte `ssid` (§4.4) followed by 24 zero bytes:
@@ -1837,7 +1837,8 @@ mismatch MUST be reported as a version error, distinguishable from a
 cryptographic failure.
 
 **Wire geometry** is fixed for the call and MUST match on both endpoints. With
-the defaults — Opus 16 kHz mono, 60 ms frames, 24 kbit/s CBR — the Opus slot is
+the defaults — Opus 24 kHz mono (16 kHz before rc.61; the rate is not part of
+the wire format), 60 ms frames, 24 kbit/s CBR — the Opus slot is
 232 bytes, the plaintext 242 bytes, the sealed body 258 bytes, and the packet
 279 bytes, sent at 16.7 packets/s. The slot is derived from bitrate and frame
 duration, not hand-set; peers configured differently establish a call, report it

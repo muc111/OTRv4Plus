@@ -246,7 +246,7 @@ forbids.
 | I2P XMPP control plane | implemented, live-verified |
 | I2P voice media (SAM datagram) | implemented, live-verified — 4-hour soak, authenticated recovery across a network transition |
 | Tor XMPP control plane | implemented via a hand-rolled SOCKS5 CONNECT to a loopback forwarder; **LIVE-UNVERIFIED** |
-| Clearnet TLS XMPP control plane | implemented (terminal: no reconnect; Android: §8.2, **LIVE-UNVERIFIED**) |
+| Clearnet TLS XMPP control plane | implemented (terminal: no reconnect; Android: §8.2, live-verified on a phone against yax.im with the certificate verified, rc.194, 2026-11-10) |
 | Tor XMPP control plane (Android) | implemented, §8.2; **LIVE-UNVERIFIED** |
 | Tor voice media | **not implemented** — §7 |
 | Clearnet TLS voice media | **not implemented** |

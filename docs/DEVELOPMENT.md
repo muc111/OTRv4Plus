@@ -152,8 +152,9 @@ system libraries and needs no `-dev` packages:
 sudo apt install build-essential   # only if building the Rust toolchain itself
 ```
 
-Rust 1.80+ is required. Edition 2024 (used if you bump `Cargo.toml`) needs Rust
-1.85+. On Termux, check with `rustc --version` and `pkg upgrade rust` if needed.
+Rust 1.91 or newer is required (`rust-version` in `Rust/Cargo.toml`; openmls
+0.9 needs it). On Termux, check with `rustc --version` and `pkg upgrade rust`
+if needed.
 
 ### Rust core (the only build step)
 

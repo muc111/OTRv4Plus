@@ -3,10 +3,10 @@
 
 # Three encryption systems, one boundary
 
-> OTRv4+ is an I2P-first private communications client. It has three surfaces:
-> the IRC terminal client, the XMPP terminal client, and a **native Android app
-> under construction**. The terminal clients running under Termux are the
-> supported way to use OTRv4+ today. See [README.md](../README.md#project-status).
+> OTRv4+ is an I2P-first private communications client: an Android app, a
+> Linux desktop app, and terminal clients for IRC and XMPP. This document was
+> written while the Android app was being built. Where things stand now:
+> [README.md](../README.md#project-status).
 
 This document covers the Android client's encryption architecture, the account
 boundary underneath it, and — plainly — what is not implemented.
