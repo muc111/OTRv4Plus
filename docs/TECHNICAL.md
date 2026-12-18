@@ -36,7 +36,7 @@ alternatives for messaging**, with different properties — see
 > [Honest caveats](#honest-caveats) are not boilerplate — read them.
 
 <p align="center">
-<code>v10.33.2 · Rust core 0.16.1 · Android 0.7.0 (pre-release) · Desktop 0.17.2 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
+<code>v10.33.2 · Rust core 0.16.1 · Android 0.7.0 (pre-release) · Desktop 0.17.2 (pre-release) · 1:1 chat and calls (OTR: X448 + ML-KEM-1024, AES-256-GCM) · group chat and calls (MLS+: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87, AES-256-GCM) · SMP (ZKP + ML-KEM-1024 + ML-DSA-87) · I2P SAM · AAudio · TUI</code>
 </p>
 
 ---
@@ -108,7 +108,7 @@ client or one transport, the table says so.
 | **Encrypted file transfer** | Send a file inside the established session, with a fresh key per transfer | XMPP only (`/sendfile`) |
 | **Contact verification** | Confirm you are talking to who you think, using a secret agreed out of band | Both, via SMP |
 | **Fingerprint pinning (TOFU)** | Notice when the identity behind a name changes | XMPP (IRC identities are ephemeral by design) |
-| **Hybrid post-quantum cryptography** | Classical and post-quantum primitives together, so breaking one is not enough | DAKE, ratchet, voice; SMP runs inside the hybrid session, but its own PQ layer authenticates no one ([details](#hybrid-pqc-smp-v1091)) |
+| **Hybrid post-quantum cryptography** | Classical and post-quantum primitives together, so breaking one is not enough | 1:1 chat and calls (OTR: DAKE, ratchet, voice): X448 + ML-KEM-1024, no ML-DSA. Group chat and calls (MLS+): X448 + ML-KEM-1024 and Ed448 + ML-DSA-87. SMP: ML-KEM-1024 + ML-DSA-87 around the classical proof, inside the 1:1 session; its own PQ layer authenticates no one ([details](#hybrid-pqc-smp-v1091)) |
 | **XMPP** | Interoperable messaging over an existing protocol and server | `otrv4plus_xmpp.py` |
 | **IRC** | Chat over IRC, including I2P IRC networks | `otrv4+.py` |
 | **Tor transport** | Alternative anonymising network for messaging | XMPP and IRC; **no voice**; live-unverified |
@@ -310,17 +310,28 @@ other.
 
 ### For technical users
 
+Which primitives each part uses:
+
+- **1:1 chat and calls (OTR):** X448 + ML-KEM-1024. No ML-DSA: since protocol
+  v3 the handshake is authenticated by a deniable Ed448 ring signature.
+- **Group chat and calls (MLS+):** X448 + ML-KEM-1024 and Ed448 + ML-DSA-87.
+  Every group message is signed, so a group chat is not deniable.
+- **SMP, the identity check:** ML-KEM-1024 + ML-DSA-87, new for each run,
+  around the classical zero-knowledge proof. It runs inside the 1:1 session,
+  and those keys on their own authenticate no one
+  ([details](#hybrid-pqc-smp-v1091)).
+
 Implemented primitives, all inside the Rust `otrv4_core` module:
 
 | Primitive | Role |
 |---|---|
-| **X448** | Ephemeral Diffie–Hellman, in both the DAKE and the double ratchet |
-| **ML-KEM-1024** (FIPS 203) | Post-quantum KEM — DAKE brace key, ratchet rekey, hybrid SMP binding, voice media root |
-| **Ed448** | Long-term identity signing and ClientProfile verification |
+| **X448** | Ephemeral Diffie–Hellman: the DAKE, the double ratchet and 1:1 voice; the classical half of the MLS+ hybrid KEM |
+| **ML-KEM-1024** (FIPS 203) | Post-quantum KEM — DAKE brace key, ratchet rekey, hybrid SMP binding, voice media root; the post-quantum half of the MLS+ hybrid KEM |
+| **Ed448** | Long-term identity signing and ClientProfile verification; the classical half of the MLS+ composite signature |
 | **Ed448 ring signatures** | Deniable authentication — the property OTR exists for |
-| **ML-DSA-87** (FIPS 204) | Post-quantum signatures in SMP (per run) and in group chats; not in the 1:1 handshake since protocol v3 |
+| **ML-DSA-87** (FIPS 204) | Post-quantum signatures in SMP (per run) and the post-quantum half of the MLS+ composite signature (groups). Not in the 1:1 handshake or on any 1:1 message since protocol v3 |
 | **SHAKE-256** | Key schedule, ring-signature challenge, transcript hashing |
-| **AES-256-GCM** | Authenticated encryption of messages, voice media and at-rest stores |
+| **AES-256-GCM** | Authenticated encryption of 1:1 and group messages, voice media (1:1 and group calls) and at-rest stores |
 | **Argon2id** | SMP passphrase stretch on wire versions 0x03 and 0x04 (0x04 since rc.216, the only one spoken), salted with the session ID and both fingerprints |
 
 Architecture:
@@ -340,9 +351,9 @@ Architecture:
   reported and never auto-accepted, and refuses voice until cleared
   deliberately.
 - **Python orchestrates; Rust holds the secrets.** Long-term private keys,
-  session keys, the voice epoch root, media keys and the X448 private scalar
-  live in Rust `SecretBytes` with `ZeroizeOnDrop` and no accessor. Python holds
-  opaque handles.
+  session keys, every voice key (the epoch root, media keys, and the exchange's
+  X448 and ML-KEM keys and shared secrets) and the MLS group state live in Rust,
+  zeroized on drop, with no accessor. Python holds opaque handles.
 
 Then: [SECURITY.md](../SECURITY.md) for the threat model and what is *not*
 defended against · [SPEC.md](SPEC.md) for the wire format ·
@@ -1015,7 +1026,8 @@ private, and no other MLS implementation can join.
 
 Secure groups use **MLS**, the IETF's group messaging protocol (RFC 9420),
 through OpenMLS, with every primitive supplied by the same Rust core as
-1:1 chat. The XMPP room only carries ciphertext: the server, and anyone
+1:1 chat. A 1:1 chat has no ML-DSA; a group adds it, signing every message
+with Ed448 + ML-DSA-87. The XMPP room only carries ciphertext: the server, and anyone
 else in the room without the group's keys, sees `?OTRv4MLS1:` blobs and
 nothing else.
 

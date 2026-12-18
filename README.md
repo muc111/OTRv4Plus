@@ -7,7 +7,7 @@
 <p align="center"><strong>Private chat, groups, files and voice calls over I2P, on a server you can run yourself.<br>No phone number. Android, Linux desktop and terminal.</strong></p>
 
 <p align="center">
-<code>v10.33.2 · Rust core 0.16.1 · Android 0.7.0 (pre-release) · Desktop 0.17.2 (pre-release) · chat (X448 + ML-KEM-1024, AES-256-GCM) · group chat (MLS: X448 + ML-KEM-1024, Ed448 + ML-DSA-87, AES-256-GCM) · hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 + ZKP) · voice (X448 + ML-KEM-1024, AES-256-GCM) · I2P SAM · AAudio · TUI</code>
+<code>v10.33.2 · Rust core 0.16.1 · Android 0.7.0 (pre-release) · Desktop 0.17.2 (pre-release) · 1:1 chat and calls (OTR: X448 + ML-KEM-1024, AES-256-GCM) · group chat and calls (MLS+: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87, AES-256-GCM) · SMP (ZKP + ML-KEM-1024 + ML-DSA-87) · I2P SAM · AAudio · TUI</code>
 </p>
 
 OTRv4+ is an open-source messenger with end-to-end encryption, built on XMPP and the I2P network. The server is an ordinary Prosody XMPP server behind i2pd, so anyone can run one. The app comes set up for a public test server (`otrv4plus.i2p`) so you can try it straight away, and switching to your own server means changing one field. Chat also works over Tor and TLS.
@@ -20,7 +20,7 @@ I started OTRv4+ in March 2025 and it is still a one-person project. I design it
 
 - **You can run the server.** It's plain XMPP (Prosody) behind I2P. There is no company in the middle, no phone number, and no account tied to who you are. The free [Prosody modules](prosody/) add sign-up limits, bans and one session per account.
 - **I2P is built in.** The Android app carries its own I2P router, so there is nothing else to install. It hides where the server is, and where its users are.
-- **Post-quantum keys throughout.** 1:1 chat, encrypted groups (MLS+), identity checks and voice calls all pair classic X448 with ML-KEM-1024. Groups and identity checks add ML-DSA-87.
+- **Post-quantum keys throughout.** 1:1 chats and calls (OTR): X448 + ML-KEM-1024. Encrypted groups and their calls (MLS+): X448 + ML-KEM-1024 and Ed448 + ML-DSA-87. Identity checks (SMP): ML-KEM-1024 + ML-DSA-87 around a classical proof.
 - **You can check who you're talking to.** SMP is built in: two people confirm each other with a secret they agreed in person. A group is checked the same way, by whoever created it.
 - **Voice masking in calls.** One button and your words stay clear, but your voice no longer sounds like you. It moves pitch and formants together, picks a new random disguise for every call, and runs on your device. That stops someone recognising you by ear. It won't fool a determined analyst ([docs/VOICE_MASK_CALLS.md](docs/VOICE_MASK_CALLS.md)).
 - **App lock.** On Android, a passphrase together with the phone's secure hardware unlocks everything the app stores. Locking signs you out and clears memory.
@@ -85,7 +85,11 @@ It has **not** had a paid, independent third-party audit or a formal external cr
 
 ## Cryptography
 
-Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key agreement. The keys established that way are used for keying AES-256-GCM, which encrypts the message itself. The handshake (protocol v3) has no long-term signature, so a copy of it proves nothing to anyone else. Its authentication is classical, though: breaking Ed448 or X448 *during* a handshake would allow impersonation, while ML-KEM-1024 still protects recordings ([SPEC §4.3, §10.1](docs/SPEC.md)).
+- **1:1 chat and calls (OTR):** X448 + ML-KEM-1024. No ML-DSA: since protocol v3 the handshake is authenticated by a deniable Ed448 ring signature.
+- **Group chat and calls (MLS+):** X448 + ML-KEM-1024 and Ed448 + ML-DSA-87. Every group message is signed.
+- **SMP, the identity check:** ML-KEM-1024 + ML-DSA-87, new for each run, around the classical zero-knowledge proof. It runs inside the 1:1 session, and those keys on their own authenticate no one ([details](docs/TECHNICAL.md#hybrid-pqc-smp-v1091)).
+
+**How a 1:1 message is encrypted.** Hybrid classical + post-quantum cryptography: X448 with ML-KEM-1024 for key agreement. The keys established that way are used for keying AES-256-GCM, which encrypts the message itself. The handshake (protocol v3) has no long-term signature, so a copy of it proves nothing to anyone else. Its authentication is classical, though: breaking Ed448 or X448 *during* a handshake would allow impersonation, while ML-KEM-1024 still protects recordings ([SPEC §4.3, §10.1](docs/SPEC.md)).
 
 What actually encrypts a message, top to bottom:
 
@@ -118,7 +122,7 @@ Secure groups use **MLS+** through OpenMLS, and every primitive comes from the s
 - Composite signature: **Ed448 + ML-DSA-87** (both halves must verify)
 - AES-256-GCM and HKDF-SHA-512, as ciphersuite 0xF0A1. Its code-point name still has the old `SHA384` token in it, but the suite is bound to SHA-512.
 
-Standard MLS suites have no post-quantum protection. These groups resist "record now, decrypt later". The XMPP room only ever carries `?OTRv4MLS1:` ciphertext, and invitations and Welcomes travel inside 1:1 OTRv4+ sessions. Keys move on whenever the membership changes, and on a timer. A removed member can't read anything sent after the removal. Messages typed while a group resyncs wait instead of getting lost. The server still sees the room, its members and when messages are sent.
+A 1:1 chat has no ML-DSA; a group adds it, signing every message with Ed448 + ML-DSA-87. Standard MLS suites have no post-quantum protection. These groups resist "record now, decrypt later". The XMPP room only ever carries `?OTRv4MLS1:` ciphertext, and invitations and Welcomes travel inside 1:1 OTRv4+ sessions. Keys move on whenever the membership changes, and on a timer. A removed member can't read anything sent after the removal. Messages typed while a group resyncs wait instead of getting lost. The server still sees the room, its members and when messages are sent.
 
 0xF0A1 is in the IANA private-use range (0xF000–0xFFFF), which is where a suite that isn't registered belongs. The hybrid constructions are this project's own and haven't been independently audited. More in [docs/TECHNICAL.md](docs/TECHNICAL.md#encrypted-group-chat-mls) and [docs/MLS_SECURITY_HARDENING.md](docs/MLS_SECURITY_HARDENING.md).
 

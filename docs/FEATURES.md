@@ -10,13 +10,21 @@ exists in this repository today; planned work lives in [ROADMAP.md](ROADMAP.md).
 
 ## Cryptography
 
+Which primitives each part uses:
+
+- **1:1 chat and calls (OTR):** X448 + ML-KEM-1024. No ML-DSA: since protocol
+  v3 the handshake is authenticated by a deniable Ed448 ring signature.
+- **Group chat and calls (MLS+):** X448 + ML-KEM-1024 and Ed448 + ML-DSA-87.
+- **SMP, the identity check:** ML-KEM-1024 + ML-DSA-87, new for each run,
+  around the classical zero-knowledge proof, inside the 1:1 session.
+
 ### Primitives
 
 | Primitive | Purpose | Implementation |
 |---|---|---|
-| Ed448 | Long-term identity signing + ClientProfile verification | `ed448-goldilocks-plus` 0.18 (pure Rust) |
+| Ed448 | Long-term identity signing + ClientProfile verification; with ML-DSA-87, the MLS+ group composite signature | `ed448-goldilocks-plus` 0.18 (pure Rust) |
 | X448 | Ephemeral DH (DAKE and ratchet) | `ed448-goldilocks-plus` 0.18 (its RFC 7748 X448, `kex` feature; secrets `ZeroizeOnDrop`). Replaced `x448` 0.6 / `ed448-goldilocks` 0.7 (2026-11; unmaintained, no zeroization). |
-| ML-KEM-1024 | Post-quantum KEM (DAKE brace key, ratchet rekey, hybrid SMP binding) | `ml-kem` 0.3 (FIPS 203) — pure-Rust RustCrypto, replaced `pqcrypto-mlkem` (PQClean C bindings) in 2026-11; byte-identical encodings, NIST ACVP vectors pinned in `Rust/audit`. |
+| ML-KEM-1024 | Post-quantum KEM (DAKE brace key, ratchet rekey, hybrid SMP binding, voice media root; with X448, the MLS+ group KEM) | `ml-kem` 0.3 (FIPS 203) — pure-Rust RustCrypto, replaced `pqcrypto-mlkem` (PQClean C bindings) in 2026-11; byte-identical encodings, NIST ACVP vectors pinned in `Rust/audit`. |
 | ML-DSA-87 | Post-quantum signature: each SMP step, under a key pair made for that run (SPEC §6.7), and half of the group (MLS) composite signature. Not in the 1:1 handshake or in any 1:1 message since protocol v3 (rc.214; SPEC §5.8) | `ml-dsa` 0.1 (FIPS 204) — pure-Rust RustCrypto, replaced `pqcrypto-mldsa` in 2026-11. FIPS 204 hedged signing (fresh randomness per signature). |
 | SHAKE-256 | KDF, ring sig challenge, transcript hash; also the SMP passphrase→scalar stretch on **legacy** wire version 0x02 (50,000 iterated rounds) | `sha3` 0.12 |
 | AES-256-GCM | Message encryption + SMP-secrets store + secure-file-destroy | `aes-gcm` 0.11 via Rust `Rust/src/aead.rs` PyO3 bindings (v10.6.19 retired the `cryptography.AESGCM` runtime uses; v10.7.4 (5.3i-D) moved off the deprecated `from_slice` helper to `new_from_slice`). |
@@ -161,8 +169,8 @@ Desktop Linux works the same way. macOS not tested. Windows not supported.
 - **Video** (voice is implemented — see above)
 - Voice over any transport other than I2P
 - OMEMO and Signal-protocol groups (encrypted groups are OTRv4Plus secure
-  groups over MLS, X448 + ML-KEM-1024 / Ed448 + ML-DSA-87, in the app and the
-  Termux XMPP client -- see [TECHNICAL.md](TECHNICAL.md#encrypted-group-chat-mls);
+  groups over MLS+, X448 + ML-KEM-1024 and Ed448 + ML-DSA-87, in the apps and
+  the Termux XMPP client -- see [TECHNICAL.md](TECHNICAL.md#encrypted-group-chat-mls);
   file transfer is implemented -- see `/sendfile` above)
 - Mobile push notifications
 - Cross-device sync
