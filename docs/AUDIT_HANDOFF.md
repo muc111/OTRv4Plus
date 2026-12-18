@@ -13,14 +13,21 @@
 >   nothing.
 
 
-> **Status note (v10.12.0) — the scope statement below needs one addition.** This
-> handoff describes a review of the Rust core. Since it was written, the voice
-> subsystem has become a significant cryptographic surface that is **not** in
-> Rust: `otrv4plus_voice.py` implements the voice key schedule (HKDF-SHA512), the
-> media AEAD (AES-256-GCM), the hybrid X448 + ML-KEM-1024 exchange, the replay
-> window and the authenticated `MEDIAPATH` endpoint announcement, in Python,
-> using the `cryptography` library. A paid review scoped to "read the Rust" would
-> miss all of it. The voice protocol is specified in [SPEC.md §9](SPEC.md).
+> **Status note (v10.12.0, updated 2026-12-18) — the scope statement below needs
+> one addition.** This handoff describes a review of the Rust core. At v10.12.0
+> the voice subsystem was a cryptographic surface **not** in Rust:
+> `otrv4plus_voice.py` ran the voice key schedule, the media AEAD and the X448
+> half of the exchange on the Python `cryptography` library. That is no longer
+> so. The key schedule (HKDF-SHA512), the media AEAD (AES-256-GCM) and the hybrid
+> X448 + ML-KEM-1024 exchange run in the Rust core (`Rust/src/voice.rs`: v10.13.2,
+> and the exchange's secrets since Android 0.6.0), and group calls take their keys
+> from MLS inside Rust (`Rust/mls/src/group_voice.rs`). What a review scoped to
+> "read the Rust" still misses is the protocol logic in Python: the 1:1 voice
+> replay window, frame header and AAD construction, rekey state machine and
+> authenticated `MEDIAPATH` endpoint announcement (`client/otrv4plus_voice.py`,
+> `client/otrv4plus_voice_crypto.py`), and the group-call layer
+> (`android_bridge/group_call.py`). The voice protocol is specified in
+> [SPEC.md §9](SPEC.md).
 
 
 Prepared to brief a professional security audit. Read this first. It states
@@ -82,9 +89,12 @@ Key trust-boundary facts the auditor must keep in mind:
   but the message it signs is assembled in Python.
 - The at-rest and wire nonce-uniqueness obligations for the stateless Rust AEAD
   are delegated to the Python caller (see section 7, M4).
-- Trusted dependencies (NOT reviewed): ed448-goldilocks-plus, pqcrypto-*
-  (ML-KEM / ML-DSA), x448, crypto-bigint, num-bigint, sha3, aes-gcm, zeroize,
-  subtle, getrandom. A supply-chain and version-pinning review is in scope.
+- Trusted dependencies (NOT reviewed): ed448-goldilocks-plus (Ed448, and X448
+  through its `kex` feature), ml-kem and ml-dsa (RustCrypto, ML-KEM / ML-DSA),
+  crypto-bigint, num-bigint, sha3, sha2, hkdf, hmac, aes-gcm, argon2, zeroize,
+  subtle, getrandom, and OpenMLS for groups (`Rust/mls`). Until 2026-11 X448 was
+  the `x448` crate and ML-KEM / ML-DSA the PQClean-based `pqcrypto-*` crates. A
+  supply-chain and version-pinning review is in scope.
 
 ## 3. Security goals
 
@@ -194,9 +204,10 @@ Highest value first:
 3. Fuzzing. Harness every wire parser: DAKE1/2/3, client profile, SMP messages,
    ratchet headers, and the fragmentation layer. Both Rust (cargo-fuzz) and the
    Python parsers.
-4. Crate / supply chain. Review and pin ed448-goldilocks-plus, pqcrypto-*,
-   x448, crypto-bigint, aes-gcm; confirm the ML-KEM/ML-DSA implementations are
-   the intended FIPS parameter sets and are themselves audited.
+4. Crate / supply chain. Review and pin ed448-goldilocks-plus, ml-kem, ml-dsa,
+   crypto-bigint, aes-gcm and OpenMLS; confirm the ML-KEM/ML-DSA implementations
+   are the intended FIPS parameter sets (NIST ACVP vectors are pinned in
+   `Rust/audit`) and whether they are themselves audited.
 5. Formal / symbolic model. A Tamarin or ProVerif model of the DAKE to confirm
    mutual authentication, the deniability claim, and downgrade resistance
    (including the ML-DSA-mandatory logic and the profile-binding fix).

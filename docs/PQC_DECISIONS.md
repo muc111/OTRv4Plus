@@ -130,7 +130,9 @@ published key (expanded form).
 That cuts each F4 publication from 57 + 4896 B to 57 + 32 B. It needs the
 ML-DSA half generated from a seed: RustCrypto `ml-dsa` or libcrux in place
 of `pqcrypto-mldsa`, which CRYPTO_AUDIT §8 item 2 already recommends for
-other reasons. Not done here.
+other reasons. Not done here. (The core moved to `ml-dsa` in 2026-11, so the
+precondition is met; F4 still publishes the expanded key, read back with
+`from_expanded` in `Rust/mls/src/client.rs`.)
 
 ---
 

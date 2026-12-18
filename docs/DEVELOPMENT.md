@@ -366,7 +366,7 @@ retain sensitive data in the small-object arenas.
   (no secret-dependent timing in those paths). See the known limitation in
   [SECURITY.md](../SECURITY.md) regarding the ZKP scalar response.
 - `ed448-goldilocks-plus` 0.18 — pure-Rust Ed448 and its RFC 7748 X448 (`kex`).
-- `aes-gcm` 0.10, `sha3` 0.10, `zeroize`, `subtle` — AEAD, hashing, wiping,
+- `aes-gcm` 0.11, `sha3` 0.12, `zeroize`, `subtle` — AEAD, hashing, wiping,
   constant-time comparison.
 
 - `pyo3` 0.29 — the Python/Rust boundary itself. See the upgrade procedure

@@ -92,7 +92,12 @@ is roughly what Haveno does with `monero-wallet-rpc`.
 
 **Curve families present: Ed448 and X448 only** (`ed448-goldilocks-plus 0.18.1`, 0.16 before 2026-10-25,
 `x448 0.6`). There is **no Ed25519 and no curve25519-dalek anywhere in the tree**
-— I checked `Cargo.lock` directly. Monero is Ed25519. Adding it is not extending
+— I checked `Cargo.lock` directly. (Still true of what is built, noted
+2026-12-18: since the MLS groups, `Cargo.lock` also lists `curve25519-dalek`,
+`ed25519-dalek` and `x25519-dalek`, through OpenMLS's optional reference
+providers, which are not built (docs/SECURITY_AUDIT_2026-11-29.md D1). The `x448`
+crate was replaced by `ed448-goldilocks-plus`'s own X448 in 2026-11.) Monero is
+Ed25519. Adding it is not extending
 an existing primitive; it is a second curve family with its own scalar
 arithmetic, its own constant-time properties and its own audit surface.
 

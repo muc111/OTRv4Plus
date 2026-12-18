@@ -175,14 +175,27 @@ class TestTheVoiceCaveatIsNotStale:
 
     def test_the_security_document_agrees(self):
         """README caveat 4 and SECURITY.md's voice table disagreed for three
-        releases, each pointing at the other."""
+        releases, each pointing at the other. Then the table went on naming
+        the voice ML-KEM decapsulation key and both shared secrets as Python
+        buffers from Android 0.6.0, when they moved into Rust, until
+        2026-12-18 -- and this test pinned that, as "what genuinely is
+        Python-side"."""
         security = _read("SECURITY.md")
         assert "Voice epoch root (64 B) | Rust `SecretBytes<64>`" in security, (
             "SECURITY.md still lists the epoch root as Python-held")
-        # And it still names what genuinely is Python-side.
-        assert "ML-KEM decapsulation key" in security
-        assert "Python `bytearray`" in security, (
-            "the table now claims nothing is Python-side, which is not true")
+        assert ("decapsulation key (3168 B, the initiator's) | Rust `SecretVec` "
+                "in `RustVoiceKex`") in security, (
+            "SECURITY.md lists the voice ML-KEM decapsulation key as Python-held")
+        assert "| **Python `bytearray`** |" not in security, (
+            "the voice table names a Python-held key again")
+        assert "No voice key material is a Python object." in security
+        # What the table says, the code does: the key pair and both shared
+        # secrets are fields of Rust objects that Python only holds handles to.
+        voice = _read(os.path.join("Rust", "src", "voice.rs"))
+        assert "kem: Option<crate::mlkem::MlKemKeypair>" in voice, (
+            "the voice exchange no longer keeps its ML-KEM key pair in Rust")
+        assert "x: Option<SecretBytes<56>>" in voice and "k: Option<SecretBytes<32>>" in voice, (
+            "the voice agreement no longer keeps both shared secrets in Rust")
 
 
 class TestTheCryptoChainDiagram:

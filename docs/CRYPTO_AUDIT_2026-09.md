@@ -131,6 +131,14 @@ AUDIT_HANDOFF.md):
 | 3072-bit MODP | crypto-bigint 0.5.5 (CT exp; 0.7.8 since 2026-10-25, RUSTSEC-2026-0387), num-bigint 0.4.6 (VT scalar ops) | SMP |
 | MLS | openmls 0.9.0 (own HPKE) | groups |
 
+> **Since this audit (noted 2026-12-18):** X448 is `ed448-goldilocks-plus`
+> 0.18.1's own (`x448` removed). ML-KEM-1024 and ML-DSA-87 are RustCrypto's
+> `ml-kem` 0.3.4 and `ml-dsa` 0.1.2: recommendation 2 below was done, and the
+> PQClean crates of A7 and A8 are gone. The core takes `aes-gcm` 0.11,
+> `sha3` 0.12, `hmac` 0.13, `hkdf` 0.13 and `argon2` 0.6; OpenMLS is 0.9.2. The
+> DAKE3 ML-DSA-87 signature went with protocol v3. The current list is
+> [CRYPTO_SOURCE_OF_TRUTH.md](CRYPTO_SOURCE_OF_TRUTH.md).
+
 `cargo audit` reports 0 vulnerabilities in 333 crates. The unmaintained
 PQClean crates are explicitly ignored with a recorded rationale
 (`Rust/.cargo/audit.toml`).

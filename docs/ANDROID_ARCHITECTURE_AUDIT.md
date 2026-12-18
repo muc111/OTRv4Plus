@@ -5,9 +5,14 @@
 > this audit; the current figures are 65 Rust and 1431 Python passed. The
 > architectural findings stand. Note also that this audit predates the voice
 > subsystem's arrival, so its account of the cryptographic surface — "everything
-> in Rust" — does not cover `otrv4plus_voice.py`, which uses the Python
-> `cryptography` library for the media AEAD, the HKDF-SHA512 voice key schedule
-> and the voice X448 (see [SECURITY.md](../SECURITY.md) caveat 11).
+> in Rust" — did not cover `otrv4plus_voice.py`, which, when this note was
+> written, used the Python `cryptography` library for the media AEAD, the
+> HKDF-SHA512 voice key schedule
+> and the voice X448. All of it has run in the Rust core since v10.13.2, and the
+> exchange's ML-KEM key and shared secrets since Android 0.6.0 (see
+> [SECURITY.md](../SECURITY.md) caveat 11). The crate names in the diagrams are
+> of this audit's date too: X448 is now `ed448-goldilocks-plus`'s own, and
+> ML-KEM / ML-DSA are RustCrypto's `ml-kem` / `ml-dsa` (2026-11).
 
 > **Status note (2026-09-14) — the calculator disguise is withdrawn.** This
 > document proposes it in several places: a `feature-calculator` module, a

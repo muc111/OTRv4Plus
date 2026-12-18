@@ -136,13 +136,14 @@ Staged so each piece could be live-tested in isolation before the next began:
 
 After 5.3i + 5.3k, the **chat** path has a single cryptographic implementation surface — the Rust `otrv4_core` PyO3 module.  No second crypto backend, no compile-time conditionals selecting between paths, no "Rust verified against C" comparison checks at boot.  The earlier multi-backend complexity that the audit had to reason about is gone from messaging.
 
-> **Status note (v10.12.0).** The entries above are accurate as history and were
-> accurate for the whole project when written. They are no longer accurate for
-> the whole project: the voice subsystem added at v10.11.0 reintroduced the
-> Python `cryptography` library for the media AES-256-GCM, the HKDF-SHA512 voice
-> key schedule and the voice X448. So "no OpenSSL-backed Python crypto in any
-> code path" holds for chat and not for voice. Closing that is tracked below
-> under *Voice: consolidate onto the Rust core*.
+> **Status note (v10.12.0, updated 2026-12-18).** The entries above are
+> accurate as history and were accurate for the whole project when written. From
+> v10.11.0 to v10.13.2 they were not: the voice subsystem reintroduced the Python
+> `cryptography` library for the media AES-256-GCM, the HKDF-SHA512 voice key
+> schedule and the voice X448, so "no OpenSSL-backed Python crypto in any code
+> path" held for chat and not for voice. v10.13.2 closed that (*Voice:
+> consolidate onto the Rust core*, below), and it holds for the whole project
+> again.
 
 ## Phase 5.3g — ephemeral identity by design (DECIDED at v10.6.18, SPLIT PER PROTOCOL at v10.12.0)
 

@@ -814,6 +814,13 @@ because the provider hands it down to Rust. The **seed** is not, which is what
 the decision required. Phase 4 should shorten that path by passing the unwrapped
 DEK straight from Kotlin into Rust over JNI.
 
+**That residual is closed (0.7.0).** The DEK is an `otrv4_core.FileDek`, read
+from (or created in) its 0600 file by Rust, so it is not a Python object either
+(`client/otrv4plus_identity.py` `TermuxFileDekProvider`, `Rust/src/at_rest.rs`).
+On Android the sealed record is sealed again in the Keystore vault
+(`android_bridge/account_identity.py`). A provider that can only hand over raw
+bytes is still accepted, for tests; none ships.
+
 The original analysis, retained for the record:
 
 Decision B1 (persistent identity) is approved, but there is a boundary in the

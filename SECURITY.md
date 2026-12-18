@@ -85,7 +85,7 @@ AI-assisted analysis, but not independently audited.**
 | Active MITM at first contact | Hybrid PQC SMP zero-knowledge proof out-of-band (user types same secret on both sides); classical Schnorr ZKP wrapped in ML-KEM-1024 + ML-DSA-87 binding |
 | Long-term key compromise after the fact | Per-message forward secrecy via double ratchet; PCS via the DH ratchet: the first step at the 100-message / 24-hour boundary, then a step with each reply under a new key (one send step per remote key: docs/SECURITY_ISSUES.md P2) |
 | Future quantum adversary recording today | ML-KEM-1024 hybrid in DAKE and ratchet; hybrid PQC SMP (ML-KEM-1024 + ML-DSA-87 binding the identity proof). Not covered: a quantum adversary active *during* a handshake, which v3 authenticates classically (SPEC §10.1) |
-| Python heap inspection (post-exploitation) | Long-term private bytes live inside Rust `SecretBytes<N>` (ZeroizeOnDrop); session keys move Rust-to-Rust via the `DakeOutput` opaque handle. Voice too since v10.13.2: the epoch root, media keys and X448 scalar are Rust-owned with no accessor. Still Python-side: the voice ML-KEM decapsulation key (caveat 11) and the at-rest key-encryption key, which the storage provider hands down to Rust (docs/SECURITY_ISSUES.md B1-seed). |
+| Python heap inspection (post-exploitation) | Long-term private bytes live inside Rust `SecretBytes<N>` (ZeroizeOnDrop); session keys move Rust-to-Rust via the `DakeOutput` opaque handle. Voice too: the epoch root, media keys and X448 scalar since v10.13.2, and the exchange's ML-KEM decapsulation key and both shared secrets since Android 0.6.0, are Rust-owned with no accessor (caveat 11). The key that seals the identity at rest is read from its file by Rust (`FileDek`, 0.7.0). Still Python-side: what the user types (a password or passphrase, a `str`) and the per-message MAC key that OTRv4 publishes after use (docs/SECURITY_INVARIANTS.md INV-08). |
 | AES-GCM nonce reuse | Counter-based nonce per ratchet step, KDF-derived; nonce never reused across messages. For voice the nonce is `epoch ‖ counter`, derived from authenticated header fields and never transmitted |
 | Recording a voice call for later quantum decryption | Voice media root requires **both** X448 and ML-KEM-1024; neither alone suffices |
 | Peer identity silently swapped between XMPP sessions | Fingerprint pinned on first contact; a change is reported, never auto-accepted, and refuses voice until cleared deliberately (XMPP only — IRC identities change by design). Kept across restarts on every client: the apps seal them per account and check them when a session comes up (docs/SECURITY_ISSUES.md P1); an Android device without a working Keystore keeps them for one run |
@@ -131,30 +131,32 @@ AI-assisted analysis, but not independently audited.**
 
 The table above covers **chat**. No long-term private key material appears on the Python heap as `bytes` or `bytearray` during normal chat operation, and no chat key material transits an OpenSSL-backed Python object.
 
-### Voice key material (v10.13.2 onward)
+### Voice key material
 
 Voice did not meet that standard between v10.11.0 and v10.13.2, and this table
-listed every item below as a Python `bytearray` or an OpenSSL object. It moved
-at v10.13.2; the table was corrected at v10.16.1, later than it should have
-been. What is left in Python is named honestly rather than omitted.
+listed every item below as a Python `bytearray` or an OpenSSL object. The epoch
+root, the media keys and the X448 private scalar moved into Rust at v10.13.2.
+The exchange's ML-KEM decapsulation key and both shared secrets followed at
+Android 0.6.0 (`RustVoiceAgreement`). The table caught up with the first move at
+v10.16.1 and with the second only on 2026-12-18; both were later than they
+should have been.
 
 | Key material | Storage | Wiping |
 |---|---|---|
 | Voice epoch root (64 B) | Rust `SecretBytes<64>` in `RustVoiceRoot`; no accessor, Python holds a handle | `ZeroizeOnDrop` |
 | Directional media keys (2 × 32 B per epoch) | Rust `SecretBytes<32>` in `RustVoiceCipher`; no getter, Python calls `seal`/`open` | `ZeroizeOnDrop` |
 | Voice X448 **private** scalar (56 B) | Rust `SecretBytes<56>` in `RustVoiceKex`, single-use | `ZeroizeOnDrop` |
+| Voice ML-KEM-1024 decapsulation key (3168 B, the initiator's) | Rust `SecretVec` in `RustVoiceKex` (`MlKemKeypair`), taken out when the peer's ciphertext arrives | `ZeroizeOnDrop` |
+| Voice X448 and ML-KEM shared secrets | Rust `SecretBytes<56>` / `SecretBytes<32>` in `RustVoiceAgreement`, which can only become a root (`into_root`, `into_rekey_root`), once | `ZeroizeOnDrop` |
 | Live AEAD state | Rust, inside `RustVoiceCipher` | dropped with the epoch |
-| Voice X448 shared secret | Python `bytearray` for the moment between agreement and being consumed | zeroed **in place** by Rust as it is taken (`take_shared`), not by a `finally` the caller must remember |
-| Voice ML-KEM shared secret | as above | as above |
-| Voice ML-KEM decapsulation key (3168 B) | **Python `bytearray`** | explicit `_wipe()` in a `finally` and the reference dropped, the moment decapsulation completes |
+| Group call keys | Rust, in `RustGroupVoice` (`Rust/mls/src/group_voice.rs`), from the MLS group's exporter; no getter | zeroized at hang-up and on drop |
 
-So one long-ish-lived secret is still Python-side: the initiator's ML-KEM
-decapsulation key, which exists from keygen until the peer's ciphertext
-arrives. Explicit wiping is best-effort in CPython — the allocator may have
-copied a `bytearray` before it is overwritten — and that caveat applies to it
-and to the two shared secrets in the instant before Rust takes them. It no
-longer applies to the epoch root or the media keys, which are the material a
-copy of would decrypt the call. See caveat 11.
+No voice key material is a Python object. What Python handles in a call is
+protocol logic and the audio: the frame header, the AAD construction, the
+replay window, the jitter buffer, the rekey state machine, and the Opus frames
+before encryption and after decryption. `derive_voice_root` and
+`derive_rekey_root` accept raw shared secrets, for tests that build a schedule
+from fixed inputs; the call path never uses them. See caveat 11.
 
 ## Build-time invariants
 
@@ -178,7 +180,7 @@ Run before every release:
 cargo test --release --no-default-features --features pq-rust
 ```
 
-Expected: **30+ tests pass** (17 prior + 3 ML-KEM + 15 hybrid PQC SMP tests added in v10.9.0: classical roundtrip, hybrid PQ roundtrip, mismatched secrets in both modes, version-mismatch rejection, ML-DSA context sign/verify, wrong-context rejection, ML-KEM encaps/decaps roundtrip, pq_binding_key determinism).  If `ed448_rfc8032_vectors_byte_exact` fails, the `ed448-goldilocks-plus` crate has diverged from RFC 8032.  If `x448_rfc7748_known_answer` fails, the `x448` crate has diverged from RFC 7748 and the ratchet would desync against any peer — do not ship.  If `mlkem1024_byte_sizes_match_spec` or `mlkem1024_roundtrip_shared_secret_matches` fails, the `pqcrypto-mlkem` crate has diverged from FIPS 203.  All four are build-time gates against the spec documents themselves.
+Expected: **every test passes** (the count for each release is in CHANGELOG.md: 253 at Rust core 0.16.1).  If `ed448_rfc8032_vectors_byte_exact` fails, the `ed448-goldilocks-plus` crate has diverged from RFC 8032.  If `x448_rfc7748_known_answer` fails, its X448 (the `kex` feature, which replaced the `x448` crate in 2026-11) has diverged from RFC 7748 and the ratchet would desync against any peer — do not ship.  If `mlkem1024_byte_sizes_match_spec` or `mlkem1024_roundtrip_shared_secret_matches` fails, the `ml-kem` crate (`pqcrypto-mlkem` until 2026-11) has diverged from FIPS 203.  All four are build-time gates against the spec documents themselves.
 
 Two helper functions were removed at v10.6.17: `_verify_ed448_rust_compat()` and `_verify_ring_sig_rust_compat()`.  The previous comparison against the C extension's `ring_sign` and `ring_verify` is no longer performed.  As of v10.7.5 the C extension itself has been retired (see caveat 4 below), so these comparison paths are doubly obsolete.
 
@@ -528,7 +530,7 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
 2. **No persistent identity vault for IRC.** IRC identity keys regenerate at every launch and fingerprints change each time — correct for ephemeral IRC nicks. **XMPP is different as of v10.12.0**: it holds a persistent sealed identity so that a stable JID has a stable fingerprint and TOFU can mean something. See caveats 5 and 5b.
 
-3. **The Python cryptography library has been fully removed (v10.7).** Earlier versions of this document listed the `cryptography` library as load-bearing in production. As of v10.7 it is no longer imported or used anywhere in the codebase. The removal was a staged sequence:
+3. **The Python cryptography library is not used by the app.** Earlier versions of this document listed the `cryptography` library as load-bearing in production. Chat stopped using it at v10.7. The voice subsystem added at v10.11.0 used it again until v10.13.2 (caveat 11). Today no shipped code imports it, and the APK is checked in CI not to carry it; only tests and research tools use it, as an independent reference to check the Rust core against. The chat removal was a staged sequence:
    - v10.6.18 — ML-DSA-87 moved off the `otr4_mldsa_ext` C extension to `pqcrypto-mldsa`.
    - v10.6.19 — AES-256-GCM moved from `cryptography.AESGCM` to the Rust `aes-gcm` crate; six `Ed448PublicKey.from_public_bytes` wrap sites replaced with raw bytes; `AESGCM` and `hashes` imports dropped.
    - v10.6.20 — `ClientProfile.decode()` Ed448 signature verification moved from `cryptography.Ed448PublicKey.verify` to the Rust `verify_ed448_sig` function.
@@ -631,7 +633,7 @@ Open a GitHub issue at <https://github.com/muc111/OTRv4Plus/issues>. For anythin
 
 There is no bug bounty. The project is solo and unfunded.
 
-11. **The voice key path is Rust-owned, and this caveat used to say otherwise (updated v10.13.2).**  Until v10.13.2 `otrv4plus_voice.py` used the Python `cryptography` library for the media AES-256-GCM, the HKDF-SHA512 key schedule and the X448 half of the voice key exchange.  All three moved.  **Media keys** are `SecretBytes<32>` inside `RustVoiceCipher`, zeroized on drop, with no getter — Python calls `seal`/`open` and never sees a key.  The old arrangement kept keys in a wipeable `bytearray` and then handed each to OpenSSL as `AESGCM(bytes(key))`, an immutable copy nothing could wipe and that the AESGCM object retained: roughly 276 of them over a 69-minute call.  **The epoch root** is `SecretBytes<64>` inside `RustVoiceRoot`; Python holds a handle that produces a cipher, a confirmation pair or an endpoint tag, and cannot produce the root.  The initial derivation and the rekey chaining happen inside Rust, and the X448 / ML-KEM shared secrets are zeroed by Rust before the call returns rather than by a `finally` the caller must remember.  **The voice X448 private scalar** was a `cryptography` object Python could neither wipe nor reach; it is now `SecretBytes<56>` in `RustVoiceKex`, single-use, carrying the reflection / all-zero / degenerate-shared-secret checks that were previously Python-side.  What stays in Python is protocol logic that touches no key material: the frame header, the AAD construction, the replay window, the jitter buffer and the rekey state machine — the last deliberately, because it owns the convergence properties fixed at v10.13.1 and putting freshly-audited behaviour through an unnecessary rewrite is how stable systems break.  **This does not defend against a compromised kernel or a device in someone else's hands.**  It stops keys outliving their use and being reachable by ordinary Python introspection, which is narrower and real.
+11. **The voice key path is Rust-owned, and this caveat used to say otherwise (updated v10.13.2).**  Until v10.13.2 `otrv4plus_voice.py` used the Python `cryptography` library for the media AES-256-GCM, the HKDF-SHA512 key schedule and the X448 half of the voice key exchange.  All three moved.  **Media keys** are `SecretBytes<32>` inside `RustVoiceCipher`, zeroized on drop, with no getter — Python calls `seal`/`open` and never sees a key.  The old arrangement kept keys in a wipeable `bytearray` and then handed each to OpenSSL as `AESGCM(bytes(key))`, an immutable copy nothing could wipe and that the AESGCM object retained: roughly 276 of them over a 69-minute call.  **The epoch root** is `SecretBytes<64>` inside `RustVoiceRoot`; Python holds a handle that produces a cipher, a confirmation pair or an endpoint tag, and cannot produce the root.  The initial derivation and the rekey chaining happen inside Rust. Since Android 0.6.0 the X448 and ML-KEM shared secrets and the initiator's ML-KEM decapsulation key never reach Python either: `RustVoiceKex` holds both key pairs and returns a `RustVoiceAgreement`, which can only become a root (until then the shared secrets crossed as `bytearray`s that Rust zeroed as it took them, and the decapsulation key was a Python `bytearray`).  **The voice X448 private scalar** was a `cryptography` object Python could neither wipe nor reach; it is now `SecretBytes<56>` in `RustVoiceKex`, single-use, carrying the reflection / all-zero / degenerate-shared-secret checks that were previously Python-side.  What stays in Python is protocol logic that touches no key material: the frame header, the AAD construction, the replay window, the jitter buffer and the rekey state machine — the last deliberately, because it owns the convergence properties fixed at v10.13.1 and putting freshly-audited behaviour through an unnecessary rewrite is how stable systems break.  **This does not defend against a compromised kernel or a device in someone else's hands.**  It stops keys outliving their use and being reachable by ordinary Python introspection, which is narrower and real.
 
 12. **Voice media liveness and endpoint recovery change no cryptography (v10.12.0).**  A call whose inbound media stopped used to stay "up" indefinitely, because a datagram handed to the local SAM UDP bridge is accepted whether or not the session behind it still exists — the transmit counters kept climbing over a dead path.  v10.12.0 detects that and can replace the media endpoint mid-call, announcing the new destination in an authenticated `MEDIAPATH` control message.  What this explicitly does **not** change: the cryptographic primitives, the key schedule, media authentication, the replay window, epoch ordering, the call-identity binding, or endpoint authentication.  It changes *when* a rebuild is requested, never what a rebuild does or how its announcement is proven.  Three properties matter for review: no media key derives from the destination (the transcript covers call_id, OTR binding, both fingerprints, the X448 and ML-KEM material and the epoch, and nothing else), so moving the address invalidates no key and a packet already accepted stays rejected; the announcement tag comes from the *committed* epoch root and the sequence must strictly increase, so forgery, replay and rollback are refused; and no state moves before the tag verifies, so a forged announcement costs nothing.  Recovery is confirmed by inbound media resuming rather than by an acknowledgement, and the whole state machine is bounded (465 s proven path / 795 s cold) with `OTRV4PLUS_RECOVER_ATTEMPTS=0` restoring the plain fail-safe.
 
