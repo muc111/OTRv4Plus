@@ -147,3 +147,69 @@ jobs:
           ls desktop/build/desktop-lib/*.jar | wc -l
           # The engine the launcher starts imports cleanly.
           .venv/bin/python -s -c "import desktop_bridge.host"
+
+  # The same script on the other families it installs packages for, each in
+  # a clean container with what a desktop has: sudo, git, and a user whose
+  # login shell is fish, who starts the installer from it, as on CachyOS
+  # (owner, 2026-12-19). On Arch the default java is a newer JDK, as it may
+  # be on an Arch desktop, and the app must still be built with JDK 21.
+  install-distros:
+    name: desktop/install.sh on a clean ${{ matrix.name }}, from fish
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Arch Linux
+            image: archlinux:latest
+            basics: pacman -Syu --noconfirm --needed sudo git fish jdk-openjdk
+          - name: Fedora
+            image: fedora:latest
+            basics: dnf install -y sudo git fish procps-ng findutils gawk shadow-utils util-linux
+          - name: openSUSE Tumbleweed
+            image: opensuse/tumbleweed:latest
+            basics: zypper --non-interactive install sudo git fish procps findutils gawk shadow util-linux
+    steps:
+      - name: A desktop's basics, and a user with sudo whose shell is fish
+        run: |
+          set -eu
+          ${{ matrix.basics }}
+          useradd -m -s /usr/bin/fish builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
+
+      - uses: actions/checkout@v4
+
+      - name: The README's one-line installs parse in fish
+        run: |
+          set -eu
+          grep -h '^sudo .* git && git clone ' README.md desktop/README.md > /tmp/lines.fish
+          test "$(wc -l < /tmp/lines.fish)" -ge 8
+          fish --no-execute /tmp/lines.fish
+
+      - name: Run the installer from a fish login (no GUI start)
+        run: |
+          set -euo pipefail
+          chown -R builder: "$GITHUB_WORKSPACE"
+          su - builder -c "cd '$GITHUB_WORKSPACE' && bash desktop/install.sh --no-run" 2>&1 | tee /tmp/install.log
+
+      - name: What it installed works
+        run: |
+          set -eux
+          # libopus loads, parec/pacat are there, and fish was told about PATH.
+          grep -q 'voice codec: opuslib and libopus load' /tmp/install.log
+          # (`! grep` would not stop the step: set -e ignores a negated command.)
+          if grep -q 'parec/pacat not found' /tmp/install.log; then exit 1; fi
+          grep -q 'fish_add_path ~/.local/bin' /tmp/install.log
+          test -x /home/builder/.local/bin/otrv4plus-desktop
+          test -f /home/builder/.local/share/applications/otrv4plus-desktop.desktop
+          # The launcher runs the JDK 21 the app was built with.
+          grep -q 'jvm/java-21-openjdk' /home/builder/.local/bin/otrv4plus-desktop
+          ls desktop/build/desktop-lib/*.jar | wc -l
+          su - builder -c "cd '$GITHUB_WORKSPACE' && .venv/bin/python -s -c 'import desktop_bridge.host'"
+
+      - name: On Arch, the newer JDK stayed the default java
+        if: matrix.image == 'archlinux:latest'
+        run: test "$(archlinux-java get)" != java-21-openjdk

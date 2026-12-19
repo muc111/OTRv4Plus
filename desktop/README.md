@@ -114,17 +114,42 @@ Working now:
 Chat history is kept in memory only, by choice: nothing is written to
 disk.
 
-## Install on Ubuntu or Debian
+## Install on Linux
 
-Ubuntu 24.04+ or Debian 13+. Everything is built from source on your
-machine; nothing prebuilt is downloaded except the toolchains. One line:
+On Linux (x86_64), from one line. The installer installs what is missing
+on Ubuntu 24.04+ and Debian 13+ (apt), Arch Linux and CachyOS (pacman),
+Fedora (dnf) and openSUSE (zypper), and on systems built on them. On any
+other distribution it uses what is already installed, and names what is
+missing. Everything is built from source on your machine; nothing prebuilt
+is downloaded except the toolchains. The lines work in bash and in fish
+(CachyOS's shell):
 
 ```bash
-# dev (newest; matches the current Android test APK):
+# Ubuntu / Debian. dev (newest; matches the current Android test APK):
 sudo apt install -y git && git clone -b dev https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
-# main (the last stable release):
+# Ubuntu / Debian. main (the last stable release):
 sudo apt install -y git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+# Arch Linux / CachyOS:
+sudo pacman -S --needed git && git clone -b dev https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+sudo pacman -S --needed git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+# Fedora:
+sudo dnf install -y git && git clone -b dev https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+sudo dnf install -y git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+# openSUSE:
+sudo zypper install -y git && git clone -b dev https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+sudo zypper install -y git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
 ```
+
+Pick one line: the first of each pair clones `dev`, the second `main`.
+Any other Linux: install git, then run the `git clone … && bash …` part.
+
+Not yet: macOS, and Linux on ARM (aarch64) or another processor. The app's
+graphics library (Skia) is native code, and the build accepts only the
+jars listed in `gradle/verification-metadata.xml`, which lists Skia for
+Linux x86_64 only. On macOS the app also lacks a sound path (its calls use
+PulseAudio's `parec`/`pacat`) and notifications (`notify-send`). The
+installer says so and stops before it installs anything. Windows is not a
+target.
 
 Both ends of a conversation need the same protocol: v3 since rc.214
 (2026-11-29), and a clone from before that is refused by current builds. Already have the clone? `bash ~/OTRv4Plus/desktop/install.sh`.
@@ -135,19 +160,45 @@ settings in `~/.otrv4plus` stay. Switch branch with
 
 [`install.sh`](install.sh) is short; read it first if you like. It:
 
-1. installs `git python3 python3-venv build-essential curl libopus0
-   pulseaudio-utils openjdk-21-jdk i2pd` with apt (asks for sudo);
-2. installs Rust with rustup if `cargo` is missing (the distributions'
-   `rustc` is too old);
+1. installs the packages it needs (asks for sudo):
+   * apt: `git python3 python3-venv build-essential curl libopus0
+     pulseaudio-utils openjdk-21-jdk i2pd`;
+   * pacman: `git python base-devel curl opus libpulse jdk21-openjdk i2pd
+     libnotify`, and `rust` if `cargo` is missing. It never runs
+     `pacman -Sy` (a partial upgrade): if pacman cannot download a
+     package, update the system with `sudo pacman -Syu` and run it again;
+   * dnf: `git python3 gcc opus pulseaudio-utils java-21-openjdk-devel
+     libnotify`, and `curl` if it is missing;
+   * zypper: `git python3 gcc libopus0 pulseaudio-utils
+     java-21-openjdk-devel libnotify-tools`, and `curl` if it is missing;
+   * with dnf and zypper, `i2pd` on its own afterwards. A release that does
+     not package it still gets the app, and needs an I2P router of your
+     choice;
+   * any other package manager: nothing. It checks for git, Python, a C
+     compiler, curl (or Rust) and JDK 21, and names any that are missing.
+     Calls also need libopus and `parec`/`pacat`; `Rust/build.sh` says
+     when they are missing;
+2. installs Rust with rustup if `cargo` is missing (Debian's and Ubuntu's
+   `rustc` is too old; with pacman, Arch's own `rust` instead). A rustup
+   with no toolchain chosen gets `rustup default stable`;
 3. runs `Rust/build.sh`: the Rust core and the engine's `.venv`, ending with
    `BUILD OK`;
-4. builds the app with the Gradle wrapper (`desktopLib`); every jar is
-   checked against `gradle/verification-metadata.xml`;
+4. builds the app with the Gradle wrapper (`desktopLib`) on JDK 21, even
+   when the default `java` is newer (Gradle 8.14 does not run on a JDK
+   newer than 24); every jar is checked against
+   `gradle/verification-metadata.xml`;
 5. adds `~/.local/bin/otrv4plus-desktop` and an "OTRv4+" menu entry, then
    starts the app.
 
+The menu entry works at once. Typing `otrv4plus-desktop` works once
+`~/.local/bin` is on your PATH: Ubuntu adds it when you next log in, and in
+fish you run `fish_add_path ~/.local/bin` once. The installer says which,
+when it is missing.
+
 For I2P the router must be running: `sudo systemctl enable --now i2pd`.
-CI runs the same script on a clean Ubuntu 24.04 (`desktop.yml`, `install`).
+CI runs the same script on a clean Ubuntu 24.04 (`desktop.yml`, `install`),
+and in clean Arch Linux, Fedora and openSUSE Tumbleweed containers, started
+from fish; on Arch a newer JDK is the default java (`install-distros`).
 
 ## Sending a diagnostic report
 

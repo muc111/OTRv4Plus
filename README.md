@@ -30,7 +30,7 @@ I started OTRv4+ in March 2025 and it is still a one-person project. I design it
 ### Try it
 
 1. **Android:** install the APK from the [Releases page](https://github.com/muc111/OTRv4Plus/releases) and create an account on the default server. The first start takes a few minutes while the app joins I2P.
-2. **Linux desktop:** it's one command, see [Desktop app](#desktop-app-ubuntu-debian-qubes-os).
+2. **Linux desktop:** it's one command, see [Desktop app](#desktop-app-linux-qubes-os).
 3. Add a friend, press **Verify** together, then chat, call or send a file.
 
 ### Run your own server
@@ -143,9 +143,9 @@ A 1:1 chat has no ML-DSA; a group adds it, signing every message with Ed448 + ML
 
 `git pull` keeps you on your branch. To switch a clone, run `git fetch origin dev && git checkout dev` (or `git checkout main`), then build again.
 
-### Desktop app (Ubuntu, Debian, Qubes OS)
+### Desktop app (Linux, Qubes OS)
 
-It builds from source on your machine. On **Ubuntu 24.04+ / Debian 13+** it's one line, and running the same line again updates it:
+It builds from source on your machine, from one line. On **Ubuntu 24.04+ / Debian 13+**:
 
 ```bash
 # dev (matches the current APK):
@@ -153,8 +153,9 @@ sudo apt install -y git && git clone -b dev https://github.com/muc111/OTRv4Plus.
 # main (stable):
 sudo apt install -y git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
 ```
-- **Run it:** open **OTRv4+** from your applications menu, or type `otrv4plus-desktop` in a terminal. It lives in `~/.local/bin`; if the command isn't found, log out and back in once. The installer starts it the first time, and the window title shows the desktop version.
-- **Update:** **Desktop needs only `desktop/install.sh`.** Run it again and it pulls the new code (no separate `git pull`), installs apt packages and Rust if they're missing, runs `Rust/build.sh` for you and refreshes the menu entry. `Rust/build.sh` on its own only builds the core for the terminal clients below. More in [desktop/README.md](desktop/README.md#install-on-ubuntu-or-debian); for Qubes OS 4.2 see [qubes/README.md](qubes/README.md).
+- **Other Linux:** the same line, starting with `sudo pacman -S --needed git` (Arch, CachyOS), `sudo dnf install -y git` (Fedora) or `sudo zypper install -y git` (openSUSE) instead; it works in bash and in fish. Anywhere else, install git and run the rest of the line: the installer names anything else that's missing. Linux on x86_64 only for now, not macOS or ARM ([why](desktop/README.md#install-on-linux)).
+- **Run it:** open **OTRv4+** from your applications menu, or type `otrv4plus-desktop` in a terminal. It lives in `~/.local/bin`; if the command isn't found, log out and back in once (in fish, run `fish_add_path ~/.local/bin` once). The installer starts it the first time, and the window title shows the desktop version.
+- **Update:** **Desktop needs only `desktop/install.sh`.** Run `bash ~/OTRv4Plus/desktop/install.sh` again and it pulls the new code (no separate `git pull`), installs packages and Rust if they're missing, runs `Rust/build.sh` for you and refreshes the menu entry. `Rust/build.sh` on its own only builds the core for the terminal clients below. More in [desktop/README.md](desktop/README.md#install-on-linux); for Qubes OS 4.2 see [qubes/README.md](qubes/README.md).
 
 ### Termux, Ubuntu and other Linux (terminal clients)
 

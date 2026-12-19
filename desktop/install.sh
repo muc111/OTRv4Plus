@@ -2,21 +2,36 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
 # Copyright (C) 2025-2026 muc111
 #
-# Build and install the OTRv4+ desktop app on Ubuntu 24.04+ / Debian 13+,
-# from the source in this clone. Nothing prebuilt is downloaded: the Rust
-# core, the Python engine and the app are all built here, on your machine.
+# Build and install the OTRv4+ desktop app from the source in this clone, on
+# Linux (x86_64): Ubuntu 24.04+ / Debian 13+ (apt), Arch Linux and CachyOS
+# (pacman), Fedora (dnf), openSUSE (zypper), and any other distribution
+# that has what it needs. Not macOS or Windows. Nothing prebuilt is
+# downloaded: the Rust core, the Python engine and the app are all built
+# here, on your machine.
 #
 # Run from a clone (the README has the one-liner that clones and runs this):
 #   bash desktop/install.sh            # install, then start the app
 #   bash desktop/install.sh --no-run   # install only
+# It is a bash script: start it with bash from any shell, fish included.
 #
 # Re-running it updates: it pulls, rebuilds and keeps your keys and settings
 # (they live in ~/.otrv4plus, outside the repository).
 #
 # What it changes outside this clone:
-#   - apt packages: git python3 python3-venv build-essential curl libopus0
-#     pulseaudio-utils openjdk-21-jdk i2pd (asks for your sudo password)
-#   - Rust from rustup in ~/.cargo, only if cargo is missing
+#   - packages (asks for your sudo password):
+#       apt:    git python3 python3-venv build-essential curl libopus0
+#               pulseaudio-utils openjdk-21-jdk i2pd
+#       pacman: git python base-devel curl opus libpulse jdk21-openjdk i2pd
+#               libnotify, and rust if cargo is missing
+#       dnf:    git python3 gcc opus pulseaudio-utils java-21-openjdk-devel
+#               libnotify, curl if missing, then i2pd where it is packaged
+#       zypper: git python3 gcc libopus0 pulseaudio-utils
+#               java-21-openjdk-devel libnotify-tools, curl if missing, then
+#               i2pd where it is packaged
+#     Another package manager: none. It checks for git, Python, a C
+#     compiler, curl or Rust, and JDK 21, and names any that are missing.
+#   - Rust from rustup in ~/.cargo if cargo is missing (pacman installs
+#     Arch's instead), or `rustup default stable` if rustup has no toolchain
 #   - ~/.local/bin/otrv4plus-desktop, a menu entry in
 #     ~/.local/share/applications/otrv4plus-desktop.desktop and its icon in
 #     ~/.local/share/icons/hicolor/192x192/apps/otrv4plus.png
@@ -26,7 +41,7 @@ RUN=1
 for arg in "$@"; do
     case "$arg" in
         --no-run) RUN=0 ;;
-        -h|--help) sed -n '2,21p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,/^[^#]/{/^#/p;}' "$0"; exit 0 ;;
         *) echo "unknown option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -36,19 +51,110 @@ step() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nINSTALL FAILED: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -ne 0 ] || die "run this as your own user, not root (it asks for sudo when it needs it)"
-command -v apt-get >/dev/null || die "this script is for Ubuntu/Debian (apt). Other systems: desktop/README.md"
+
+# Checked before anything is installed. The app's graphics library (Skia,
+# through skiko) is native code, one jar per platform, and the build takes
+# no jar that gradle/verification-metadata.xml does not list: today that is
+# Linux on x86_64 only.
+case "$(uname -s)" in
+    Linux) ;;
+    Darwin) die "macOS is not supported yet: the app's calls use PulseAudio (parec/pacat), its notifications notify-send, and its build is verified for Linux's libraries only" ;;
+    *) die "the desktop app runs on Linux only, and this is $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+    x86_64) skiko=linux-x64 ;;
+    aarch64|arm64) skiko=linux-arm64 ;;
+    *) skiko="linux-$(uname -m)" ;;
+esac
+grep -q "\"skiko-awt-runtime-$skiko\"" "$REPO/desktop/gradle/verification-metadata.xml" \
+    || die "the desktop app cannot be built on $(uname -m) yet: desktop/gradle/verification-metadata.xml lists no Skia library for $skiko, and the build takes no jar it does not list"
+
+# A JDK 21, not whichever java is the default: Gradle 8.14 does not run on a
+# JDK newer than 24, which a rolling system (Arch, Tumbleweed) may have as
+# its default. JAVA_HOME if it is one; then where the packages below put it
+# (Arch, Fedora: java-21-openjdk; Debian, Ubuntu: java-21-openjdk-<arch>;
+# openSUSE: lib64/jvm); then any other in those directories; then the
+# default javac's, if that is 21. (Matched anywhere in the output: a
+# JAVA_TOOL_OPTIONS setting adds a "Picked up" line before it.)
+is_jdk21() {
+    [ -x "$1/bin/javac" ] && case "$("$1/bin/javac" -version 2>&1)" in *"javac 21"*) true ;; *) false ;; esac
+}
+find_jdk() {
+    local jdk
+    for jdk in "${JAVA_HOME:-}" /usr/lib/jvm/java-21-openjdk /usr/lib/jvm/java-21-openjdk-* \
+               /usr/lib64/jvm/java-21-openjdk /usr/lib/jvm/* /usr/lib64/jvm/*; do
+        if is_jdk21 "$jdk"; then JAVA_HOME="$jdk"; return 0; fi
+    done
+    command -v javac >/dev/null || return 1
+    jdk="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
+    is_jdk21 "$jdk" && JAVA_HOME="$jdk"
+}
 
 step "Installing system packages"
-sudo apt-get update -qq
-sudo apt-get install -y git python3 python3-venv build-essential curl \
-    libopus0 pulseaudio-utils openjdk-21-jdk i2pd
+if command -v apt-get >/dev/null; then
+    # Debian, Ubuntu and systems built on them.
+    sudo apt-get update -qq
+    sudo apt-get install -y git python3 python3-venv build-essential curl \
+        libopus0 pulseaudio-utils openjdk-21-jdk i2pd
+elif command -v pacman >/dev/null; then
+    # Arch Linux and systems built on it (CachyOS). parec and pacat are in
+    # libpulse; notify-send, which the app's notifications use, in libnotify.
+    # Arch's Rust is current, so it comes from pacman when cargo is missing
+    # (not when rustup is installed: the two packages conflict). -S and never
+    # -Sy: fresh package lists without the upgrade are a partial upgrade.
+    pkgs=(git python base-devel curl opus libpulse jdk21-openjdk i2pd libnotify)
+    command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || pkgs+=(rust)
+    sudo pacman -S --needed --noconfirm "${pkgs[@]}" \
+        || die "pacman could not install ${pkgs[*]}. If it could not download them, update the system first (sudo pacman -Syu), then run this again"
+elif command -v dnf >/dev/null || command -v zypper >/dev/null; then
+    # Fedora (dnf) and openSUSE (zypper), and systems built on them. curl
+    # only when it is missing: Fedora's curl-minimal provides it too, and
+    # conflicts with curl. i2pd on its own, after: not every release
+    # packages it, and the app works with any I2P router.
+    if command -v dnf >/dev/null; then
+        pm=(dnf install -y)
+        pkgs=(git python3 gcc opus pulseaudio-utils java-21-openjdk-devel libnotify)
+    else
+        pm=(zypper --non-interactive install)
+        pkgs=(git python3 gcc libopus0 pulseaudio-utils java-21-openjdk-devel libnotify-tools)
+    fi
+    command -v curl >/dev/null || pkgs+=(curl)
+    sudo "${pm[@]}" "${pkgs[@]}" || die "${pm[0]} could not install ${pkgs[*]}"
+    sudo "${pm[@]}" i2pd \
+        || echo "(no i2pd package here: install an I2P router yourself, i2pd or another)"
+else
+    # Any other distribution: nothing is installed. Stop now, before the long
+    # build, if something it needs is missing.
+    need=()
+    command -v git >/dev/null || need+=(git)
+    command -v python3 >/dev/null || need+=("Python 3.12+ with venv")
+    command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null \
+        || need+=("a C compiler")
+    command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || command -v curl >/dev/null \
+        || need+=("curl (or Rust 1.91+)")
+    find_jdk || need+=("JDK 21")
+    if [ "${#need[@]}" -gt 0 ]; then
+        list="$(printf ', %s' "${need[@]}")"
+        die "no apt, pacman, dnf or zypper here, so nothing was installed. Install ${list#, } with your package manager, then run this again"
+    fi
+    echo "(no apt, pacman, dnf or zypper: using what is installed. For calls the app also needs libopus and parec/pacat; for I2P, a router such as i2pd)"
+fi
+find_jdk || die "no JDK 21 found. Install it: openjdk-21-jdk (apt), jdk21-openjdk (pacman), java-21-openjdk-devel (dnf, zypper)"
+export JAVA_HOME
+echo "JDK: $JAVA_HOME"
 
 step "Checking Rust"
 [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 if ! command -v cargo >/dev/null; then
-    # The distributions' rustc is too old for the core; rustup's is not.
+    # From rustup: Debian's and Ubuntu's rustc is too old for the core, and
+    # rustup's is current everywhere. (pacman installed Arch's above.)
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
     . "$HOME/.cargo/env"
+fi
+# A rustup installed by the package manager has no toolchain until one is
+# chosen, and its cargo does not start until then.
+if ! cargo --version >/dev/null 2>&1 && command -v rustup >/dev/null; then
+    rustup default stable
 fi
 cargo --version
 
@@ -64,9 +170,7 @@ git log -1 --format='building %h from %ad'
 step "Building the Rust core and the engine (ends with BUILD OK)"
 (cd Rust && bash build.sh)
 
-step "Building the desktop app"
-JAVA_HOME="$(dirname "$(dirname "$(readlink -f "$(command -v javac)")")")"
-export JAVA_HOME
+step "Building the desktop app (JDK $JAVA_HOME)"
 (cd desktop && ../android/gradlew --no-daemon -q -p . desktopLib)
 
 step "Adding the launcher and menu entry"
@@ -100,6 +204,15 @@ EOF
 step "Done"
 echo "Start it from your applications menu (OTRv4+) or with: otrv4plus-desktop"
 echo "Update later by running this script again: bash $REPO/desktop/install.sh"
+# The command is found by name once ~/.local/bin is on PATH. Ubuntu's login
+# adds it when the directory exists; fish (CachyOS's shell) is told once.
+case ":$PATH:" in
+    *":$HOME/.local/bin:"*) ;;
+    *) case "$(ps -o comm= -p "$PPID" 2>/dev/null) ${SHELL:-}" in
+           *fish*) echo "Note: ~/.local/bin is not on PATH here, so otrv4plus-desktop is not found by name. In fish, run once: fish_add_path ~/.local/bin" ;;
+           *) echo "Note: ~/.local/bin is not on PATH here, so otrv4plus-desktop is not found by name until you log out and back in (or add ~/.local/bin to PATH)." ;;
+       esac ;;
+esac
 # Only when NO router is running at all. A machine that hosts the server runs
 # its own router (i2pd-xmpp) and keeps the stock i2pd.service masked, and a
 # second router started by hand counts too: telling that owner to enable
