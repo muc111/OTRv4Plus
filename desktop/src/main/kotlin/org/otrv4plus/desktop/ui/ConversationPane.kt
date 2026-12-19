@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Call
@@ -309,8 +310,19 @@ private fun Header(model: AppModel, jid: String, isRoom: Boolean, onMembers: (()
                 Icon(Icons.Filled.Mic, "Voice note")
             }
         }
+        // Delete chat: this device's copy only (ChatDeletion); asked first.
+        TooltipBox(TooltipDefaults.rememberPlainTooltipPositionProvider(),
+                   tooltip = { PlainTooltip { Text(DELETE_CHAT_TIP) } },
+                   state = rememberTooltipState()) {
+            IconButton(onClick = { model.deletingChat = jid }) {
+                Icon(Icons.Filled.Delete, DELETE_CHAT_TIP)
+            }
+        }
     }
 }
+
+/** The header's delete button, said in its tooltip and to screen readers. */
+const val DELETE_CHAT_TIP = "Delete chat from this device"
 
 
 @Composable

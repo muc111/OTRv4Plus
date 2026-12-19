@@ -270,3 +270,64 @@ class TestTheWatchdog:
         br._seen = {"bob": 1.0, "carol": 1.0}
         br._key_change_restarts_silence(ROOM, 1000.0)
         assert br._seen == {"bob": 1.0, "carol": 1.0}
+
+
+class TestTheReportSaysWhen:
+    """Device test of 2026-12-16: the key changes cost nothing, but the
+    report could not show that one happened, or when. Now one line per
+    change, routine or strict, and one when our frames move -- with no epoch
+    and no key in either."""
+
+    @staticmethod
+    def _lines(event):
+        from android_bridge.trace import TRACE
+        return [e["fields"] for e in TRACE.events()
+                if e["component"] == "group_call" and e["event"] == event]
+
+    @staticmethod
+    def _clear():
+        from android_bridge.trace import TRACE
+        TRACE.clear()
+
+    def _only_counts(self, lines):
+        for fields in lines:
+            assert set(fields) <= {"call", "kind", "changes", "why"}, fields
+
+    def test_a_routine_change_and_the_move_fifteen_seconds_on(self):
+        w, (a, b, c), now, heard = _three_in_a_call()
+        self._clear()
+        b.groups.rekey(ROOM)
+        changed = self._lines("call_keys_changed")
+        assert [f["kind"] for f in changed] == ["routine"] * 3     # each member
+        assert [f["changes"] for f in changed] == ["1"] * 3
+        assert not self._lines("call_sending_moved"), "routine: not yet"
+        _tick(now, GroupCalls.SEND_DELAY_SECONDS + 1, a, b, c)
+        moved = self._lines("call_sending_moved")
+        assert [f["why"] for f in moved] == ["on_time"] * 3
+        self._only_counts(changed + moved)
+        self._clear()
+
+    def test_a_strict_change_moves_at_once_in_one_line(self):
+        w, (a, b, c), now, heard = _three_in_a_call()
+        self._clear()
+        a.groups.remove(ROOM, "carol@x.i2p")
+        changed = self._lines("call_keys_changed")
+        assert changed and {f["kind"] for f in changed} == {"strict"}
+        assert not self._lines("call_sending_moved")
+        self._only_counts(changed)
+        self._clear()
+
+    def test_a_joiner_or_a_second_change_moves_ours_early_and_says_why(self):
+        w, (a, b, c, d), net, now, heard = G._calling(4)
+        G._pair_all(w, [a, b, c, d])
+        a.calls.start(ROOM)
+        b.calls.join(ROOM)
+        self._clear()
+        b.groups.rekey(ROOM)
+        b.groups.rekey(ROOM)                    # a second before the move
+        assert {f["why"] for f in self._lines("call_sending_moved")} == {"next_change"}
+        self._clear()
+        b.groups.rekey(ROOM)
+        d.calls.join(ROOM)                      # Dave holds the newest alone
+        assert "joiner" in {f["why"] for f in self._lines("call_sending_moved")}
+        self._clear()

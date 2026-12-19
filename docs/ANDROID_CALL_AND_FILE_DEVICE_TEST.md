@@ -9,6 +9,12 @@ before installing. Steps that need `adb shell run-as` (45, and the file
 listings) need the **debug** APK from the same release, because a release
 build is not debuggable.
 
+> **Note (2026-12-18):** the steps are the current device checklist, but the
+> Status column below is for rc.4, the build this list was written for. The
+> last full device test was on rc.194 (2026-11-10; README, *Android app*), and
+> every later build keeps `-untested` in its version until the list is run on
+> it ([VERSIONING.md](VERSIONING.md)).
+
 Everything below the checklist was implemented and tested **without a
 handset**. The Python half ran against the real engine and the real Rust core;
 the Kotlin half is compiled and unit-tested by CI. What none of that can reach

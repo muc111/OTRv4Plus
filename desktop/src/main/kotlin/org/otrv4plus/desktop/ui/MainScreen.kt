@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import org.otrv4plus.android.chat.ChatDeletion
 import org.otrv4plus.android.chat.Conversation
 import org.otrv4plus.android.chat.Presence
 import org.otrv4plus.android.chat.RowSecurity
@@ -84,6 +85,7 @@ fun MainScreen(model: AppModel, onWipe: () -> Unit) {
                        alarm = true) { model.dismissFingerprintAlert() }
             }
             model.viewing?.let { (who, values) -> ProfileDialog(model, who, values) }
+            model.deletingChat?.let { DeleteChatDialog(model, it) }
             when (model.tab) {
                 AppModel.Tab.CHATS -> ChatsPane(model)
                 AppModel.Tab.PEOPLE -> PeoplePane(model)
@@ -317,9 +319,55 @@ fun Avatar(name: String, presence: Presence = Presence.UNKNOWN, size: Int = 40,
     }
 }
 
+/**
+ * Confirm "Delete chat", from a chat's row (right-click) or its header.
+ * Every word comes from ChatDeletion, as on Android. A plain room this
+ * session is in also gets "Delete and leave room"; nothing here destroys a
+ * room, removes a contact or deletes anything on the server.
+ */
+@Composable
+private fun DeleteChatDialog(model: AppModel, jid: String) {
+    val kind = model.deletionKind(jid)
+    val name = model.conversation(jid).displayName.ifBlank { jid }
+    val red = androidx.compose.material3.ButtonDefaults.textButtonColors(
+        contentColor = MaterialTheme.colorScheme.error)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { model.deletingChat = null },
+        title = { Text(ChatDeletion.confirmTitle(kind, name)) },
+        text = { Text(ChatDeletion.confirmBody(kind)) },
+        confirmButton = {
+            Column(horizontalAlignment = Alignment.End) {
+                if (model.canLeaveOnDelete(jid)) {
+                    TextButton(onClick = { model.deleteChat(jid, leaveRoom = true) }, colors = red) {
+                        Text(ChatDeletion.CONFIRM_AND_LEAVE)
+                    }
+                }
+                TextButton(onClick = { model.deleteChat(jid) }, colors = red) { Text(ChatDeletion.CONFIRM) }
+            }
+        },
+        dismissButton = { TextButton(onClick = { model.deletingChat = null }) { Text(ChatDeletion.CANCEL) } },
+    )
+}
+
 @Composable
 private fun ConversationRow(model: AppModel, c: Conversation, kind: org.otrv4plus.android.chat.ChatKinds.Kind,
                             selected: Boolean) {
+    // Right-click: Delete chat (Android: a long press on the row).
+    androidx.compose.foundation.ContextMenuArea(items = {
+        listOf(androidx.compose.foundation.ContextMenuItem(DELETE_CHAT_ITEM) { model.deletingChat = c.jid })
+    }) {
+        ConversationRowContent(model, c, kind, selected)
+    }
+    // Outside the menu area: its box would lay the line over the row.
+    HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.surfaceVariant)
+}
+
+/** The chat list's right-click item. */
+const val DELETE_CHAT_ITEM = "Delete chat…"
+
+@Composable
+private fun ConversationRowContent(model: AppModel, c: Conversation,
+                                   kind: org.otrv4plus.android.chat.ChatKinds.Kind, selected: Boolean) {
     // The kind's colour at 50% behind the row and a stripe down its left
     // edge (ChatKinds); the open chat gets a stronger stripe and an outline.
     val hue = Color(kind.hue)
@@ -365,5 +413,4 @@ private fun ConversationRow(model: AppModel, c: Conversation, kind: org.otrv4plu
             }
         }
     }
-    HorizontalDivider(Modifier.padding(start = 68.dp), color = MaterialTheme.colorScheme.surfaceVariant)
 }

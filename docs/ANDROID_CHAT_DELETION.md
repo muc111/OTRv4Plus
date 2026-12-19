@@ -80,6 +80,23 @@ still exists until Wipe & Exit. Deleting one chat is therefore **deletion,
 not cryptographic erasure**. Only Wipe & Exit, which deletes the key, is
 erasure. Physical flash erasure is claimed for neither.
 
+## On the desktop
+
+The desktop app (0.17.2, from 2026-12-17) has the same Delete chat,
+with the same words (`ChatDeletion`) and the same rules: `AppModel.deleteChat`
+does what Android's `ChatViewModel.deleteChat` does, and
+`desktop/src/test/kotlin/org/otrv4plus/desktop/DeleteChatTest.kt` covers it.
+
+- **How:** right-click a chat in the list and choose **Delete chat…**, or
+  click the bin in the open chat's header. Then confirm.
+- **Differences from Android:**
+  - The desktop keeps no history or records on disk. It deletes what the
+    window holds, and the row stays gone until the app is closed. A contact
+    still on the server roster gets an empty row back at the next start.
+  - **Delete and leave room** is offered for a plain room only. An encrypted
+    group is left with **Leave group**, on its members' panel, which leaves
+    the group's keys as well as its room.
+
 ## Sign out
 
 Sign out now also forgets the deleted-conversation list and the saved-contact

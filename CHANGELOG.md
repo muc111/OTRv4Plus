@@ -4,6 +4,159 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.218-untested — 2026-12-16 — release candidate: production, not yet independently audited
+
+Client 10.33.2, Rust core 0.16.1, desktop 0.17.2. Talks to rc.217: the
+protocol and the wire format are unchanged. Six group call fixes, none yet
+tried on devices, so the APK keeps `-experimental` and `-untested`
+(docs/VERSIONING.md); the last full device checklist was run on rc.194.
+The Rust core's code is the same as in the last rc.217 build on `main`. Its
+number rises because that code changed after 0.16.0 was set: the Rust core
+review of 2026-12-03 and the RustSec update of 2026-12-13, both under
+rc.217 below. **Merged to `main` on 2026-12-18 at the owner's request**,
+before these fixes were tried on devices, with the desktop's Delete chat and
+the documentation corrections below.
+
+**Tried on devices on the evening of 2026-12-16** (all three on 44d71ed,
+which has the last three fixes below, each with a diagnostic report): new
+accounts on both phones, an encrypted group verified with SMP and a vouch,
+and a three-way call of 1 min 40 s. At the start the desktop and the
+Android 15 phone could not hear each other. Both rebuilt their connection,
+and within about 25 s that line was good. But the line between the phones,
+fine until then, carried almost nothing either way from the Android 15
+phone's rebuild until the Pixel hung up 34 s later. The call was too short
+for a key change, and everyone hung up, so two of those three fixes were
+not exercised and the third did not act (docs/ROADMAP.md). The first three
+below answer what it showed.
+
+**Verification run on this tree:** Python 9459 passed, 36 skipped (the
+whole suite, 21 min); Rust core 253 passed, and 253 with the `mls`
+feature (`--release --locked`); `cargo metadata --locked` accepts the
+three lockfiles that name the core. Ruff clean. Not run here: Clippy,
+the MLS crate's own tests, `cargo audit` and the app builds, which CI
+runs on the push.
+
+- **Documentation checked against the code (2026-12-18; owner's request).**
+  No code change.
+  - SECURITY.md and docs/SECURITY_INVARIANTS.md named the voice ML-KEM key
+    and shared secrets, and the identity key file, as held in Python. They
+    have been Rust's since Android 0.6.0 and 0.7.0. The audit handoff,
+    MIGRATION, FEATURES and other pages had stale statements of the same kind:
+    voice on Python's `cryptography`, the retired PQClean crates, old crate
+    versions and an old Rust minimum (1.91 now).
+  - README, TECHNICAL and FEATURES say plainly which post-quantum primitives
+    each part uses: 1:1 chat and calls, X448 + ML-KEM-1024; groups, X448 +
+    ML-KEM-1024 and Ed448 + ML-DSA-87; SMP, ML-KEM-1024 + ML-DSA-87.
+  - TECHNICAL's status and history describe the apps as they are (both
+    working; group calls tested; voice at 24 kHz; protocol v3), and dated
+    reports that read as current have a dated note.
+- **Desktop: Delete chat (2026-12-17; owner's request). After the rc.218
+  APK; not yet tried on the desktop.**
+  - The Android app could delete a chat (a long press on its row); the
+    desktop had no way to.
+  - Now the desktop can: right-click a chat in the list (**Delete chat…**)
+    or click the bin in the open chat's header, then confirm. Same words
+    and rules as Android (`ChatDeletion`). The conversation's messages go
+    from this window and the contact stays. A plain room you are in can be
+    left at the same time, never destroyed. Nothing is deleted on the
+    server, and the notice says what the server keeps (`archive_support`,
+    newly allowed through the desktop's engine host).
+  - An encrypted group is not left from this dialog: that is Leave group,
+    on its members' panel. The desktop keeps no history on disk, so a
+    contact still on the contact list gets an empty row back when the app
+    next starts (docs/ANDROID_CHAT_DELETION.md).
+- **Group calls: the report says when a member moved, and when a repair
+  had to wait (2026-12-16; the evening device test of 2026-12-16). Not
+  yet tried on devices.**
+  - In that test, the only sign that the Pixel had the Android 15 phone's
+    new address was its view of that line starting again. A repair held
+    back by the rebuild limit (2 in any 5 minutes, 60 s apart) left no
+    line at all.
+  - Now `participant_moved` says that a member's address changed. It names
+    the member by an alias and says whether the old address is still sent
+    to (below), never either address. `line_poor_held` (a bad line) or
+    `receive_stalled_held` (silence) says once that a rebuild was due but
+    had to wait: why, and the seconds until one is allowed (`wait_s`). It
+    is said again only after the line mended or a rebuild started. Report
+    lines only: what the app does in a call is unchanged.
+- **Group calls: a rebuild keeps the old connection for 45 s (2026-12-16;
+  the evening device test of 2026-12-16). Not yet tried on
+  devices.**
+  - A rebuild closed the old connection the moment the new one was up, so
+    every line of the member who rebuilt started again, not only the bad
+    one. In that test the Pixel had the Android 15 phone's new address
+    within 8 s but reached it only about 30 s later, and the two phones,
+    fine until then, heard almost nothing of each other all that time.
+  - Now the old connection stays open for 45 s after a rebuild. It still
+    receives, every frame goes out on it too, and the others send to both
+    of that member's addresses for those 45 s, so a line that worked keeps
+    working while the new one is found. The same encrypted packet goes
+    both ways: nothing is encrypted twice, so no nonce is used twice, and
+    no message changes. A copy that arrives both ways is played once and
+    counted as `rx_dup`; `rx_kept` and `tx_kept` count what came in and
+    went out on the old connection. It costs twice the traffic to and from
+    that member for 45 s. Nothing goes to the old address of a member who
+    has left the call, nor to one learned while our own connection was
+    down or had just come back: that move is of unknown age.
+- **Group calls: one bad line at the start of a call is rebuilt from one
+  end (2026-12-16; the evening device test of 2026-12-16). Not yet tried on devices.**
+  - From the start of that three-way call the desktop and the Android 15
+    phone could not hear each other. The Pixel had joined 10 s before and
+    no report of its counted yet, so each end had only the other's report,
+    and both rebuilt their connection for "nobody hears me". The second
+    rebuild cut that phone's good line to the Pixel for about 30 s.
+  - Now, with two or more others in the call who report (or whose first
+    report may still come), "nobody hears me" needs two of them. One
+    report alone, poor both ways, is a broken pair: the end whose account
+    sorts first rebuilds first, the other only if the pair is still poor
+    four reports later. With one other in the call, or others that never
+    report (older versions), one report decides, as before.
+- **Group calls: two members who cannot hear each other are repaired
+  (2026-12-16; the device test of 2026-12-16). Not yet seen
+  working on devices.**
+  - For the first 100 s of a three-way call the Pixel heard none of the
+    desktop, and the desktop a fifth of the Pixel, then none; both heard
+    the other phone well, and it them. The repair acted only when everyone
+    heard us poorly or we heard everyone poorly, so neither side repaired
+    until the Pixel's other line dipped too.
+  - Now a member we hear poorly who also hears us poorly, for two reports
+    in a row (about 20 s), is a broken pair. One side rebuilds its
+    connection first, the one whose account sorts first, so the rest of
+    the call loses one side's audio for a moment, not both. The other side
+    rebuilds only if the pair is still poor four reports after that. Within
+    the same limit as every rebuild: 2 in any 5 minutes, 60 s apart. The
+    report calls it `line_poor` with `why=poor_pair`.
+  - It did not act in the evening test. The bad line at the start was
+    rebuilt from both ends by the older rule, because each end had only
+    the other's report so far. The line between the phones that the second
+    rebuild broke came back by itself after about 30 s, before this rule
+    could act: it measures a line afresh after a member moves, and a member
+    that has just rebuilt waits 60 s.
+- **Group calls: a member whose app stops mid-call is taken out of the
+  call (2026-12-16; the device test of 2026-12-16). Not yet
+  seen working on devices.**
+  - The desktop's app stopped 80 s into a three-way call without saying
+    it was leaving. The Pixel hung up, and the other phone stayed in the
+    call with the desktop listed, microphone on, for 4.5 minutes, until
+    its own connection dropped. Had that held, the call would have stayed
+    up until hung up.
+  - Now a member from whom neither audio nor a line report has come for
+    2 min 25 s (25 s to count as lost, then the 2 minutes a dropped
+    connection has to come back) is taken out, as if they had hung up.
+    With nobody left, the call ends 5 s later, as when everyone hangs up.
+    If they come back, their join (or the "here" they send when they hear
+    nobody) lets them in again.
+  - Not while our own connection is down, nor for 2 min 25 s after it is
+    back: their reports could not reach us. Phones on versions that send
+    no line reports are never taken out this way, as before.
+- **Group calls: the report says when the keys change (2026-12-16; the
+  device test of 2026-12-16). Not yet seen working on devices.**
+  - The key changes in that test's call cost no audio, but the diagnostic
+    report could not show that one happened, or when. Now each change is
+    one line, `call_keys_changed` (routine or strict, and the call's count
+    of changes), and our frames moving to the new keys another,
+    `call_sending_moved`. No epoch number and no key in either.
+
 ## Android 0.7.0-experimental.rc.217-untested — 2026-12-02 — release candidate: production, not yet independently audited
 
 Client 10.33.1, Rust core 0.16.0, desktop 0.17.1. Talks to rc.216: the
@@ -22,8 +175,9 @@ APK keeps its `-untested` mark (docs/VERSIONING.md).
 **And on 2026-12-16, on `dev`** (the phones on 6b2bbf3, the desktop on
 7c9ddeb, each with a diagnostic report): new accounts on both phones, an
 encrypted group verified with SMP and a vouch, and a group call of
-6 min 45 s between all three, which tried the key-change fix below. Same
-checklist caveat.
+6 min 45 s between all three, which tried the key-change fix below.
+**Merged to `main` the same day at the owner's request** (that fix and the
+RustSec dependency update). Same checklist caveat.
 
 OTRv4+ is now described as a production release that has not been
 independently audited (README; the audit status is unchanged and linked from
@@ -33,8 +187,8 @@ release notes their warning, until it is tested on devices
 owner signed off the SMP security wording below on 2026-12-02.
 
 - **Group calls: the key change every 2 minutes no longer costs audio
-  (2026-12-13; the device test of 2026-12-13). On `dev` after the merge;
-  tried on devices on 2026-12-16.**
+  (2026-12-13; the device test of 2026-12-13). Tried on devices on
+  2026-12-16 and merged to `main` that day.**
   - Each member takes a key change when the commit reaches it through the
     room, seconds apart over I2P. The old keys were kept 2 s, so at the
     first change of a three-way call every member refused the others'
@@ -54,9 +208,10 @@ owner signed off the SMP security wording below on 2026-12-02.
   - On devices (2026-12-16): a call of 6 min 45 s between two phones and
     the desktop, so three key changes. Over the whole call the three
     refused 1, 12 and 17 frames (372, 178 and 181 on 2026-12-13), with no
-    `receive_stalled` and no rebuild at a key change. The reports do not
-    say when a key change happened (docs/ROADMAP.md); the 120 s self-update
-    is checked against the real MLS core in tests/test_group_calls.py.
+    `receive_stalled` and no rebuild at a key change. That test's reports
+    did not say when a key change happened (they do on `dev` now:
+    `call_keys_changed`); the 120 s self-update is checked against the real
+    MLS core in tests/test_group_calls.py.
 - **Desktop calls: an echo canceller that gives only silence no longer
   silences the call (2026-12-12; the desktop's log of 2026-12-12).**
   - In a three-way group call the desktop's microphone sent 154 s of

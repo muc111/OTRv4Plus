@@ -135,6 +135,13 @@ wire, so a bridge that skips the check fails them.
 | 5.3 | "The private halves never reach Python or Kotlin." | MLS_SECURITY_HARDENING.md §1 (F4) | `revealed_fingerprints` | `test_only_fingerprints_come_out_of_rust` | -- | **DEMONSTRATED** | -- |
 | 5.4 | "Compromised endpoint after message is sent: Skipped message keys cached for up to 1000 messages" | SECURITY.md | `MAX_SKIP = 1000` per gap, `MAX_MESSAGE_KEYS = 2000` held | `ratchet` skipped-store bound tests | -- | **PARTIAL**: up to 2000 are held (1000 per gap) | E |
 
+> **Noted 2026-12-18.** The residuals named in 5.1 and 5.2 no longer hold. The
+> voice ML-KEM decapsulation key moved into Rust at Android 0.6.0
+> (`RustVoiceAgreement`), before this matrix was written; SECURITY.md kept
+> naming it as Python-side until 2026-12-18, and the matrix took it at its word.
+> The at-rest DEK is an `otrv4_core.FileDek`, read from its file by Rust (0.7.0;
+> docs/SECURITY_ISSUES.md B1-seed).
+
 ## 6. Assessment statements
 
 | # | Claim (verbatim) | Where | Evidence | Status | Fix |

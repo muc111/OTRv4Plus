@@ -339,7 +339,10 @@ Every Rust object holding a secret is told to zeroize before its Python referenc
 
 ## Where secrets live
 
-Updated at Android 0.6.0, when the ratchet DH, the brace KEM, the voice agreement and the ML-DSA key moved.
+Updated on 2026-12-18. It was last updated at Android 0.6.0, when the ratchet
+DH, the brace KEM, the voice agreement and the ML-DSA key moved, and had fallen
+behind INV-08: 0.7.0 moved the at-rest keys into Rust, and the group (MLS)
+rows were missing.
 
 | Material | Owner | Representation | Wipeable |
 |---|---|---|---|
@@ -354,16 +357,19 @@ Updated at Android 0.6.0, when the ratchet DH, the brace KEM, the voice agreemen
 | Brace ML-KEM decapsulation key and shared secret | Rust | `MlKem1024Keypair` / `SecretBytes<32>` | yes, on drop |
 | Voice X448 / ML-KEM shared secrets | Rust | `RustVoiceAgreement` | yes, on drop |
 | ML-DSA-87 SMP signing key (per run; the DAKE's long-term key was removed with v3) | Rust | inside `smp.rs` (`Zeroizing`) | yes, on drop |
+| MLS group state (epoch secrets, the leaf's signature and HPKE keys) | Rust (`Rust/mls`, OpenMLS) | `SecureStorage`, sealed by `MlsClient` when persisted | yes, on wipe and on drop |
+| Group call keys | Rust | `RustGroupVoice`, from the group's MLS exporter; no getter | yes, at hang-up and on drop |
+| Identity sealing key (DEK) | Rust | `FileDek`, read from its 0600 file by Rust (0.7.0) | yes, on drop |
+| Termux SMP auto-respond passphrases | Rust | `SmpSecretStore`; no getter (0.7.0) | yes, on drop |
 | Per-message MAC key | Rust → Python | `bytes`, published after use by OTRv4 design | no, and not secret for long |
 | SMP passphrase (typed) | Python → Rust | `str` → `bytearray` → Rust | the `str` cannot be |
 | Account password | Python | `str` | **no** |
 | Account password, desktop reconnect copy | Python | `bytearray` (`reconnect._Secret`) | yes: Disconnect, Wipe, another account, closing, a refusal, giving up |
-| Identity DEK, device seeds | Python | `bytes` from disk | **no** |
 
 The remaining Python rows are not oversights. The account password must be a
-`str` because slixmpp's SASL path requires one; the typed passphrase is a
-`str` before anything else can touch it; the DEK and seeds are read from
-files. Everything *derived* from them is Rust-owned, and
+`str` because slixmpp's SASL path requires one, and the typed passphrase is a
+`str` before anything else can touch it. Everything *derived* from them is
+Rust-owned, and
 `tests/test_secret_at_rest.py` pins those statements so they cannot quietly
 become claims.
 

@@ -311,6 +311,13 @@ because the answer changes what the Android layer may be.
 
 ## 2. Rust dependency graph
 
+> **As first measured, before v10.17.0** (like §1, §6 and §7). The graph was
+> re-measured at v10.17.2 (§0), and [NOTICE](../NOTICE) is the current list. Since
+> the tables below, `x448` and the PQClean-based `pqcrypto-*` crates were replaced
+> (2026-11) by `ed448-goldilocks-plus`'s own X448 and RustCrypto's `ml-kem` /
+> `ml-dsa`, under the same kinds of licence (BSD-3-Clause; Apache-2.0 OR MIT), and
+> the project's own licence is AGPL-3.0-only OR commercial (§0), not GPL-3.0.
+
 134 resolved packages. Full classification:
 
 | Licence | Count | Copyleft? | Compatible with proprietary distribution? |

@@ -315,3 +315,95 @@ class TestWhoseSilence:
         stalled = [e["fields"] for e in TRACE.events() if e["event"] == "receive_stalled"]
         assert stalled and stalled[-1]["why"] == "at_once" and stalled[-1]["silent"] == "2"
         TRACE.clear()
+
+
+# -- 3. a repair held back by the budget is said (device test, 2026-12-16) --------
+
+class _LineCalls(_Calls):
+    """With line reports (GroupCalls.line_state): every other hears
+    [heard]% of us; we hear them well."""
+
+    def __init__(self, peers, heard=10):
+        super().__init__(peers)
+        self.heard = heard
+
+    def line_state(self, room):
+        n = G.LINE_POOR_WINDOWS
+        return {"heard_me": {w: [self.heard] * n for w in self.peers},
+                "hear_them": {w: [95] * n for w in self.peers},
+                "reporting": list(self.peers), "awaited": [], "lost": [],
+                "me": "alice"}
+
+
+class TestAHeldRepairIsSaid:
+    """A repair due while the budget (MAX_REOPENS in REOPEN_WINDOW,
+    REOPEN_GAP apart) was spent left no line at all, so a report could not
+    tell it from none being due (evening test, 2026-12-16). One line now
+    says so, with why and the seconds until a rebuild may start -- once
+    while it lasts."""
+
+    @staticmethod
+    def _lines(event):
+        return [e["fields"] for e in TRACE.events() if e["event"] == event]
+
+    def test_a_silence_held_back_is_said_once_with_the_wait(self, monkeypatch):
+        TRACE.clear()
+        clock = [T0]
+        monkeypatch.setattr(G.time, "monotonic", lambda: clock[0])
+        calls, m = _Calls(["bob", "carol"]), _Media()
+        b = _bridge(calls, m)
+        b._reopen_times = [T0 - 200.0, T0 - 100.0]          # both spent
+        b._reopened_at = T0 - 100.0
+        b._watch(m)
+        m.heard.update(bob=T0 + 1.0, carol=T0 + 1.5)          # quiet at once
+        for t in range(13, 100):
+            clock[0] = T0 + t
+            b._watch(m)
+        # Due from T0+13; the older rebuild leaves the window at T0+100.
+        assert self._lines("receive_stalled_held") == [
+            {"silent": "2", "poor": "-", "why": "at_once", "wait_s": "87"}]
+        assert b._reopens == 0 and not self._lines("line_poor_held")
+        clock[0] = T0 + 100
+        b._watch(m)
+        assert b._reopens == 1
+        assert self._lines("receive_stalled")[-1]["why"] == "at_once"
+        clock[0] = T0 + 101                                   # held again: said again
+        b._watch(m)
+        held = self._lines("receive_stalled_held")
+        assert len(held) == 2 and held[-1]["wait_s"] == "99"
+        TRACE.clear()
+
+    def test_a_bad_line_held_back_is_said_and_again_after_it_mended(self, monkeypatch):
+        TRACE.clear()
+        clock = [T0]
+        monkeypatch.setattr(G.time, "monotonic", lambda: clock[0])
+        calls, m = _LineCalls(["bob", "carol"]), _Media()
+        b = _bridge(calls, m)
+        b._reopen_times = [T0 - 20.0]                          # one, 20 s ago
+        b._reopened_at = T0 - 20.0
+        for t in range(10):
+            clock[0] = T0 + t
+            b._watch(m)
+        assert self._lines("line_poor_held") == [
+            {"silent": "-", "poor": "2", "why": "not_heard", "wait_s": "40"}]
+        calls.heard = 95                                       # they hear us again
+        clock[0] = T0 + 10
+        b._watch(m)
+        calls.heard = 10                                       # and then not
+        clock[0] = T0 + 11
+        b._watch(m)
+        held = self._lines("line_poor_held")
+        assert len(held) == 2 and held[-1]["wait_s"] == "29"
+        assert b._reopens == 0 and not self._lines("receive_stalled_held")
+        TRACE.clear()
+
+    def test_nothing_is_said_when_the_repair_may_start(self, monkeypatch):
+        TRACE.clear()
+        monkeypatch.setattr(G.time, "monotonic", lambda: T0)
+        calls, m = _LineCalls(["bob", "carol"]), _Media()
+        b = _bridge(calls, m)
+        b._watch(m)
+        assert b._reopens == 1
+        assert self._lines("line_poor")[-1]["why"] == "not_heard"
+        assert not self._lines("line_poor_held")
+        TRACE.clear()

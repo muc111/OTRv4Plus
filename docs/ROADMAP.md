@@ -136,13 +136,14 @@ Staged so each piece could be live-tested in isolation before the next began:
 
 After 5.3i + 5.3k, the **chat** path has a single cryptographic implementation surface — the Rust `otrv4_core` PyO3 module.  No second crypto backend, no compile-time conditionals selecting between paths, no "Rust verified against C" comparison checks at boot.  The earlier multi-backend complexity that the audit had to reason about is gone from messaging.
 
-> **Status note (v10.12.0).** The entries above are accurate as history and were
-> accurate for the whole project when written. They are no longer accurate for
-> the whole project: the voice subsystem added at v10.11.0 reintroduced the
-> Python `cryptography` library for the media AES-256-GCM, the HKDF-SHA512 voice
-> key schedule and the voice X448. So "no OpenSSL-backed Python crypto in any
-> code path" holds for chat and not for voice. Closing that is tracked below
-> under *Voice: consolidate onto the Rust core*.
+> **Status note (v10.12.0, updated 2026-12-18).** The entries above are
+> accurate as history and were accurate for the whole project when written. From
+> v10.11.0 to v10.13.2 they were not: the voice subsystem reintroduced the Python
+> `cryptography` library for the media AES-256-GCM, the HKDF-SHA512 voice key
+> schedule and the voice X448, so "no OpenSSL-backed Python crypto in any code
+> path" held for chat and not for voice. v10.13.2 closed that (*Voice:
+> consolidate onto the Rust core*, below), and it holds for the whole project
+> again.
 
 ## Phase 5.3g — ephemeral identity by design (DECIDED at v10.6.18, SPLIT PER PROTOCOL at v10.12.0)
 
@@ -193,7 +194,8 @@ defend against.
 
 ### Next minor release (logged 2026-12-02)
 
-Deferred by the owner after the rc.217 review. None of these is built yet.
+Deferred by the owner after the rc.217 review. None of these is done yet;
+the Opus fuzz target's harness runs nightly (below).
 
 - **Publish MAC keys during a long incoming file.** A file of more than
   about 62.5 MiB received without a reply wipes the oldest unpublished MAC
@@ -212,13 +214,14 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
   a compromised device, not a remote attacker: a voice frame is
   authenticated before it is decoded, so only the contact, or whoever
   controls the contact's device, can send the decoder bytes
-  (docs/SECURITY_AUDIT_2026-11-29.md:294). A device change (the call path's
+  (docs/SECURITY_AUDIT_2026-11-29.md:300). A device change (the call path's
   audio), so its own cycle.
 - **Opus decoder fuzz target (`fuzz/opus_decode`), nightly CI, corpus
   cached, crashes open issues.** Harness and wiring added 2026-12-02
-  (fuzz/README.md, .github/workflows/fuzz-opus.yml). Not yet a result: it
-  starts running nightly once the workflow is on `main`, and nothing is
-  claimed for libopus until it has run for weeks.
+  (fuzz/README.md, .github/workflows/fuzz-opus.yml). It has run nightly
+  since the workflow reached `main`: five runs, 2026-12-14 to 2026-12-18,
+  none of which found a crash. Nothing is claimed for libopus until it has
+  run for weeks.
 - **Drop `mldsa87_verify`, the last ML-DSA-87 Python export (a device
   change, so its own cycle).** Checked 2026-12-02: it is the only ML-DSA
   name in a release build (`Rust/src/lib.rs:120`), and nothing calls it
@@ -235,8 +238,8 @@ Deferred by the owner after the rc.217 review. None of these is built yet.
 
 ### Group calls: found in the device test of 2026-12-13
 
-The first is built on `dev` and was tried on devices on 2026-12-16; the
-second is proposed, not built. Both change what a device does in a call.
+The first is built, was tried on devices on 2026-12-16 and has been on
+`main` since that day; the second is proposed, not built. Both change what a device does in a call.
 
 - **The 2-minute key change can cost every member several seconds of
   audio.** Each device moves to the new epoch's keys when the commit
@@ -269,9 +272,10 @@ second is proposed, not built. Both change what a device does in a call.
 
 ### Group calls: found in the device test of 2026-12-16
 
-The phones on 6b2bbf3, the desktop on 7c9ddeb; two calls. All proposed,
-not built: each changes what a device does in a call, except the last,
-which is the desktop's sign-in.
+The phones on 6b2bbf3, the desktop on 7c9ddeb; two calls. Each item says
+whether it is built; a built one is in rc.218 (on `main` since 2026-12-18),
+and none has been seen working on devices yet (the evening test, below). Each changes what a device does in a call, except the
+report's key-change lines and the last, which is the desktop's sign-in.
 
 - **Two members who cannot hear each other are not repaired.** For the
   first 100 s of the second call the Pixel heard none of the desktop's
@@ -284,11 +288,14 @@ which is the desktop's sign-in.
   (`line_poor` with `poor=2`). Within 30 s the Pixel and the desktop heard
   each other at 96-100%. The rebuild cost the other phone part of the
   Pixel's audio for about 20 s (79%, then 47%), so only one side of a
-  pair should rebuild. Proposed: a participant whose line is poor both ways for
-  `LINE_POOR_WINDOWS` reports, while they still report, is a broken pair
-  path. The side whose identity sorts first rebuilds; the other rebuilds
-  after `LINE_HOLD_WINDOWS` if the pair is still poor. Both are within the
-  same rebuild budget as now.
+  pair should rebuild. **Built on `dev` (2026-12-16):** a participant whose
+  line is poor both ways for `LINE_POOR_WINDOWS` reports, while they still
+  report, is a broken pair path (`GroupCallBridge.line_due`, "poor_pair").
+  The side whose identity sorts first rebuilds; the other rebuilds after
+  `LINE_HOLD_WINDOWS` if the pair is still poor (its view of the first
+  side's line starts again when the first side's new destination comes).
+  Both are within the same rebuild budget as before. A pair poor one way
+  only is left as before.
 - **A member whose app stops mid-call is never taken out of it.** The
   desktop app stopped about 80 s into the first call (the reports cannot
   say whether it was closed or crashed) and sent no "leave". The Pixel hung
@@ -297,11 +304,14 @@ which is the desktop's sign-in.
   nothing and probed the room every 30 s (`call_probe`). The call ended only
   when that phone's own connection dropped and `RECONNECT_GRACE` ran out.
   Had its connection held, the call would have stayed up until hung up.
-  Proposed: a participant `lost` (neither audio nor a line report for
-  `LINE_STALE`) for `RECONNECT_GRACE` more leaves the call here, as one
-  who said "leave". If they come back, their "join" admits them again.
-  A client that sends no line reports is never `lost`, so it is treated as
-  now.
+  **Built on `dev` (2026-12-16):** a participant `lost` (neither audio nor
+  a line report for `LINE_STALE`) for `RECONNECT_GRACE` more is taken out
+  of the call, as one who said "leave" (`GroupCalls._gone`); when nobody
+  is left the call ends `ALL_LEFT_SECONDS` later. Their "join", or the
+  "here" they send when they hear nobody, admits them again. Not while
+  our own connection is down, nor until `RECONNECT_GRACE` after it is
+  back. A client that sends no line reports is never `lost`, so it is
+  treated as before.
 - **A very late frame restarts its sender's playout.** `Playout.push`
   (client/otrv4plus_groupcall.py) takes a frame more than
   `RESTART_FRAMES` (100, 6 s) behind the newest from its sender as the
@@ -317,8 +327,10 @@ which is the desktop's sign-in.
 - **The reports do not show key changes.** Nothing is recorded when the
   call's keys change, or when our frames move to the new keys. So a test
   can show that a key change cost nothing, but not that it happened.
-  Proposed: one line per change (routine or strict, no epoch numbers or
-  keys) and one when sending moves.
+  **Built on `dev` (2026-12-16):** one line per change,
+  `call_keys_changed` (routine or strict, and the call's count of changes),
+  and one when our frames move to the new keys, `call_sending_moved` (on
+  time, for a joiner, or for the next change). No epoch number, no key.
 - **"Your microphone is sending silence" while a member is only quiet.**
   The warning came up once on each of the three devices in the second
   call, and each time the microphone gave sound again a few seconds
@@ -339,6 +351,83 @@ which is the desktop's sign-in.
   2026-12-11). Proposed, for the owner to decide: arm it also after a
   first sign-in that failed for a network reason, before any password was
   checked, under the same bound.
+
+### Group calls: the evening test of 2026-12-16
+
+All three on 44d71ed, which has the three items built above; one
+three-way call of 1 min 40 s, rung from the desktop. Each item says
+whether it is built; a built one is in rc.218 (on `main` since 2026-12-18)
+and has not been tried on devices yet. Each changes what a device does in a call, except the
+report lines.
+
+- **One bad line was rebuilt from both ends.** From the start the desktop
+  heard about a fifth of the Android 15 phone's frames, and the Android 15
+  phone none of the desktop's. The phones heard each other, and the
+  desktop the Pixel, at about 70% or better. The desktop rebuilt at
+  19:06:50 and the Android 15 phone at 19:06:53, both `line_poor` with
+  `why=not_heard` and `poor=1`. The Pixel had joined about 10 s before,
+  and no report of its counted yet: its first covered a window that began
+  before the others had placed it (`GroupCalls._take_line`). So each
+  end's only reporter was the other end. The pair rule (`poor_pair`) never came into it. By
+  19:07:17 the desktop heard both phones at 96% or better, and by 19:07:27
+  both phones heard all of it. **Built on `dev` (2026-12-16):** in a call
+  with two or more others who report, or whose first report may still
+  come (`line_state` "awaited"), `not_heard` needs at least two
+  reporters (`GroupCallBridge.line_due`). One reporter who hears us
+  poorly, while we hear them poorly, is a broken pair, and only one end
+  rebuilds first.
+- **A rebuild broke a line that was fine.** Before the Android 15 phone
+  rebuilt, the phones heard each other at 69% or better. After it, each
+  heard 0-1% of the other in every window, though the Pixel had the new
+  destination by 19:07:01 (its view of both members who moved had started
+  again by then). The desktop, which had rebuilt too, heard the new
+  destination at 62% and then 96%. The Pixel's audio began reaching the
+  other phone again 33 s after the rebuild, a second or two before the
+  Pixel hung up: the other phone's jitter buffer then counted 566 missing
+  frames, 34 s of the Pixel's audio. The reports cannot say why. The
+  likeliest cause is that the two phones had to find each other afresh on
+  I2P (a new destination is looked up in the network database, and so is
+  ours from a new one), and from the Pixel that took about 30 s. A rebuild
+  closes the old session as soon as the new one is up
+  (`GroupCallMedia.reopen`), so every line of the member who rebuilt
+  starts again, not only the bad one. **Built on `dev` (2026-12-16):** the
+  old session is kept `KEEP_OLD_SECONDS` (45 s) after a rebuild, still
+  receiving, and each datagram is sent on it too (`GroupCallMedia._keep`);
+  a member that gets our new destination sends to both of ours for as long
+  (`GroupCalls.send_audio`), only while we are in the call, and not when it
+  learns of the move while away or just back (`GroupCalls._place`). The same
+  sealed packet goes both ways. A copy that arrives both ways is played
+  once and counted (`rx_dup`) before it reaches the replay window, which
+  stays the check; `rx_kept` and `tx_kept` count what the kept session
+  carried. It costs twice the traffic to and from that member for 45 s;
+  no message changes.
+- **The report could not show the move, or a held repair.** That the Pixel
+  had the other phone's new destination could be read only from its line
+  view starting again, and a repair held back by the rebuild limit (2 in
+  any 5 minutes, 60 s apart) leaves no line at all. **Built on `dev`
+  (2026-12-16):** `participant_moved` when a member's destination changes
+  (the member as an alias, and whether the old destination is kept; never
+  a destination: `GroupCalls._place`), and `line_poor_held` once when a
+  repair is due but held back, `receive_stalled_held` for the silence
+  rules (why, and the seconds until one is allowed, `wait_s`:
+  `GroupCallBridge._watch`).
+- **Not exercised.** The call was shorter than the 2-minute key change, so
+  the report has no `call_keys_changed`. Everyone hung up, so nobody was
+  taken out for vanishing. The desktop's call ended `alone` 5 s after the
+  last phone left, as it should.
+- **Also seen.** "Your microphone is sending silence" came up on the
+  Android 15 phone 14 s into the call, and was a false alarm again
+  (above). The Pixel's first try to create its account failed: six waits
+  for its new I2P router (`router_too_new`), then the server's address
+  unreachable. The second, 6 s later, worked; signing in then took 1:17,
+  66 s of it the first stream to the server. The desktop's admin account
+  was handed 143 notices from the server, 138 of them within 5 s of
+  signing in, each 115-116 characters (the report keeps only the length):
+  for the owner to look at on the server. The desktop held verified keys
+  for three members besides itself, with two phones in the test, so an
+  older account is still in the group. A group of more than five members
+  cannot have a call (`GroupCalls.too_large`), so test accounts no longer
+  used should come out of it.
 
 ### Better trust UX
 

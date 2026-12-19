@@ -7,7 +7,7 @@ records: they describe the code as it was when they were written.
 ## Protocol and design
 
 - [SPEC.md](SPEC.md): OTRv4+ protocol specification (1:1)
-- [SPEC_GROUP.md](SPEC_GROUP.md): group protocol specification
+- [SPEC_GROUP.md](SPEC_GROUP.md): an earlier group protocol design, not implemented (the groups that ship are MLS+)
 - [TECHNICAL.md](TECHNICAL.md): how everything works, build details
 - [CRYPTO_SOURCE_OF_TRUTH.md](CRYPTO_SOURCE_OF_TRUTH.md): which code owns each primitive
 - [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md): properties the code must keep

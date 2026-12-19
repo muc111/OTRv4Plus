@@ -311,7 +311,7 @@ def derive_voice_root(x448_shared, mlkem_shared, transcript: bytes):
 
 
 def derive_rekey_root(old_root, x448_shared, mlkem_shared,
-                      transcript: bytes) -> bytearray:
+                      transcript: bytes) -> "_RustVoiceRoot":
     """Hybrid root for a rekey, chained onto the root it replaces.
 
     Chaining onto the old root is what makes a rekey an upgrade rather than a
@@ -909,7 +909,7 @@ class VoiceKeySchedule:
     def __init__(self, call_id: bytes, is_initiator: bool):
         self.call_id = bytes(call_id)
         self.is_initiator = bool(is_initiator)
-        self._root = None                 # committed root (bytearray)
+        self._root = None                 # committed root (a RustVoiceRoot handle)
         self._epoch = -1                  # committed epoch
         self._ciphers = {}                # epoch -> VoiceFrameCrypto
         self._pending = None              # dict for the in-flight rekey

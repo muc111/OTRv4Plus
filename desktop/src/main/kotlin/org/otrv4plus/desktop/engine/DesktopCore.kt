@@ -5,6 +5,7 @@ package org.otrv4plus.desktop.engine
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import org.otrv4plus.android.bridge.AvatarImage
 import org.otrv4plus.android.bridge.CallState
 import org.otrv4plus.android.bridge.GroupCallState
@@ -363,6 +364,18 @@ class DesktopCore(private val engine: Engine) : OtrCore {
     fun joinRoom(room: String, nick: String, password: String = "") =
         controller("join_room", "room" to room, "nick" to nick, "password" to password)
     fun leaveRoom(room: String, nick: String) = controller("leave_room", "room" to room, "nick" to nick)
+    /**
+     * What the server advertises about keeping [jid]'s history (our own
+     * account when blank), for "Delete chat" (ChatDeletion). The flag is
+     * null when it did not answer: unknown is not "no archive". Asked,
+     * never acted on.
+     */
+    fun archiveSupport(jid: String = ""): Pair<Outcome, Boolean?> {
+        val o = controller("archive_support", "jid" to jid)
+        val mam = ((o.value as? JsonObject)?.get("mam") as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeUnless { it.isString }?.booleanOrNull
+        return o to if (o.ok) mam else null
+    }
     /** The rooms [service] lists; a server admin's list has its hidden ones too. */
     fun discoverRooms(service: String): Pair<Outcome, List<org.otrv4plus.android.bridge.RoomSummary>> {
         val o = controller("discover_rooms", "service" to service)

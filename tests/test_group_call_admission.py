@@ -1645,6 +1645,35 @@ class TestOurConnectionDropsMidCall:
         for m in (a, b, c):
             assert _remote(m) == _others(m, a, b, c)
 
+    def test_a_move_learned_on_the_way_back_is_not_kept(self):
+        """A member that moved is sent to at the destination it moved from
+        as well, for KEEP_OLD_SECONDS (device test, 2026-12-16 evening) --
+        but not one we learn of while away or catching up just after (the
+        room's replay, the answers to our join): such a move is of unknown
+        age, and its old session may be long closed. One made once we are
+        settled again is kept as usual. The report says which
+        (`participant_moved`)."""
+        from android_bridge.trace import TRACE
+        TRACE.clear()
+        w, p, (a, b, c) = _verified_three()
+        _in_call(p, a, b, c)
+        _drop(w, c)
+        p.mesh.calls["dest-b2"] = b.calls
+        b.calls._local_destination = lambda: "dest-b2"
+        b.calls.announce(ROOM)
+        _back(w, c)
+        call = c.calls._calls[ROOM]
+        assert call.peers[b.jid] == "dest-b2" and call.kept == {}
+        kept = [e["fields"]["kept"] for e in TRACE.events()
+                if e["event"] == "participant_moved"]
+        assert sorted(kept) == ["false", "true"], "kept by a; not by c, away"
+        TRACE.clear()
+        p.clock.advance(GroupCalls.LINE_STALE)
+        p.mesh.calls["dest-b3"] = b.calls
+        b.calls._local_destination = lambda: "dest-b3"
+        b.calls.announce(ROOM)
+        assert call.peers[b.jid] == "dest-b3" and call.kept[b.jid][0] == "dest-b2"
+
     def test_a_leave_while_away_reaches_the_others_once_back(self):
         """Hung up while away: the call ends here at once, its leave waits
         (posting it would only fail) and goes when the room is back -- the

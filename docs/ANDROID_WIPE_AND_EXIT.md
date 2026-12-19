@@ -6,10 +6,13 @@ The policy is code: `android/.../security/WipeAndExit.kt` (executed by
 `otrv4+.py` `EnhancedSessionManager.wipe`, and `android_bridge/wipe.py`.
 Enforced as **INV-28** in [SECURITY_INVARIANTS.md](SECURITY_INVARIANTS.md).
 
-**Handset status: not yet run on a device.** Everything below is host-tested
-(Python, Rust and the plain-Kotlin plan) or checked from source; the
-end-to-end run is step 35–49 of
-[ANDROID_CALL_AND_FILE_DEVICE_TEST.md](ANDROID_CALL_AND_FILE_DEVICE_TEST.md).
+**Handset status:** run on a phone at rc.5 (2026-09-28), which found 8.19 kB
+of user data and 119 kB of cache left behind; rc.7 made the last step the
+system's own Clear storage (CHANGELOG). That fix, and the full end-to-end run
+(steps 35–49 of
+[ANDROID_CALL_AND_FILE_DEVICE_TEST.md](ANDROID_CALL_AND_FILE_DEVICE_TEST.md)),
+have not been recorded on a device since. Everything below is host-tested
+(Python, Rust and the plain-Kotlin plan) or checked from source.
 
 ## Three operations
 

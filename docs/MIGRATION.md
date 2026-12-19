@@ -180,8 +180,9 @@ New environment switches, all optional:
 | `OTRV4PLUS_RECOVER_ATTEMPTS` | `2` | endpoint rebuild attempts; `0` disables recovery and restores the plain fail-safe |
 | `OTRV4PLUS_M2E_GOOD_MS` / `_WARN_MS` | `1000` / `1500` | latency colour bands, calibrated for I2P since v10.28.1 (was `400`/`800`, ITU-T G.114's terrestrial scale — set those to restore it on a LAN); `NO_COLOR` disables banding |
 
-If you are building voice for the first time, note that it needs the Python
-`cryptography` package and `libopus`, which chat does not. See
+If you were building voice for the first time at this version, it needed the
+Python `cryptography` package and `libopus`, which chat does not. (Since
+v10.13.2 voice needs only `libopus`: its crypto is in the Rust core.) See
 [SECURITY.md](../SECURITY.md) caveat 11 for why that is the case and what it costs.
 
 ## To v10.10.0 – v10.11.1
@@ -226,7 +227,8 @@ Rebuild the Rust core and copy both the new `smp.rs` (via rebuild) and
 ## Build & Test
 
 As of v10.7.5 there are no C extensions to build, and chat is Rust-core-only.
-Voice additionally needs the Python `cryptography` package and `libopus`.
+Voice is too, since v10.13.2: it needs `libopus`, and no Python `cryptography`
+package.
 
 ```bash
 # Production build:
@@ -238,15 +240,17 @@ cd ~/OTRv4Plus/Rust && \
 
 # Verification:
 cd Rust && cargo test --release --no-default-features --features pq-rust
-# Expected: 30+ passed, 0 failed.
+# Expected: every test passes (the count for each release is in CHANGELOG.md).
 cd ..
 
 python3 -c "import ast; ast.parse(open('otrv4+.py').read()); print('AST OK')"
 PYTHONMALLOC=malloc python otrv4+.py --debug
 ```
 
-The `--no-default-features --features pq-rust` flag set is required on
-Termux/aarch64 to avoid `SIGILL` from the AVX2/NEON paths of the pqcrypto crates.
+The `--no-default-features --features pq-rust` flags date from the former
+`pqcrypto-*` C bindings, whose AVX2/NEON paths raised `SIGILL` on Termux/aarch64.
+The pure-Rust `ml-kem` / `ml-dsa` that replaced them (2026-11) have no
+platform-specific assembly, so that concern is gone; `pq-rust` is the default.
 
 > The old `python setup_otr4.py build_ext --inplace` and `bash build_ed448.sh`
 > commands are gone — both were for the C extensions retired in Phase 5.3k

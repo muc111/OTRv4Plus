@@ -146,10 +146,10 @@ cross-implementation tests (`tests/test_mlkem_cross_implementation.py`,
 the NIST ACVP vectors, and `Rust/mls/tests/interop.rs`). It is recorded in
 `docs/PQC_DECISIONS.md` and `docs/MLS_SECURITY_HARDENING.md`.
 
-The `cargo audit` ignore list in `Rust/.cargo/audit.toml` still carries the
-RUSTSEC entries for those removed pqcrypto crates; with the crates no longer
-in the tree those ignores match nothing and are stale, pending a separate
-audit-config cleanup.
+The `cargo audit` ignore list in `Rust/.cargo/audit.toml` no longer carries
+the RUSTSEC entries for those removed crates. What it ignores now is listed
+there with a reason for each: crates locked only through OpenMLS's optional
+reference providers, which are never built.
 
 ## Documentation licence
 

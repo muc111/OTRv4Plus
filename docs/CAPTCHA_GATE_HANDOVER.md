@@ -142,6 +142,7 @@ tip `a6b402b`).
 - **`Rust/.cargo/audit.toml`** still lists the removed pqcrypto RUSTSEC ignores;
   they now match nothing (pqcrypto is out of `Cargo.lock`). Harmless, flagged in
   `CRYPTO_SOURCE_OF_TRUTH.md`, left for a separate audit-config cleanup.
+  (Cleaned up since: the list carries no pqcrypto entries; noted 2026-12-18.)
 - Artifact production for the three targets is **not** done here (see above).
 
 **Bottom line:** source is green on every path this container can run — now

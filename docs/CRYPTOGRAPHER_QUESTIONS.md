@@ -251,7 +251,10 @@ ML-DSA-87 (empty FIPS 204 context), under a key made fresh for each run
 fixed 32 bytes. A code comment called this "equivalent to the ML-DSA-87
 context API". The audit found that false, and the comment is corrected:
 - the FIPS 204 context is encoded as `0 || len(ctx) || ctx || M`;
-- `pqcrypto-mldsa` 0.1.2 does offer it.
+- the core's ML-DSA, RustCrypto's `ml-dsa` 0.1.2 (it replaced
+  `pqcrypto-mldsa` 0.1.2 in 2026-11, which offered it too), supports FIPS 204
+  contexts: the core verifies with `verify_with_context` under an empty
+  context (`Rust/src/mldsa.rs`).
 
 **Question.** Is prefixing a fixed-length secret binding key to the
 message a sound domain separation for SMP's signatures? In particular,

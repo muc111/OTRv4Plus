@@ -21,7 +21,9 @@ What this module decides, and where each guarantee comes from:
     added, removed or replaced) is STRICT: we send under the new epoch at
     once and keep the old only GRACE_SECONDS, since whoever it removed
     holds the old epoch. Each epoch gets its own RustGroupVoice, created
-    once per call, so a key's frame counter never starts over.
+    once per call, so a key's frame counter never starts over. The report
+    says when: `call_keys_changed` (routine or strict, with the call's
+    count of changes) and `call_sending_moved` -- never an epoch or a key.
   * WHO IS IN THE CALL: only members we hold an SMP-verified binding for
     (the same rule as "verified" in the group). Control messages travel as
     MLS application messages, so they are encrypted, authenticated to a
@@ -61,7 +63,8 @@ What this module decides, and where each guarantee comes from:
     whose ring is taken up instead); answered elsewhere (nobody reached it,
     and a call in another group was started or joined: `make_room_for`);
     nobody admitted for ALONE_SECONDS (ALL_LEFT_SECONDS once everyone who
-    was in it has left); or our own connection to the server
+    was in it has left -- or is gone: their app stopped, `_gone`); or our
+    own connection to the server
     gone for RECONNECT_GRACE with nobody's audio arriving (`connection_lost`;
     until then the call says it is reconnecting, and is joined again when
     its room is: `room_back`). A call nobody reaches is also probed
@@ -74,7 +77,9 @@ What this module decides, and where each guarantee comes from:
     MAX_PARTICIPANTS. The transport is supplied by the caller
     (`send_datagram(destination, packet)`); this module never opens a
     socket, and never uses anything but the destinations members announced
-    inside the group.
+    inside the group. A member that moved (rebuilt its media session) is
+    sent to at the destination it moved from as well, for KEEP_OLD_SECONDS,
+    while it keeps that session.
 
 THE SAME STRUCTURE AS A 1:1 CALL (owner requirement, 2026-10-10):
 
@@ -171,6 +176,15 @@ PROBE_GAP = 30.0
 #: that drops us does not by itself end a call that still carries it. 120 s
 #: is the media path's budget elsewhere (1:1 call setup).
 RECONNECT_GRACE = 120.0
+#: A member's destination moved (their media session was rebuilt: "here").
+#: Their old session is kept this long (otrv4plus_groupcall.KEEP_OLD_SECONDS),
+#: and we send to it as well as to the new one, so a line that worked keeps
+#: working while the new destination is found (device test, 2026-12-16
+#: evening: from one phone the new one was not reached for about 30 s, and
+#: that line, fine until the rebuild, carried nothing for all of it). Only
+#: while they are in the call, only a destination they announced here, and
+#: not for a move we learn of while away or just back (`_place`).
+KEEP_OLD_SECONDS = 45.0
 # LINE REPORTS (device report, 2026-12-12). Two phones in a call each heard
 # the other in fragments or not at all, and each could see only what reached
 # it: in a call of two a phone cannot tell its own side's failure from the
@@ -185,7 +199,9 @@ RECONNECT_GRACE = 120.0
 LINE_GAP = 10.0
 #: A participant whose last report is older than this, and who is not heard
 #: either, is not reaching the room at all: their connection to the server is
-#: down, theirs to repair, not ours (`line_state` "lost").
+#: down, theirs to repair, not ours (`line_state` "lost"). Lost for
+#: RECONNECT_GRACE more -- as long as one whose connection dropped has to come
+#: back -- they are taken out of the call as if they had left (`_gone`).
 LINE_STALE = 25.0
 #: Below this share of frames arriving, a line is poor (gaps you hear); at or
 #: above GOOD_PCT it is good.
@@ -261,6 +277,9 @@ class _Call:
     #: When our stream to the server dropped during this call, 0 while
     #: connected (RECONNECT_GRACE).
     offline_since: float = 0.0
+    #: When it last came back (`room_back`): reports that could not reach us
+    #: while we were away are not counted against anyone (`_gone`).
+    back_at: float = 0.0
     #: LINE REPORTS (LINE_GAP): frames accepted from each participant since
     #: `line_since` (0 until the first window opens).
     got: Dict[str, int] = field(default_factory=dict)
@@ -279,6 +298,9 @@ class _Call:
     #: When our own destination last moved (`announce`): their reports on a
     #: window that began before it are about our old path.
     moved_at: float = 0.0
+    #: identity -> (the destination they moved from, until when it is sent
+    #: to as well): KEEP_OLD_SECONDS.
+    kept: Dict[str, Tuple[str, float]] = field(default_factory=dict)
 
 
 def mix(frames: List[bytes]) -> bytes:
@@ -319,6 +341,7 @@ class GroupCalls:
     RECONNECT_GRACE = RECONNECT_GRACE
     LINE_GAP = LINE_GAP
     LINE_STALE = LINE_STALE
+    KEEP_OLD_SECONDS = KEEP_OLD_SECONDS
 
     def __init__(self, groups: Any, *,
                  send_datagram: Callable[[str, bytes], None],
@@ -614,13 +637,19 @@ class GroupCalls:
                      reports no older than LINE_STALE;
           reporting  who has sent a line report in this call (an older
                      client never does);
+          awaited    who has not, but was admitted (or moved) within
+                     LINE_STALE: their first report may still come;
           lost       who reports, but whose last report and last frame are
-                     both older than LINE_STALE: their connection is down.
+                     both older than LINE_STALE: their connection is down
+                     (taken out of the call RECONNECT_GRACE later: `_gone`);
+          me         our own identity: which side of a broken pair repairs
+                     first (GroupCallBridge.line_due).
         Empty when we are in no call there."""
         with self._lock:
             call = self._calls.get(room)
             if call is None or not call.joined:
-                return {"hear_them": {}, "heard_me": {}, "reporting": [], "lost": []}
+                return {"hear_them": {}, "heard_me": {}, "reporting": [], "awaited": [],
+                        "lost": []}
             now = self._clock()
             fresh = {w for w, at in call.line_at.items() if now - at <= self.LINE_STALE}
             return {
@@ -629,9 +658,12 @@ class GroupCalls:
                 "heard_me": {w: list(h) for w, h in call.heard_me.items()
                              if w in call.peers and w in fresh and h},
                 "reporting": sorted(w for w in call.line_at if w in call.peers),
+                "awaited": sorted(w for w in call.peers if w not in call.line_at
+                                  and now - call.placed_at.get(w, 0.0) <= self.LINE_STALE),
                 "lost": sorted(w for w, at in call.line_at.items()
                                if w in call.peers and now - at > self.LINE_STALE
                                and now - call.heard.get(w, 0.0) > self.LINE_STALE),
+                "me": self._me(),
             }
 
     def line_summary(self, room: str) -> Dict[str, Any]:
@@ -686,6 +718,7 @@ class GroupCalls:
             if back:
                 away = self._clock() - call.offline_since
                 call.offline_since = 0.0
+                call.back_at = self._clock()
                 call_id, tag = call.call_id, call.tag
         if leave is not None:
             try:
@@ -756,7 +789,10 @@ class GroupCalls:
     # -- media ------------------------------------------------------------------
 
     def send_audio(self, frame: bytes) -> int:
-        """Seal one frame and send it to every participant. Returns how many."""
+        """Seal one frame and send it to every participant -- and, for
+        KEEP_OLD_SECONDS after one moved, to the destination they moved
+        from: the same sealed packet, so no nonce is used twice. Returns how
+        many participants."""
         with self._lock:
             room = self._active
             call = self._calls.get(room) if room else None
@@ -764,12 +800,19 @@ class GroupCalls:
                 return 0
             packet = bytes(call.voice.seal(frame))
             dests = list(call.peers.values())
+            count = len(dests)
+            now = self._clock()
+            for who, (old, until) in list(call.kept.items()):
+                if now >= until or who not in call.peers:
+                    del call.kept[who]
+                elif old != call.peers[who]:
+                    dests.append(old)
         for dest in dests:
             try:
                 self._send_datagram(dest, packet)
             except Exception:
                 pass
-        return len(dests)
+        return count
 
     def on_datagram(self, packet: bytes) -> bool:
         """One media packet from the network. True if it was played."""
@@ -809,9 +852,10 @@ class GroupCalls:
         """Call about once a second: ends a call whose group is gone, checks
         every participant again, admits who was verified since, ends a call
         nobody is left in, drops a previous epoch after the grace period, has
-        the starter force a rekey every REKEY_SECONDS, and ends a call our
-        connection has been gone from for RECONNECT_GRACE with nobody's audio
-        arriving (`connection_lost`)."""
+        the starter force a rekey every REKEY_SECONDS, takes out a participant
+        whose app stopped (`_gone`), and ends a call our connection has been
+        gone from for RECONNECT_GRACE with nobody's audio arriving
+        (`connection_lost`)."""
         with self._lock:
             room = self._active
         # The group is no longer on this device -- deleted (by its owner or a
@@ -856,6 +900,15 @@ class GroupCalls:
                      and now - call.probed_at >= self.PROBE_GAP)
             if probe:
                 call.probed_at = now
+            gone = [] if away else self._gone(call, now)
+            for who in gone:
+                call.peers.pop(who, None)
+                call.pending.pop(who, None)
+                call.paused_peers.discard(who)
+                self._forget_line(call, who)
+            if gone and not call.peers:
+                call.alone_since = call.alone_since or now
+                call.emptied = True             # the last one went, as if they left
             # Away, nothing can be said in the room: no report, and the
             # window starts again when we are back.
             line = None if away else self._close_line_window(call, now)
@@ -865,6 +918,13 @@ class GroupCalls:
         if lost:
             self._emit(GroupChanged(peer=room, change="call_connection_lost"))
             self.hangup(room, reason="connection_lost")
+            return
+        for who in gone:
+            _TRACE.record("group_call", "participant_removed", "warning", jid=who,
+                          reason="gone", peers=peers, call=tag)
+            self._emit(GroupChanged(peer=room, change="call_participant_left",
+                                    detail=who[:200]))
+        if gone and self._settle_alone(room):
             return
         if due:
             try:
@@ -969,13 +1029,29 @@ class GroupCalls:
 
     def _place(self, call: "_Call", who: str, dest: str) -> None:
         """Lock held. [who] is admitted at [dest]: newly, or moved there (a
-        rebuilt destination). A new path is measured afresh."""
+        rebuilt destination). A new path is measured afresh, and the one
+        they moved from is sent to as well for KEEP_OLD_SECONDS -- unless we
+        learn of the move while away, or catching up within LINE_STALE of
+        coming back (the room's replay, the answers to our join): such a
+        move is of unknown age, and its old session may be long closed.
+        A move is traced, `participant_moved`: the member (an alias in the
+        report) and whether the old destination is kept -- never either
+        destination."""
         old = call.peers.get(who)
         call.peers[who] = dest
         if old != dest:
-            call.placed_at[who] = self._clock()
+            now = self._clock()
+            call.placed_at[who] = now
             call.hear_them.pop(who, None)
             call.heard_me.pop(who, None)
+            live = not call.offline_since and now - call.back_at >= self.LINE_STALE
+            if old is not None and live:
+                call.kept[who] = (old, now + self.KEEP_OLD_SECONDS)
+            else:
+                call.kept.pop(who, None)
+            if old is not None:
+                _TRACE.record("group_call", "participant_moved", "info", jid=who,
+                              kept=who in call.kept, call=call.tag)
 
     @staticmethod
     def _forget_line(call: "_Call", who: str) -> None:
@@ -1042,10 +1118,12 @@ class GroupCalls:
         call.key_changes += 1
         if routine:
             if call.newer is not None:
-                self._switch(call)            # the change before: ours from now
+                self._switch(call, "next_change")   # the change before: ours from now
             call.newer = fresh
             call.switch_at = now + self.SEND_DELAY_SECONDS
             call.keep_until = now + self.ROUTINE_KEEP_SECONDS
+            _TRACE.record("group_call", "call_keys_changed", "info",
+                          call=call.tag, kind="routine", changes=call.key_changes)
             return True
         # Strict: whoever this commit removed holds every older epoch, so we
         # send under the new one at once and keep the last one only for
@@ -1057,15 +1135,23 @@ class GroupCalls:
         call.voice, call.newer, call.older = fresh, None, keep
         call.switch_at = 0.0
         call.drop_older_at = now + self.GRACE_SECONDS
+        _TRACE.record("group_call", "call_keys_changed", "info",
+                      call=call.tag, kind="strict", changes=call.key_changes)
         return True
 
-    def _switch(self, call: _Call) -> None:
+    def _switch(self, call: _Call, why: str = "on_time") -> None:
         """Lock held. Our frames go under the newer epoch from now; the one
-        we sent under is kept for receiving until `keep_until`."""
+        we sent under is kept for receiving until `keep_until`. Traced with
+        why now: `on_time` (SEND_DELAY_SECONDS after the change), `joiner`
+        (someone joined in the newer epoch) or `next_change` (another change
+        came first). A strict change moves our frames at once, so its
+        `call_keys_changed` line is the move too."""
         if call.older is not None:
             call.older.zeroize()
         call.older, call.voice, call.newer = call.voice, call.newer, None
         call.drop_older_at, call.switch_at = call.keep_until, 0.0
+        _TRACE.record("group_call", "call_sending_moved", "info",
+                      call=call.tag, why=why)
 
     def _routine(self, room: str, before: Dict[str, str], after: Dict[str, str]) -> bool:
         """Lock held. Whether a commit left the group's members as they were:
@@ -1212,7 +1298,7 @@ class GroupCalls:
                         # Read in the newer epoch, so said from it: whoever
                         # joins now holds that one alone (ROTATION). Ours go
                         # under it at once rather than SEND_DELAY_SECONDS on.
-                        self._switch(call)
+                        self._switch(call, "joiner")
                 joined = call.joined
             if full:
                 _TRACE.record("group_call", "call_full", "warning",
@@ -1403,6 +1489,32 @@ class GroupCalls:
         for who in live:
             call.heard.setdefault(who, now)
         return bool(live) and all(now - call.heard[w] >= self.ORPHAN_SILENT for w in live)
+
+    def _gone(self, call: "_Call", now: float) -> List[str]:
+        """Lock held. Participants whose app stopped mid-call without a
+        "leave" (device test, 2026-12-16: the desktop's app stopped, the
+        Pixel hung up, and the other phone stayed in the call with the
+        desktop listed in it, microphone on, until its own connection dropped
+        4.5 minutes later). Gone: they have sent line reports in this call,
+        and for LINE_STALE + RECONNECT_GRACE no report, no frame and no new
+        destination of theirs has reached us while we could hear the room --
+        `lost` in `line_state` for as long as a participant whose connection
+        dropped has to come back. Taken out as one who said "leave", their
+        "join" or "here" admits them again. One who never reports (an older
+        client) is never gone, as before; nor is anyone while we are away."""
+        if not call.joined or call.offline_since:
+            return []
+        quiet = self.LINE_STALE + self.RECONNECT_GRACE
+        since = max(call.joined_at, call.back_at)
+        gone = []
+        for who in call.peers:
+            at = call.line_at.get(who)
+            if at is None:
+                continue
+            last = max(at, call.heard.get(who, 0.0), call.placed_at.get(who, 0.0), since)
+            if now - last > quiet:
+                gone.append(who)
+        return sorted(gone)
 
     def _could_take(self, room: str, start: bool) -> bool:
         """Whether starting ([start]) or joining [room]'s call could go ahead

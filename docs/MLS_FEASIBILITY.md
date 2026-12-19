@@ -1,5 +1,15 @@
 # MLS feasibility study for OTRv4Plus group chat
 
+> **Status note (2026-12-18): this study is history.** MLS groups were built
+> after it: the Android app from rc.5 (2026-09-28) and the Termux client from
+> rc.9 (2026-09-29), on OpenMLS inside the Rust core (`Rust/mls`) with the hybrid
+> suite (X448 + ML-KEM-1024, Ed448 + ML-DSA-87), and the desktop app since.
+> The status line below describes the code when the study was written, as do
+> its library and crate facts (the core's ML-KEM / ML-DSA are now RustCrypto's
+> `ml-kem` / `ml-dsa`, not `pqcrypto-*`). What groups do now:
+> [TECHNICAL.md](TECHNICAL.md#encrypted-group-chat-mls) and
+> [MLS_SECURITY_HARDENING.md](MLS_SECURITY_HARDENING.md).
+
 **Status: study only. OTRv4Plus contains no MLS implementation, and no screen
 claims one.** `MlsProvider` (Android) is a named seam that reports
 `NOT_IMPLEMENTED`, and `EncryptionSelector` filters it out of every menu. Rooms
