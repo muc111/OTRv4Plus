@@ -155,9 +155,9 @@ jobs:
     name: Resolve AGP, AndroidX and Chaquopy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
@@ -172,7 +172,7 @@ jobs:
           curl -sS -o /dev/null -w 'dl.google.com -> %{http_code}\n' \
             https://dl.google.com/android/repository/repository2-3.xml
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -219,7 +219,7 @@ jobs:
 
       - name: Keep the licence report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: dependency-licences
           path: android/app/build/reports/licences/
@@ -238,9 +238,9 @@ jobs:
     name: The APK's pip list is the whole closure
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -265,9 +265,9 @@ jobs:
             target: x86_64-linux-android
             cc: x86_64-linux-android26-clang
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
@@ -388,7 +388,7 @@ jobs:
             exit 1
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: otrv4_core-${{ matrix.abi }}
           path: Rust/dist/*.whl
@@ -409,16 +409,16 @@ jobs:
     name: Build otrv4_core for the runner (the APK's features)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - uses: dtolnay/rust-toolchain@stable
 
       - name: Cache cargo
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -436,7 +436,7 @@ jobs:
             --interpreter python${{ env.PYTHON_VERSION }} \
             --out dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: host-core-smoke
           path: Rust/dist/*.whl
@@ -459,9 +459,9 @@ jobs:
       matrix:
         abi: [arm64-v8a, x86_64]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         id: cache
         with:
           path: i2pd-out
@@ -478,7 +478,7 @@ jobs:
           ls -l i2pd-out/jniLibs/${{ matrix.abi }}/libi2pd.so i2pd-out/assets/i2pd-certificates.zip
           sha256sum i2pd-out/jniLibs/${{ matrix.abi }}/libi2pd.so
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: i2pd-${{ matrix.abi }}
           path: i2pd-out/
@@ -493,18 +493,18 @@ jobs:
     runs-on: ubuntu-latest
     needs: [configure, rust, host-core, i2pd]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: otrv4_core-*
           path: android/app/wheels
@@ -516,7 +516,7 @@ jobs:
         # --no-index, so nothing else can reach the APK.
         run: sh tools/fetch-apk-python.sh
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: i2pd-*
           path: android/app/i2pd
@@ -534,7 +534,7 @@ jobs:
             exit 1
           fi
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -551,7 +551,7 @@ jobs:
         # not the "What went wrong" summary at the end.
         run: ../.github/scripts/gradle.sh ./gradlew :app:assembleDebug --no-daemon --console=plain
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: host-core-smoke
           path: host-core-wheel
@@ -663,7 +663,7 @@ jobs:
           APK=$(find android/app/build/outputs/apk -name '*.apk' | head -1)
           python .github/scripts/inspect_apk.py "$APK" --variant debug
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: apk-debug
@@ -686,18 +686,18 @@ jobs:
     runs-on: ubuntu-latest
     needs: [configure, rust, host-core, i2pd]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: otrv4_core-*
           path: android/app/wheels
@@ -709,13 +709,13 @@ jobs:
         # --no-index, so nothing else can reach the APK.
         run: sh tools/fetch-apk-python.sh
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: i2pd-*
           path: android/app/i2pd
           merge-multiple: true
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -746,7 +746,7 @@ jobs:
           OTRV4PLUS_RELEASE_KEY_PASSWORD: ${{ secrets.OTRV4PLUS_RELEASE_KEY_PASSWORD }}
         run: ../.github/scripts/gradle.sh ./gradlew :app:assembleRelease --no-daemon --console=plain
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: host-core-smoke
           path: host-core-wheel
@@ -784,7 +784,7 @@ jobs:
           cp "$APK" release-out/
           rm -f "$RUNNER_TEMP/release.jks"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: apk-release
           path: release-out/
@@ -804,18 +804,18 @@ jobs:
     runs-on: ubuntu-latest
     needs: [rust]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: otrv4_core-*
           path: android/app/wheels
@@ -838,7 +838,7 @@ jobs:
             echo "::error::no otrv4_core wheels were downloaded from the rust job; the app cannot be built without the Rust core"
             exit 1
           fi
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -855,7 +855,7 @@ jobs:
         # not the "What went wrong" summary at the end.
         run: ../.github/scripts/gradle.sh ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: kotlin-test-report
@@ -873,18 +873,18 @@ jobs:
     needs: [rust]
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: otrv4_core-*
           path: android/app/wheels
@@ -896,7 +896,7 @@ jobs:
         # --no-index, so nothing else can reach the APK.
         run: sh tools/fetch-apk-python.sh
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -910,13 +910,13 @@ jobs:
         working-directory: android
         run: ../.github/scripts/gradle.sh ./gradlew :app:testDebugUnitTest -Pscreens --tests 'org.otrv4plus.android.screens.*' --no-daemon --console=plain
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android-screens
           path: android/app/build/screens/*.png
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: android-screens-report
@@ -961,20 +961,20 @@ jobs:
       # read` for this job only. Nothing else in the run can write.
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: apk-debug
           path: apk
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: apk-release
           path: apk-release
 
       - name: The screenshots, when the screens job made them
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         continue-on-error: true
         with:
           name: android-screens
