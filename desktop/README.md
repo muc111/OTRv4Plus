@@ -161,23 +161,39 @@ settings in `~/.otrv4plus` stay. Switch branch with
 [`install.sh`](install.sh) is short; read it first if you like. It:
 
 1. installs the packages it needs (asks for sudo):
-   * apt: `git python3 python3-venv build-essential curl libopus0
-     pulseaudio-utils openjdk-21-jdk i2pd`;
+   * apt: `git python3 python3-venv python3-dev build-essential curl
+     libopus0 pulseaudio-utils openjdk-21-jdk i2pd`;
    * pacman: `git python base-devel curl opus libpulse jdk21-openjdk i2pd
      libnotify`, and `rust` if `cargo` is missing. It never runs
      `pacman -Sy` (a partial upgrade): if pacman cannot download a
      package, update the system with `sudo pacman -Syu` and run it again;
-   * dnf: `git python3 gcc opus pulseaudio-utils java-21-openjdk-devel
-     libnotify`, and `curl` if it is missing;
-   * zypper: `git python3 gcc libopus0 pulseaudio-utils
-     java-21-openjdk-devel libnotify-tools`, and `curl` if it is missing;
-   * with dnf and zypper, `i2pd` on its own afterwards. A release that does
-     not package it still gets the app, and needs an I2P router of your
-     choice;
-   * any other package manager: nothing. It checks for git, Python, a C
-     compiler, curl (or Rust) and JDK 21, and names any that are missing.
-     Calls also need libopus and `parec`/`pacat`; `Rust/build.sh` says
-     when they are missing;
+   * dnf: `git python3 python3-devel gcc opus pulseaudio-utils libnotify`,
+     and `curl` if it is missing;
+   * zypper: `git python3 python3-devel gcc libopus0 pulseaudio-utils
+     libnotify-tools`, and `curl` if it is missing;
+   * with dnf and zypper, then `java-21-openjdk-devel` if no JDK 21 is
+     installed, and `i2pd` on its own. A release that does not package
+     i2pd still gets the app, and needs an I2P router of your choice;
+   * any other package manager: nothing. It checks for git, Python and its
+     development files, a C compiler, curl (or Rust) and JDK 21, and names
+     any that are missing. Calls also need libopus and `parec`/`pacat`;
+     `Rust/build.sh` says when they are missing;
+
+   Python's development files (`python3-dev`, `python3-devel`) are there
+   for `libpython3.X.so`, which the Rust core links when `Rust/build.sh`
+   runs its tests; Arch's `python` has it.
+
+   **Fedora:** recent releases no longer package JDK 21, and Fedora's newer
+   JDK cannot run the build. The installer then stops and says to install
+   Temurin 21 from the Adoptium repository that Fedora provides:
+
+   ```bash
+   sudo dnf install -y adoptium-temurin-java-repository
+   sudo dnf install -y --enablerepo=adoptium-temurin-java-repository temurin-21-jdk
+   ```
+
+   Then run it again. To keep Temurin updated, upgrade with that
+   repository included: `sudo dnf upgrade --enablerepo=adoptium-temurin-java-repository`;
 2. installs Rust with rustup if `cargo` is missing (Debian's and Ubuntu's
    `rustc` is too old; with pacman, Arch's own `rust` instead). A rustup
    with no toolchain chosen gets `rustup default stable`;
@@ -196,9 +212,10 @@ fish you run `fish_add_path ~/.local/bin` once. The installer says which,
 when it is missing.
 
 For I2P the router must be running: `sudo systemctl enable --now i2pd`.
-CI runs the same script on a clean Ubuntu 24.04 (`desktop.yml`, `install`),
-and in clean Arch Linux, Fedora and openSUSE Tumbleweed containers, started
-from fish; on Arch a newer JDK is the default java (`install-distros`).
+CI runs the same script on GitHub's Ubuntu 24.04 runner (`desktop.yml`,
+`install`), and in clean Ubuntu 24.04, Debian 13, Arch Linux, Fedora and
+openSUSE Tumbleweed containers, started from fish; on Arch a newer JDK is
+the default java (`install-distros`).
 
 ## Sending a diagnostic report
 

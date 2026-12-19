@@ -19,17 +19,19 @@
 #
 # What it changes outside this clone:
 #   - packages (asks for your sudo password):
-#       apt:    git python3 python3-venv build-essential curl libopus0
-#               pulseaudio-utils openjdk-21-jdk i2pd
+#       apt:    git python3 python3-venv python3-dev build-essential curl
+#               libopus0 pulseaudio-utils openjdk-21-jdk i2pd
 #       pacman: git python base-devel curl opus libpulse jdk21-openjdk i2pd
 #               libnotify, and rust if cargo is missing
-#       dnf:    git python3 gcc opus pulseaudio-utils java-21-openjdk-devel
-#               libnotify, curl if missing, then i2pd where it is packaged
-#       zypper: git python3 gcc libopus0 pulseaudio-utils
-#               java-21-openjdk-devel libnotify-tools, curl if missing, then
-#               i2pd where it is packaged
-#     Another package manager: none. It checks for git, Python, a C
-#     compiler, curl or Rust, and JDK 21, and names any that are missing.
+#       dnf:    git python3 python3-devel gcc opus pulseaudio-utils libnotify
+#       zypper: git python3 python3-devel gcc libopus0 pulseaudio-utils
+#               libnotify-tools
+#       and with dnf and zypper, curl if missing, java-21-openjdk-devel if
+#       no JDK 21 is installed (this Fedora may not package it: the error
+#       then says how to install Temurin 21), and i2pd where it is packaged
+#     Another package manager: none. It checks for git, Python and its
+#     development files, a C compiler, curl or Rust, and JDK 21, and names
+#     any that are missing.
 #   - Rust from rustup in ~/.cargo if cargo is missing (pacman installs
 #     Arch's instead), or `rustup default stable` if rustup has no toolchain
 #   - ~/.local/bin/otrv4plus-desktop, a menu entry in
@@ -75,9 +77,11 @@ grep -q "\"skiko-awt-runtime-$skiko\"" "$REPO/desktop/gradle/verification-metada
 # (Arch, Fedora: java-21-openjdk; Debian, Ubuntu: java-21-openjdk-<arch>;
 # openSUSE: lib64/jvm); then any other in those directories; then the
 # default javac's, if that is 21. (Matched anywhere in the output: a
-# JAVA_TOOL_OPTIONS setting adds a "Picked up" line before it.)
+# JAVA_TOOL_OPTIONS setting adds a "Picked up" line before it. And never
+# an empty JAVA_HOME: "/bin/javac" is the default javac where /bin is /usr/bin.)
 is_jdk21() {
-    [ -x "$1/bin/javac" ] && case "$("$1/bin/javac" -version 2>&1)" in *"javac 21"*) true ;; *) false ;; esac
+    [ -n "$1" ] && [ -x "$1/bin/javac" ] \
+        && case "$("$1/bin/javac" -version 2>&1)" in *"javac 21"*) true ;; *) false ;; esac
 }
 find_jdk() {
     local jdk
@@ -91,10 +95,12 @@ find_jdk() {
 }
 
 step "Installing system packages"
+# Python's development files (python3-dev, python3-devel) are libpython3.X.so,
+# which the Rust core links when build.sh runs its tests; Arch's python has it.
 if command -v apt-get >/dev/null; then
     # Debian, Ubuntu and systems built on them.
     sudo apt-get update -qq
-    sudo apt-get install -y git python3 python3-venv build-essential curl \
+    sudo apt-get install -y git python3 python3-venv python3-dev build-essential curl \
         libopus0 pulseaudio-utils openjdk-21-jdk i2pd
 elif command -v pacman >/dev/null; then
     # Arch Linux and systems built on it (CachyOS). parec and pacat are in
@@ -109,17 +115,25 @@ elif command -v pacman >/dev/null; then
 elif command -v dnf >/dev/null || command -v zypper >/dev/null; then
     # Fedora (dnf) and openSUSE (zypper), and systems built on them. curl
     # only when it is missing: Fedora's curl-minimal provides it too, and
-    # conflicts with curl. i2pd on its own, after: not every release
-    # packages it, and the app works with any I2P router.
+    # conflicts with curl. The JDK only when no JDK 21 is installed: the
+    # current Fedora no longer packages it, so the error says how to install
+    # Temurin 21 from the Adoptium repository that Fedora provides. i2pd on
+    # its own, last: not every release packages it, and the app works with
+    # any I2P router.
     if command -v dnf >/dev/null; then
         pm=(dnf install -y)
-        pkgs=(git python3 gcc opus pulseaudio-utils java-21-openjdk-devel libnotify)
+        pkgs=(git python3 python3-devel gcc opus pulseaudio-utils libnotify)
+        no_jdk="dnf could not install java-21-openjdk-devel, the JDK 21 the app's build needs: recent Fedora releases no longer package it. Install Temurin 21 from the Adoptium repository that Fedora provides, then run this again:
+    sudo dnf install -y adoptium-temurin-java-repository
+    sudo dnf install -y --enablerepo=adoptium-temurin-java-repository temurin-21-jdk"
     else
         pm=(zypper --non-interactive install)
-        pkgs=(git python3 gcc libopus0 pulseaudio-utils java-21-openjdk-devel libnotify-tools)
+        pkgs=(git python3 python3-devel gcc libopus0 pulseaudio-utils libnotify-tools)
+        no_jdk="zypper could not install java-21-openjdk-devel: install a JDK 21 yourself, then run this again"
     fi
     command -v curl >/dev/null || pkgs+=(curl)
     sudo "${pm[@]}" "${pkgs[@]}" || die "${pm[0]} could not install ${pkgs[*]}"
+    find_jdk || sudo "${pm[@]}" java-21-openjdk-devel || die "$no_jdk"
     sudo "${pm[@]}" i2pd \
         || echo "(no i2pd package here: install an I2P router yourself, i2pd or another)"
 else
@@ -127,7 +141,13 @@ else
     # build, if something it needs is missing.
     need=()
     command -v git >/dev/null || need+=(git)
-    command -v python3 >/dev/null || need+=("Python 3.12+ with venv")
+    if command -v python3 >/dev/null; then
+        python3 -c 'import os, sysconfig as s
+raise SystemExit(not os.path.exists(os.path.join(s.get_config_var("LIBDIR") or "", s.get_config_var("LDLIBRARY") or "")))' \
+            2>/dev/null || need+=("Python's development files (libpython)")
+    else
+        need+=("Python 3.12+ with venv and its development files")
+    fi
     command -v cc >/dev/null || command -v gcc >/dev/null || command -v clang >/dev/null \
         || need+=("a C compiler")
     command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || command -v curl >/dev/null \

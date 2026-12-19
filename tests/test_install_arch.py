@@ -29,13 +29,15 @@ SCRIPT = os.path.join(ROOT, "desktop", "install.sh")
 BASH = shutil.which("bash")
 REAL = ("dirname", "grep", "readlink", "printf")
 
-APT = ("git python3 python3-venv build-essential curl libopus0 "
+APT = ("git python3 python3-venv python3-dev build-essential curl libopus0 "
        "pulseaudio-utils openjdk-21-jdk i2pd").split()
-# The same set, in the same order, plus notify-send (Ubuntu's desktop has it
-# from the start) and, for pacman, Arch's own Rust when cargo is missing.
+# The same set, plus notify-send (Ubuntu's desktop has it from the start)
+# and, for pacman, Arch's own Rust when cargo is missing. Arch's python has
+# libpython3.X.so; the others' are in python3-dev and python3-devel. With dnf
+# and zypper, the JDK and i2pd are installed on their own, after.
 PACMAN = "git python base-devel curl opus libpulse jdk21-openjdk i2pd libnotify".split()
-DNF = "git python3 gcc opus pulseaudio-utils java-21-openjdk-devel libnotify".split()
-ZYPPER = "git python3 gcc libopus0 pulseaudio-utils java-21-openjdk-devel libnotify-tools".split()
+DNF = "git python3 python3-devel gcc opus pulseaudio-utils libnotify".split()
+ZYPPER = "git python3 python3-devel gcc libopus0 pulseaudio-utils libnotify-tools".split()
 
 
 @pytest.fixture
@@ -117,7 +119,10 @@ def test_rust_is_not_installed_over_a_cargo_already_there(tmp_path, where):
 
 
 @needs_bash
-def test_apt_systems_get_the_same_packages_as_before(tmp_path):
+def test_apt_systems_get_python3_dev_too(tmp_path):
+    """The list as before, plus python3-dev: the Rust core's tests link
+    libpython3.X.so, which only the -dev package has. A clean Ubuntu
+    container failed without it (CI's runner had it already)."""
     done, calls = _install(tmp_path, {"apt-get": '[ "$1" = update ]', "pacman": FAIL})
     assert calls == ["apt-get update -qq", "apt-get install -y " + " ".join(APT)]
     assert done.returncode != 0
@@ -129,14 +134,30 @@ def test_apt_systems_get_the_same_packages_as_before(tmp_path):
     ("zypper", "--non-interactive install", ZYPPER),
 ])
 def test_fedora_and_opensuse_then_i2pd_where_it_is_packaged(tmp_path, pm, args, pkgs):
-    """The packages, then i2pd on its own: a system without it still gets
-    the app. The stand-in git fails, so the script stops at the source."""
+    """The packages, no JDK package while a JDK 21 is installed, then i2pd
+    on its own: a system without it still gets the app. The stand-in git
+    fails, so the script stops at the source."""
     done, calls = _install(tmp_path, {pm: '[ "$*" != "%s i2pd" ]' % args, "curl": "",
                                       "cargo": "exit 0", "git": FAIL}, jdk="21.0.5")
     assert calls[:2] == ["%s %s %s" % (pm, args, " ".join(pkgs)), "%s %s i2pd" % (pm, args)]
     assert "no i2pd package here" in done.stdout
     assert "JDK: %s" % (tmp_path / "jdk") in done.stdout
     assert "==> Updating the source" in done.stdout and done.returncode == 1
+
+
+@needs_bash
+def test_fedora_is_told_how_to_install_temurin_21():
+    """Fedora 45 (CI, 2026-12-19) has no java-21-openjdk-devel, and Gradle
+    8.14 does not run on its JDK 25. The package is tried only when no JDK 21
+    is installed, and its failure says how to install Temurin 21 from the
+    Adoptium repository Fedora provides; CI's Fedora job runs those lines."""
+    script = _read(os.path.join("desktop", "install.sh"))
+    assert 'find_jdk || sudo "${pm[@]}" java-21-openjdk-devel || die "$no_jdk"' in script
+    for line in ("sudo dnf install -y adoptium-temurin-java-repository",
+                 "sudo dnf install -y --enablerepo=adoptium-temurin-java-repository temurin-21-jdk"):
+        assert line in script, line
+        assert line.replace("sudo ", "") in _read(os.path.join(".github", "workflows", "desktop.yml"))
+        assert line in _read(os.path.join("desktop", "README.md"))
 
 
 @needs_bash
@@ -153,8 +174,30 @@ def test_any_other_linux_is_told_what_is_missing(tmp_path):
     assert calls == [] and done.returncode == 1
     msg = done.stderr
     assert "no apt, pacman, dnf or zypper here, so nothing was installed" in msg
-    for what in ("git", "Python 3.12+ with venv", "a C compiler", "curl (or Rust 1.91+)"):
+    for what in ("git", "Python 3.12+ with venv and its development files", "a C compiler",
+                 "curl (or Rust 1.91+)"):
         assert what in msg, what
+
+
+@needs_bash
+def test_any_other_linux_without_libpython_is_told(tmp_path):
+    """The stand-in python3 fails the check for libpython3.X.so."""
+    done, _ = _install(tmp_path, {"python3": FAIL, "cc": "", "curl": "", "git": ""},
+                       jdk="21.0.5")
+    assert "Install Python's development files (libpython) with your package manager" \
+        in done.stderr
+
+
+@needs_bash
+def test_an_empty_java_home_is_never_taken(tmp_path):
+    """With JAVA_HOME unset, the first candidate was "": "/bin/javac" is the
+    default javac where /bin is /usr/bin, and when that was JDK 21 the build
+    and the launcher got an empty JAVA_HOME (found on openSUSE, CI
+    2026-12-19). What this machine's JDKs are decides the rest, so only
+    that is asserted."""
+    done, _ = _install(tmp_path, {"git": FAIL, "python3": "", "cc": "", "curl": "",
+                                  "cargo": "exit 0"})
+    assert not re.search(r"^JDK: *$", done.stdout, re.M), done.stdout
 
 
 @needs_bash
@@ -279,10 +322,11 @@ def test_the_one_liners_parse_in_fish(tmp_path):
     subprocess.run(["fish", "--no-execute", str(script)], check=True, timeout=60)
 
 
-def test_ci_installs_on_clean_arch_fedora_and_opensuse_from_fish():
+def test_ci_installs_on_each_clean_family_from_fish():
     wf = _read(os.path.join(".github", "workflows", "desktop.yml"))
     job = wf[wf.index("\n  install-distros:"):]
-    for image in ("archlinux:latest", "fedora:latest", "opensuse/tumbleweed:latest"):
+    for image in ("ubuntu:24.04", "debian:13", "archlinux:latest", "fedora:latest",
+                  "opensuse/tumbleweed:latest"):
         assert "image: %s" % image in job, image
     assert "fail-fast: false" in job
     # On Arch a newer JDK is the default java, as it may be on a desktop.
@@ -292,6 +336,6 @@ def test_ci_installs_on_clean_arch_fedora_and_opensuse_from_fish():
     assert "bash desktop/install.sh --no-run" in job
     assert "fish --no-execute" in job
     for check in ("voice codec: opuslib and libopus load", "parec/pacat not found",
-                  "fish_add_path ~/.local/bin", "jvm/java-21-openjdk",
+                  "fish_add_path ~/.local/bin", "grep -q 'javac 21'",
                   "import desktop_bridge.host"):
         assert check in job, check

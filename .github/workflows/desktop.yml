@@ -148,11 +148,15 @@ jobs:
           # The engine the launcher starts imports cleanly.
           .venv/bin/python -s -c "import desktop_bridge.host"
 
-  # The same script on the other families it installs packages for, each in
-  # a clean container with what a desktop has: sudo, git, and a user whose
+  # The same script on each family it installs packages for, each in a
+  # clean container with what a desktop has: sudo, git, and a user whose
   # login shell is fish, who starts the installer from it, as on CachyOS
-  # (owner, 2026-12-19). On Arch the default java is a newer JDK, as it may
-  # be on an Arch desktop, and the app must still be built with JDK 21.
+  # (owner, 2026-12-19). Clean means clean: the `install` job's runner
+  # already has Rust and Python's development files, and hid that a fresh
+  # Ubuntu lacked libpython3.X.so. On Arch the default java is a newer JDK,
+  # as it may be on an Arch desktop, and the app must still be built with
+  # JDK 21. Fedora no longer packages JDK 21: Temurin 21 is installed first,
+  # as the installer's message says.
   install-distros:
     name: desktop/install.sh on a clean ${{ matrix.name }}, from fish
     runs-on: ubuntu-latest
@@ -162,12 +166,25 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - name: Ubuntu 24.04
+            image: ubuntu:24.04
+            basics: >-
+              echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections &&
+              apt-get update -qq && apt-get install -y -qq sudo git fish procps
+          - name: Debian 13
+            image: debian:13
+            basics: >-
+              echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections &&
+              apt-get update -qq && apt-get install -y -qq sudo git fish procps
           - name: Arch Linux
             image: archlinux:latest
             basics: pacman -Syu --noconfirm --needed sudo git fish jdk-openjdk
           - name: Fedora
             image: fedora:latest
-            basics: dnf install -y sudo git fish procps-ng findutils gawk shadow-utils util-linux
+            basics: >-
+              dnf install -y sudo git fish procps-ng findutils gawk shadow-utils util-linux &&
+              dnf install -y adoptium-temurin-java-repository &&
+              dnf install -y --enablerepo=adoptium-temurin-java-repository temurin-21-jdk
           - name: openSUSE Tumbleweed
             image: opensuse/tumbleweed:latest
             basics: zypper --non-interactive install sudo git fish procps findutils gawk shadow util-linux
@@ -205,8 +222,10 @@ jobs:
           grep -q 'fish_add_path ~/.local/bin' /tmp/install.log
           test -x /home/builder/.local/bin/otrv4plus-desktop
           test -f /home/builder/.local/share/applications/otrv4plus-desktop.desktop
-          # The launcher runs the JDK 21 the app was built with.
-          grep -q 'jvm/java-21-openjdk' /home/builder/.local/bin/otrv4plus-desktop
+          # The launcher runs the JDK 21 the app was built with, named in full.
+          jdk="$(sed -n 's|^exec "\(.*\)/bin/java" .*|\1|p' /home/builder/.local/bin/otrv4plus-desktop)"
+          test -n "$jdk"
+          "$jdk/bin/javac" -version 2>&1 | grep -q 'javac 21'
           ls desktop/build/desktop-lib/*.jar | wc -l
           su - builder -c "cd '$GITHUB_WORKSPACE' && .venv/bin/python -s -c 'import desktop_bridge.host'"
 

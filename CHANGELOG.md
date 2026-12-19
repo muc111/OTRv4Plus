@@ -39,7 +39,9 @@ runs on the push.
 - **Desktop installer: Arch Linux and CachyOS, Fedora, openSUSE, any other
   Linux, and fish (2026-12-19; owner's request: a CachyOS desktop for the
   next group call test, then "try to support all systems but not
-  windows"). On `dev` only; not yet run on a CachyOS machine.**
+  windows"). On `dev` only; not yet run on a CachyOS machine. CI ran the
+  whole install on a clean Arch Linux from a fish login: Arch's Rust
+  1.100, Python 3.14, JDK 27 as the default java, `BUILD OK`.**
   - `desktop/install.sh` stopped at once on anything without apt: "this
     script is for Ubuntu/Debian (apt)".
   - Now it installs the same set with pacman (Arch, CachyOS), dnf (Fedora)
@@ -47,10 +49,20 @@ runs on the push.
     upgrade, and takes Arch's own Rust; with dnf and zypper, i2pd is
     optional, since not every release packages it. On any other
     distribution it installs nothing, checks for what the build needs and
-    names what is missing. The apt step is unchanged.
+    names what is missing.
+  - Every list now has Python's development files: apt `python3-dev`, dnf
+    and zypper `python3-devel` (Arch's `python` has them). The Rust core
+    links `libpython3.X.so` when `Rust/build.sh` runs its tests, and only
+    those packages have it. openSUSE failed without it. On Ubuntu 24.04 it
+    is in `libpython3.12-dev`, which nothing the old list installs pulls in,
+    so a fresh Ubuntu would have failed the same way; CI's Ubuntu runner
+    has it already, which hid this.
   - The app is built and run with JDK 21 even when the default `java` is
     newer: Gradle 8.14 does not run on a JDK newer than 24, which a rolling
-    system may have as its default.
+    system may have as its default. Fedora 45 no longer packages JDK 21, so
+    with dnf the JDK is installed only when none is there, and otherwise
+    the installer stops with the two commands that install Temurin 21 from
+    the Adoptium repository Fedora provides.
   - It is started with `bash` from any shell. When `~/.local/bin` is not on
     PATH it says how to add it: in fish, `fish_add_path ~/.local/bin`.
   - macOS, the BSDs and Linux on ARM are refused before anything is
@@ -61,11 +73,11 @@ runs on the push.
   - The README's "running the same line again updates it" was wrong: on a
     second run `git clone` fails and the line stops. It now says to run
     `install.sh` again.
-  - CI runs the installer in clean Arch Linux, Fedora and openSUSE
-    Tumbleweed containers, started from a fish login, with a newer JDK as
-    Arch's default java (`desktop.yml`, `install-distros`).
-    `tests/test_install_arch.py` runs the steps before the build against
-    stand-in package managers.
+  - CI runs the installer in clean Ubuntu 24.04, Debian 13, Arch Linux,
+    Fedora and openSUSE Tumbleweed containers, started from a fish login,
+    with a newer JDK as Arch's default java (`desktop.yml`,
+    `install-distros`). `tests/test_install_arch.py` runs the steps before
+    the build against stand-in package managers; 17 mutations, all caught.
 - **Documentation checked against the code (2026-12-18; owner's request).**
   No code change.
   - SECURITY.md and docs/SECURITY_INVARIANTS.md named the voice ML-KEM key
