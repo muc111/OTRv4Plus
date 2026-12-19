@@ -489,6 +489,11 @@ def test_ci_installs_on_each_clean_family_from_fish():
     # Steps in a container run with sh, which on Debian and Ubuntu is dash:
     # no pipefail (the first clean Ubuntu run failed on that, 2026-12-19).
     assert "defaults:\n      run:\n        shell: bash" in job
+    # But the first step runs with sh: Void's image has no bash until that
+    # step installs it (CI, 2026-12-19).
+    basics = job[job.index("- name: A desktop's basics"):job.index("- uses: actions/checkout")]
+    assert "shell: sh" in basics
+    assert "xbps-install -y bash " in job
     # On Arch a newer JDK is the default java, as it may be on a desktop.
     assert "jdk-openjdk" in job and "archlinux-java get" in job
     # Fedora's JDK 21 and i2pd come from the installer itself, not the job.

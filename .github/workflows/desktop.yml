@@ -207,9 +207,12 @@ jobs:
             image: ghcr.io/void-linux/void-glibc-full:latest
             basics: >-
               xbps-install -Syu xbps && xbps-install -Syu &&
-              xbps-install -y sudo git fish-shell procps-ng shadow util-linux libstdc++
+              xbps-install -y bash sudo git fish-shell procps-ng shadow util-linux libstdc++
     steps:
+      # With sh: Void's container image has no bash until this installs it
+      # (a Void desktop has it, from its base system).
       - name: A desktop's basics, and a user with sudo whose shell is fish
+        shell: sh
         run: |
           set -eu
           ${{ matrix.basics }}
