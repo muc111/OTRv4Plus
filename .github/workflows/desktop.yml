@@ -162,6 +162,11 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ${{ matrix.image }}
+    # In a container a step runs with sh, and Debian's and Ubuntu's sh (dash)
+    # has no `set -o pipefail`.
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
