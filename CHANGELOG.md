@@ -36,6 +36,39 @@ three lockfiles that name the core. Ruff clean. Not run here: Clippy,
 the MLS crate's own tests, `cargo audit` and the app builds, which CI
 runs on the push.
 
+- **Desktop installer: it installs everything itself, the I2P router
+  included (2026-12-19; owner's request: "auto detect and install on
+  correct system whatsoever is needed all dependcies etc even i2pd if
+  desktop hasn't got it yet"). On `dev` only.**
+  - It works out the system from `/etc/os-release` (and the package
+    manager it finds), then installs in three steps: the packages the build
+    and the app need; a JDK 21 if there is none; and i2pd if no I2P router
+    is running, which it then starts, and at every boot (systemd or
+    runit). All the sudo (or doas) questions come before the build.
+  - A router already running is left alone: an i2pd or Java I2P process, or
+    anything on 127.0.0.1:7656, the SAM bridge the app uses. A masked
+    `i2pd.service` is never started: a server's host runs its own router
+    and keeps the stock one masked (owner, 2026-10-20). Before, the
+    installer only printed `sudo systemctl enable --now i2pd`.
+  - Fedora 45 packages neither JDK 21 nor i2pd. The installer now gets both
+    itself: Temurin 21 from the Adoptium repository that Fedora provides,
+    enabled so that Temurin updates with the system, and i2pd from i2pd's
+    own COPR repository, `supervillain/i2pd`, the one i2pd's install guide
+    names for Fedora.
+  - Void Linux (xbps) joins apt, pacman, dnf and zypper. Ubuntu and Debian
+    also get `libnotify-bin` (`notify-send`), which not every desktop has.
+  - It stops early, and says why, where it cannot install: musl systems
+    (Alpine), and image-based ones (Fedora Silverblue, Kinoite and Bazzite,
+    SteamOS, openSUSE Aeon), which it sends to a distrobox container.
+    Mageia, OpenMandriva and PCLinuxOS, which have dnf or apt-get with other
+    package names, are not taken for Fedora or Debian. On Gentoo it gives
+    the `emerge` line.
+  - CI: a clean Void Linux container joins the others. Fedora's job no
+    longer installs Temurin first: the installer must. Every container
+    checks that i2pd was installed. The runner job masks i2pd before it
+    starts, so that GitHub's machine never runs an I2P router, and checks
+    that the installer then leaves it stopped. Tests: 26 mutations of the
+    installer, all caught.
 - **Desktop installer: Arch Linux and CachyOS, Fedora, openSUSE, any other
   Linux, and fish (2026-12-19; owner's request: a CachyOS desktop for the
   next group call test, then "try to support all systems but not
@@ -60,9 +93,10 @@ runs on the push.
   - The app is built and run with JDK 21 even when the default `java` is
     newer: Gradle 8.14 does not run on a JDK newer than 24, which a rolling
     system may have as its default. Fedora 45 no longer packages JDK 21, so
-    with dnf the JDK is installed only when none is there, and otherwise
-    the installer stops with the two commands that install Temurin 21 from
-    the Adoptium repository Fedora provides.
+    with dnf the JDK was installed only when none was there, and otherwise
+    the installer stopped with the two commands that install Temurin 21
+    from the Adoptium repository Fedora provides (the entry above: it now
+    installs Temurin itself).
   - It is started with `bash` from any shell. When `~/.local/bin` is not on
     PATH it says how to add it: in fish, `fish_add_path ~/.local/bin`.
   - macOS, the BSDs and Linux on ARM are refused before anything is

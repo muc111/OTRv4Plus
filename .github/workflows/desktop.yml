@@ -135,8 +135,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The installer starts i2pd when no router is running, unless
+      # i2pd.service is masked, as on a server's host. Masked here, so that
+      # GitHub's machine never joins the I2P network, and that path is run.
+      - name: No I2P router on GitHub's machines
+        run: sudo systemctl mask i2pd
+
       - name: Run the installer (no GUI start)
-        run: bash desktop/install.sh --no-run
+        run: |
+          set -o pipefail
+          bash desktop/install.sh --no-run 2>&1 | tee /tmp/install.log
 
       - name: The launcher and the app are in place
         run: |
@@ -147,6 +155,10 @@ jobs:
           ls desktop/build/desktop-lib/*.jar | wc -l
           # The engine the launcher starts imports cleanly.
           .venv/bin/python -s -c "import desktop_bridge.host"
+          # i2pd was installed and, being masked, left stopped, with a note.
+          command -v i2pd || test -x /usr/sbin/i2pd
+          grep -q 'i2pd.service is masked here' /tmp/install.log
+          if systemctl is-active --quiet i2pd; then exit 1; fi
 
   # The same script on each family it installs packages for, each in a
   # clean container with what a desktop has: sudo, git, and a user whose
@@ -155,8 +167,9 @@ jobs:
   # already has Rust and Python's development files, and hid that a fresh
   # Ubuntu lacked libpython3.X.so. On Arch the default java is a newer JDK,
   # as it may be on an Arch desktop, and the app must still be built with
-  # JDK 21. Fedora no longer packages JDK 21: Temurin 21 is installed first,
-  # as the installer's message says.
+  # JDK 21. Fedora 45 packages neither JDK 21 nor i2pd: the installer must
+  # get both itself (Temurin 21, i2pd's COPR). No container runs an init
+  # system, so i2pd is installed there but not started.
   install-distros:
     name: desktop/install.sh on a clean ${{ matrix.name }}, from fish
     runs-on: ubuntu-latest
@@ -186,13 +199,15 @@ jobs:
             basics: pacman -Syu --noconfirm --needed sudo git fish jdk-openjdk
           - name: Fedora
             image: fedora:latest
-            basics: >-
-              dnf install -y sudo git fish procps-ng findutils gawk shadow-utils util-linux &&
-              dnf install -y adoptium-temurin-java-repository &&
-              dnf install -y --enablerepo=adoptium-temurin-java-repository temurin-21-jdk
+            basics: dnf install -y sudo git fish procps-ng findutils gawk shadow-utils util-linux
           - name: openSUSE Tumbleweed
             image: opensuse/tumbleweed:latest
             basics: zypper --non-interactive install sudo git fish procps findutils gawk shadow util-linux
+          - name: Void Linux
+            image: ghcr.io/void-linux/void-glibc-full:latest
+            basics: >-
+              xbps-install -Syu xbps && xbps-install -Syu &&
+              xbps-install -y sudo git fish-shell procps-ng shadow util-linux libstdc++
     steps:
       - name: A desktop's basics, and a user with sudo whose shell is fish
         run: |
@@ -208,7 +223,7 @@ jobs:
         run: |
           set -eu
           grep -h '^sudo .* git && git clone ' README.md desktop/README.md > /tmp/lines.fish
-          test "$(wc -l < /tmp/lines.fish)" -ge 8
+          test "$(wc -l < /tmp/lines.fish)" -ge 10
           fish --no-execute /tmp/lines.fish
 
       - name: Run the installer from a fish login (no GUI start)
@@ -230,9 +245,12 @@ jobs:
           # The launcher runs the JDK 21 the app was built with, named in full.
           jdk="$(sed -n 's|^exec "\(.*\)/bin/java" .*|\1|p' /home/builder/.local/bin/otrv4plus-desktop)"
           test -n "$jdk"
-          "$jdk/bin/javac" -version 2>&1 | grep -q 'javac 21'
+          "$jdk/bin/javac" -version > /tmp/javac.txt 2>&1
+          grep -q 'javac 21' /tmp/javac.txt
           ls desktop/build/desktop-lib/*.jar | wc -l
           su - builder -c "cd '$GITHUB_WORKSPACE' && .venv/bin/python -s -c 'import desktop_bridge.host'"
+          # The I2P router was installed (Fedora: from i2pd's COPR).
+          command -v i2pd
 
       - name: On Arch, the newer JDK stayed the default java
         if: matrix.image == 'archlinux:latest'

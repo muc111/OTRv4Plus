@@ -116,13 +116,14 @@ disk.
 
 ## Install on Linux
 
-On Linux (x86_64), from one line. The installer installs what is missing
-on Ubuntu 24.04+ and Debian 13+ (apt), Arch Linux and CachyOS (pacman),
-Fedora (dnf) and openSUSE (zypper), and on systems built on them. On any
-other distribution it uses what is already installed, and names what is
-missing. Everything is built from source on your machine; nothing prebuilt
-is downloaded except the toolchains. The lines work in bash and in fish
-(CachyOS's shell):
+On Linux (x86_64), from one line. The installer finds out which system it is
+on and installs everything the app needs, the I2P router (i2pd) included,
+then starts the router if none is running. It knows Ubuntu 24.04+ and
+Debian 13+ (apt), Arch Linux and CachyOS (pacman), Fedora (dnf), openSUSE
+(zypper) and Void Linux (xbps), and the systems built on them. Anywhere
+else it checks what is installed and names what is missing. Everything is
+built from source on your machine; nothing prebuilt is downloaded except
+the toolchains. The lines work in bash and in fish (CachyOS's shell):
 
 ```bash
 # Ubuntu / Debian. dev (newest; matches the current Android test APK):
@@ -138,18 +139,24 @@ sudo dnf install -y git && git clone -b main https://github.com/muc111/OTRv4Plus
 # openSUSE:
 sudo zypper install -y git && git clone -b dev https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
 sudo zypper install -y git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+# Void Linux:
+sudo xbps-install -Sy git && git clone -b dev https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
+sudo xbps-install -Sy git && git clone -b main https://github.com/muc111/OTRv4Plus.git ~/OTRv4Plus && bash ~/OTRv4Plus/desktop/install.sh
 ```
 
 Pick one line: the first of each pair clones `dev`, the second `main`.
 Any other Linux: install git, then run the `git clone … && bash …` part.
 
-Not yet: macOS, and Linux on ARM (aarch64) or another processor. The app's
-graphics library (Skia) is native code, and the build accepts only the
-jars listed in `gradle/verification-metadata.xml`, which lists Skia for
-Linux x86_64 only. On macOS the app also lacks a sound path (its calls use
-PulseAudio's `parec`/`pacat`) and notifications (`notify-send`). The
-installer says so and stops before it installs anything. Windows is not a
-target.
+Not yet: macOS, Linux on ARM (aarch64) or another processor, and Linux with
+musl (Alpine). The app's graphics library (Skia) is native code built for
+glibc, and the build accepts only the jars listed in
+`gradle/verification-metadata.xml`, which lists Skia for Linux x86_64 only.
+On macOS the app also lacks a sound path (its calls use PulseAudio's
+`parec`/`pacat`) and notifications (`notify-send`). Systems whose own
+packages are not installed one at a time (Fedora Silverblue, Kinoite and
+Bazzite, SteamOS, openSUSE Aeon) are sent to a distrobox container. In each
+case the installer says why and stops before it installs anything. Windows
+is not a target.
 
 Both ends of a conversation need the same protocol: v3 since rc.214
 (2026-11-29), and a clone from before that is refused by current builds. Already have the clone? `bash ~/OTRv4Plus/desktop/install.sh`.
@@ -158,52 +165,62 @@ settings in `~/.otrv4plus` stay. Switch branch with
 `git fetch origin dev && git checkout dev` (or `git checkout main`), then run it again.
 `--no-run` installs without starting the app.
 
-[`install.sh`](install.sh) is short; read it first if you like. It:
+[`install.sh`](install.sh) says in its first lines what it changes; read it first if
+you like. It asks for sudo (or doas) at the start, before the build, so it
+can be left running after that. It:
 
-1. installs the packages it needs (asks for sudo):
+1. installs the packages it needs:
    * apt: `git python3 python3-venv python3-dev build-essential curl
-     libopus0 pulseaudio-utils openjdk-21-jdk i2pd`;
-   * pacman: `git python base-devel curl opus libpulse jdk21-openjdk i2pd
-     libnotify`, and `rust` if `cargo` is missing. It never runs
-     `pacman -Sy` (a partial upgrade): if pacman cannot download a
-     package, update the system with `sudo pacman -Syu` and run it again;
+     libopus0 pulseaudio-utils libnotify-bin`;
+   * pacman: `git python base-devel curl opus libpulse libnotify`, and
+     `rust` if `cargo` is missing. It never runs `pacman -Sy` (a partial
+     upgrade): if pacman cannot download a package, update the system with
+     `sudo pacman -Syu` and run it again;
    * dnf: `git python3 python3-devel gcc opus pulseaudio-utils libnotify`,
      and `curl` if it is missing;
    * zypper: `git python3 python3-devel gcc libopus0 pulseaudio-utils
      libnotify-tools`, and `curl` if it is missing;
-   * with dnf and zypper, then `java-21-openjdk-devel` if no JDK 21 is
-     installed, and `i2pd` on its own. A release that does not package
-     i2pd still gets the app, and needs an I2P router of your choice;
-   * any other package manager: nothing. It checks for git, Python and its
-     development files, a C compiler, curl (or Rust) and JDK 21, and names
-     any that are missing. Calls also need libopus and `parec`/`pacat`;
-     `Rust/build.sh` says when they are missing;
+   * xbps: `git python3 python3-devel base-devel curl opus
+     pulseaudio-utils libnotify`;
+   * anywhere else: nothing. It checks for git, Python and its development
+     files, a C compiler, curl (or Rust) and JDK 21, and names any that are
+     missing (on Gentoo, with the `emerge` line). Calls also need libopus
+     and `parec`/`pacat`; `Rust/build.sh` says when they are missing.
 
    Python's development files (`python3-dev`, `python3-devel`) are there
    for `libpython3.X.so`, which the Rust core links when `Rust/build.sh`
-   runs its tests; Arch's `python` has it.
-
-   **Fedora:** recent releases no longer package JDK 21, and Fedora's newer
-   JDK cannot run the build. The installer then stops and says to install
-   Temurin 21 from the Adoptium repository that Fedora provides:
+   runs its tests; Arch's `python` has it;
+2. installs a JDK 21 if there is none: `openjdk-21-jdk`, `jdk21-openjdk`,
+   `java-21-openjdk-devel` or `openjdk21`. Recent Fedora releases no longer
+   package JDK 21, and Fedora's newer JDK cannot run the build. There it
+   installs Temurin 21 from the Adoptium repository that Fedora provides,
+   and enables that repository so that Temurin updates with the system:
 
    ```bash
    sudo dnf install -y adoptium-temurin-java-repository
-   sudo dnf install -y --enablerepo=adoptium-temurin-java-repository temurin-21-jdk
+   sudo dnf config-manager setopt adoptium-temurin-java-repository.enabled=1
+   sudo dnf install -y temurin-21-jdk
    ```
-
-   Then run it again. To keep Temurin updated, upgrade with that
-   repository included: `sudo dnf upgrade --enablerepo=adoptium-temurin-java-repository`;
-2. installs Rust with rustup if `cargo` is missing (Debian's and Ubuntu's
+3. installs i2pd, the I2P router, if no router is running, and starts it,
+   at every boot too (systemd or runit). "Running" means an i2pd or Java
+   I2P process, or anything on 127.0.0.1:7656, the SAM bridge the app
+   uses. Fedora no longer packages i2pd: there it comes from i2pd's own
+   COPR repository, the one i2pd's install guide names for Fedora
+   (`sudo dnf copr enable supervillain/i2pd`). A masked `i2pd.service` is
+   never started: a machine that hosts the server runs its own router and
+   keeps the stock one masked. To keep i2pd off for good, mask it:
+   `sudo systemctl mask i2pd`. The first time, i2pd takes a few minutes to
+   join the I2P network;
+4. installs Rust with rustup if `cargo` is missing (Debian's and Ubuntu's
    `rustc` is too old; with pacman, Arch's own `rust` instead). A rustup
    with no toolchain chosen gets `rustup default stable`;
-3. runs `Rust/build.sh`: the Rust core and the engine's `.venv`, ending with
+5. runs `Rust/build.sh`: the Rust core and the engine's `.venv`, ending with
    `BUILD OK`;
-4. builds the app with the Gradle wrapper (`desktopLib`) on JDK 21, even
+6. builds the app with the Gradle wrapper (`desktopLib`) on JDK 21, even
    when the default `java` is newer (Gradle 8.14 does not run on a JDK
    newer than 24); every jar is checked against
    `gradle/verification-metadata.xml`;
-5. adds `~/.local/bin/otrv4plus-desktop` and an "OTRv4+" menu entry, then
+7. adds `~/.local/bin/otrv4plus-desktop` and an "OTRv4+" menu entry, then
    starts the app.
 
 The menu entry works at once. Typing `otrv4plus-desktop` works once
@@ -211,11 +228,11 @@ The menu entry works at once. Typing `otrv4plus-desktop` works once
 fish you run `fish_add_path ~/.local/bin` once. The installer says which,
 when it is missing.
 
-For I2P the router must be running: `sudo systemctl enable --now i2pd`.
 CI runs the same script on GitHub's Ubuntu 24.04 runner (`desktop.yml`,
-`install`), and in clean Ubuntu 24.04, Debian 13, Arch Linux, Fedora and
-openSUSE Tumbleweed containers, started from fish; on Arch a newer JDK is
-the default java (`install-distros`).
+`install`; with i2pd masked, so that GitHub's machine never runs a router),
+and in clean Ubuntu 24.04, Debian 13, Arch Linux, Fedora, openSUSE
+Tumbleweed and Void Linux containers, started from fish; on Arch a newer
+JDK is the default java (`install-distros`).
 
 ## Sending a diagnostic report
 
