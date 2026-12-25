@@ -36,6 +36,29 @@ three lockfiles that name the core. Ruff clean. Not run here: Clippy,
 the MLS crate's own tests, `cargo audit` and the app builds, which CI
 runs on the push.
 
+- **Terminal clients: a fresh Termux and a fresh Ubuntu, as the README
+  says (2026-12-25; owner: "we also install on android termux"). On `dev`
+  only. CI built both from the README's own lines.**
+  - No job ran `build.sh`'s Termux path, and the README's steps no longer
+    worked on a new install. On a fresh Termux, pip finds no Android wheel
+    of pycares, slixmpp's DNS library, and its build needs CMake. On a
+    fresh Ubuntu, the Rust tests link `libpython3.X.so`, which only
+    `python3-dev` has. A system that already had these installed would not
+    show either. The Termux line now has `cmake` and the Ubuntu line
+    `python3-dev`, in the README, TECHNICAL, DEVELOPMENT and the
+    stress-test guide.
+  - Any other Linux: the terminal-client steps say to run
+    `desktop/install.sh --no-run` after the clone, which installs everything
+    and runs `build.sh`.
+  - CI: `terminal.yml` reads the README's Termux and Ubuntu commands and
+    runs them as written, on a clean Termux (`termux/termux-docker`,
+    x86_64) and a clean Ubuntu 24.04, then `build.sh` to `BUILD OK`, then
+    starts both clients. Its first Termux run failed on pycares as above,
+    and passed with `cmake`: Python 3.14, Rust 1.100, maturin compiled on
+    the device, Android API level 24, 25 min. Ubuntu passed.
+  - DEVELOPMENT.md's build step was the old `cargo build` and
+    `cp ../otrv4_core.so` recipe, which `build.sh` removes as a shadowing
+    copy; it now points to `build.sh`.
 - **Desktop installer: it installs everything itself, the I2P router
   included (2026-12-19; owner's request: "auto detect and install on
   correct system whatsoever is needed all dependcies etc even i2pd if
