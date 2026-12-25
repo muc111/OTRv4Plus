@@ -93,7 +93,10 @@ jobs:
   tests:
     name: The suite that asserts the protocol rules
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The job takes 20-27 minutes, pytest 16-25 of them (December 2026). At
+    # 30, a slow runner stopped it after a passing pytest, in the release
+    # wheel's build (b7eb9aa, 2026-12-25), and GitHub called it cancelled.
+    timeout-minutes: 45
 
     steps:
       # FULL HISTORY, and not as a precaution. `actions/checkout` defaults to
