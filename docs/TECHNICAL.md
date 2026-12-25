@@ -575,10 +575,14 @@ For someone who wants to try it in about ten minutes on Termux (Android, aarch64
 # Termux
 pkg install python rust openssl clang git
 # Ubuntu 24.04+ / Debian 13+ (Rust from rustup: the distribution's rustc is
-# older than the core's minimum, 1.91)
-sudo apt install git python3 python3-venv build-essential curl libopus0 pulseaudio-utils
+# older than the core's minimum, 1.91). python3-dev has libpython3.X.so,
+# which build.sh's Rust tests link.
+sudo apt install git python3 python3-venv python3-dev build-essential curl libopus0 pulseaudio-utils
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 . "$HOME/.cargo/env"     # Rust on this terminal's PATH (build.sh also finds ~/.cargo/bin)
+# Any other Linux (Arch, CachyOS, Fedora, openSUSE, Void and the rest): after
+# the clone in step 2, `bash desktop/install.sh --no-run` installs all of it,
+# the I2P router included, and runs build.sh (it builds the desktop app too).
 ```
 
 No `pip install` step: `Rust/build.sh` creates the project virtualenv `.venv`

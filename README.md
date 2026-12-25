@@ -166,10 +166,12 @@ On **Termux**: `pkg install python rust openssl clang git`
 On **Ubuntu 24.04+ / Debian 13+**, get Rust from rustup, because the distribution's rustc is too old:
 
 ```bash
-sudo apt install git python3 python3-venv build-essential curl libopus0 pulseaudio-utils
+sudo apt install git python3 python3-venv python3-dev build-essential curl libopus0 pulseaudio-utils
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 . "$HOME/.cargo/env"     # puts Rust on this terminal's PATH (new terminals have it)
 ```
+
+On **any other Linux** (Arch, CachyOS, Fedora, openSUSE, Void and the rest): clone as in step 2, then in `OTRv4Plus` run `bash desktop/install.sh --no-run` instead of `build.sh`. It installs what's needed, the I2P router included, and runs `build.sh` for you (it builds the desktop app too).
 
 Don't `pip install` anything: `build.sh` uses the project's own `.venv`. For calls on Termux, also run `pkg install libopus termux-api`.
 
@@ -186,7 +188,7 @@ It ends with `BUILD OK`. On Termux, keep the app open while it runs ([details](d
 
 **3. Update later:** `git pull`, then `cd Rust && bash build.sh` again. Keys and settings live in `~/.otrv4plus` and survive updates.
 
-**4. Networks.** For I2P you need a router with SAM on port 7656: the I2P app with "Use SAM bridge" turned on, or `sudo apt install i2pd`. For Tor, Orbot or `tor` with SOCKS on 9050.
+**4. Networks.** For I2P you need a router with SAM on port 7656: the I2P app with "Use SAM bridge" turned on, or i2pd (`sudo apt install i2pd`; `desktop/install.sh` installs and starts it on the systems it knows). For Tor, Orbot or `tor` with SOCKS on 9050.
 
 **5. Run it.**
 
