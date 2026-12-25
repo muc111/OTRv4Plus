@@ -50,14 +50,14 @@ jobs:
     name: Compose desktop build, flow test and screens
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "21"
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
           gradle-version: "8.14.3"
@@ -82,7 +82,7 @@ jobs:
 
       - name: Dependency checksums
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-verification-metadata
           path: desktop/gradle/verification-metadata.xml
@@ -90,7 +90,7 @@ jobs:
 
       - name: Screens
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-screens
           path: desktop/build/screens/*.png
@@ -122,7 +122,7 @@ jobs:
 
       - name: Test report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: desktop-test-report
           path: desktop/build/reports/tests/
@@ -133,7 +133,7 @@ jobs:
     name: desktop/install.sh on a clean Ubuntu 24.04
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The installer starts i2pd when no router is running, unless
       # i2pd.service is masked, as on a server's host. Masked here, so that
@@ -220,7 +220,7 @@ jobs:
           echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
           chmod 440 /etc/sudoers.d/builder
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: The README's one-line installs parse in fish
         run: |
