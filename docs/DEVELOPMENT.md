@@ -139,31 +139,38 @@ constraint comes from the Python application layer, not the wheel.
 
 ### Prerequisites
 
-On Termux (Android):
+On Termux (Android), as the README says (CI runs that line on a clean
+Termux: `.github/workflows/terminal.yml`):
 
 ```bash
-pkg install python rust clang git
+pkg install python rust openssl clang git cmake
 ```
 
-On Debian/Ubuntu, only the Rust toolchain is required. The Rust core uses no
-system libraries and needs no `-dev` packages:
+`cmake` because there is no Android wheel of pycares, slixmpp's DNS library:
+pip builds it, and its build needs CMake.
+
+On Debian/Ubuntu, the README's line, also run by CI on a clean Ubuntu. It has
+a C compiler (`build-essential`: rustc links through it) and Python's
+development files (`python3-dev`: the Rust tests link `libpython3.X.so`), and
+takes Rust from rustup, since the distribution's is older than the core needs:
 
 ```bash
-sudo apt install build-essential   # only if building the Rust toolchain itself
+sudo apt install git python3 python3-venv python3-dev build-essential curl libopus0 pulseaudio-utils
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 ```
 
 Rust 1.91 or newer is required (`rust-version` in `Rust/Cargo.toml`; openmls
 0.9 needs it). On Termux, check with `rustc --version` and `pkg upgrade rust`
 if needed.
 
-### Rust core (the only build step)
+### Rust core
 
-```bash
-cd Rust
-cargo build --release --no-default-features --features pq-rust
-cp target/release/libotrv4_core.so ../otrv4_core.so
-cd ..
-```
+`bash Rust/build.sh` is the build: it compiles the core with maturin into the
+project's `.venv`, runs the Rust tests and Clippy, and ends with `BUILD OK`
+(TECHNICAL, "build.sh in detail"). The old `cargo build` and
+`cp ../otrv4_core.so` recipe is gone: such a copy at the repository root
+shadows the module in `.venv`, and build.sh removes it. The test build the
+Python suite needs is below.
 
 The post-quantum primitives are the pure-Rust `ml-kem` / `ml-dsa` crates,
 which have no platform-specific assembly. (The former `pqcrypto-mlkem` /
@@ -176,13 +183,14 @@ to dodge a `SIGILL` from their AVX2/NEON paths; that concern is gone.)
 
 ```bash
 cd Rust
-cargo test --release --no-default-features --features pq-rust
+cargo test --release              # the core; build.sh runs this too
+(cd mls && cargo test --release)  # the MLS group crate
 # The pass count for each release is recorded in CHANGELOG.md; a
 # figure pinned here rots every time a test is added, and a stale one
 # reads as a failure. What matters is: 0 failed.
 ```
 
-Expected: **65 tests pass, 0 failures.** The suite includes:
+Expected: **0 failures.** The suite includes:
 
 - RFC 8032 Ed448 known-answer vectors (`test_vectors.rs`)
 - RFC 7748 X448 known-answer vector (`key_handles.rs`) — ratchet desync guard

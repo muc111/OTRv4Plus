@@ -572,8 +572,9 @@ For someone who wants to try it in about ten minutes on Termux (Android, aarch64
 ### 1. Install dependencies
 
 ```bash
-# Termux
-pkg install python rust openssl clang git
+# Termux (cmake: there is no Android wheel of pycares, slixmpp's DNS library,
+# so pip builds it, and its build needs CMake)
+pkg install python rust openssl clang git cmake
 # Ubuntu 24.04+ / Debian 13+ (Rust from rustup: the distribution's rustc is
 # older than the core's minimum, 1.91). python3-dev has libpython3.X.so,
 # which build.sh's Rust tests link.

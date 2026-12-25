@@ -161,7 +161,7 @@ sudo apt install -y git && git clone -b main https://github.com/muc111/OTRv4Plus
 
 **1. Install the tools.** You need Python 3.12 or newer.
 
-On **Termux**: `pkg install python rust openssl clang git`
+On **Termux**: `pkg install python rust openssl clang git cmake`
 
 On **Ubuntu 24.04+ / Debian 13+**, get Rust from rustup, because the distribution's rustc is too old:
 

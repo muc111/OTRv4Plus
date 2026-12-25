@@ -75,6 +75,29 @@ def test_the_ubuntu_job_runs_the_readmes_ubuntu_commands(tmp_path):
     assert any(ln.startswith('. "$HOME/.cargo/env"') for ln in lines)
 
 
+def _lines(rel, prefix):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+        return [ln.strip() for ln in fh if ln.strip().startswith(prefix)]
+
+
+def test_every_copy_of_the_install_lines_is_the_one_ci_runs():
+    """The README's lines are the ones CI runs; TECHNICAL, DEVELOPMENT and the
+    stress-test guide repeat them. A fresh Termux needs cmake: there is no
+    Android wheel of pycares, slixmpp's DNS library, and its build needs
+    CMake (CI, 2026-12-25). A fresh Ubuntu needs python3-dev."""
+    termux = [ln.split("`")[1] for ln in _lines("README.md", "On **Termux**: `")]
+    apt = _lines("README.md", "sudo apt install git python3")
+    assert len(termux) == 1 and len(apt) == 1
+    assert "cmake" in termux[0].split() and "python3-dev" in apt[0].split()
+    for rel in ("docs/TECHNICAL.md", "docs/DEVELOPMENT.md"):
+        assert _lines(rel, "sudo apt install git python3") == apt, rel
+    for rel in ("docs/TECHNICAL.md", "docs/DEVELOPMENT.md", "docs/STRESS_TEST.md"):
+        copies = _lines(rel, "pkg install python")
+        assert copies, rel
+        for ln in copies:
+            assert set(termux[0].split()) <= set(ln.split()), (rel, ln)
+
+
 def test_both_jobs_build_and_start_both_clients():
     text = pathlib.Path(WORKFLOW).read_text(encoding="utf-8")
     assert "termux/termux-docker:x86_64" in text     # `latest` is 32-bit i686
