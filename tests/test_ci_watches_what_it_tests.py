@@ -34,6 +34,15 @@ def test_python_has_no_path_filter():
     assert "paths:" not in on
 
 
+def test_the_terminal_clients_build_when_what_they_build_changes():
+    """terminal.yml installs the terminal clients as the README says, on a
+    clean Termux and a clean Ubuntu (2026-12-25)."""
+    watched = _paths("terminal.yml")
+    for dep in ("Rust/**", "client/**", "otrv4+.py", "otrv4plus_xmpp.py", "README.md",
+                ".github/workflows/terminal.yml"):
+        assert dep in watched, "terminal.yml does not run when %s changes" % dep
+
+
 def test_the_research_evidence_runs_when_the_prototype_changes():
     watched = _paths("research.yml")
     for dep in ("research/epochal-mldsa/**", ".github/workflows/research.yml"):

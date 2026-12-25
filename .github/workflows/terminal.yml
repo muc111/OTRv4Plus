@@ -1,0 +1,138 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+#
+# The terminal clients, installed as the README's "Termux, Ubuntu and other
+# Linux" section says, on a clean system. Its commands are read from
+# README.md and run as written; then Rust/build.sh, which must end with
+# BUILD OK; then both clients must start (--help).
+#
+#   termux: a clean Termux, the termux/termux-docker image (x86_64). Nothing
+#           else in CI runs build.sh's Termux path: Termux's own Python and
+#           Rust, maturin compiled on the device, the Android wheel tag.
+#   ubuntu: a clean Ubuntu 24.04 container. The README's apt line had no
+#           python3-dev, which build.sh's Rust tests need, and the runner
+#           image every other job used already had it (2026-12-25).
+#
+# Owner, 2026-12-25: "we also install on android termux". Nothing here
+# builds the APK.
+name: Terminal clients
+
+on:
+  push:
+    paths:
+      - "Rust/**"
+      - "client/**"
+      - "otrv4+.py"
+      - "otrv4plus_xmpp.py"
+      - "README.md"
+      - ".github/workflows/terminal.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes an older run pointless: on claude/**
+# branches it is cancelled. Never on main or dev; there a newer run waits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
+
+jobs:
+  termux:
+    name: Termux (clean, x86_64), as the README says
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: The README's Termux commands
+        run: |
+          set -euo pipefail
+          tools="$(sed -n 's/^On \*\*Termux\*\*: `\(pkg install [^`]*\)`$/\1/p' README.md)"
+          calls="$(grep -o 'For calls on Termux, also run `pkg install [^`]*`' README.md \
+                   | sed 's/.*`\(pkg install [^`]*\)`$/\1/')"
+          test -n "$tools" && test -n "$calls"
+          mkdir -p "$RUNNER_TEMP/ci"
+          printf '%s\n%s\n' "$tools" "$calls" > "$RUNNER_TEMP/ci/readme-termux.sh"
+          cat "$RUNNER_TEMP/ci/readme-termux.sh"
+
+      - name: Install and build in a clean Termux
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/ci/build.sh" <<'EOF'
+          set -eu
+          # Termux's own environment, as the app sets it: build.sh goes by $PREFIX.
+          export PREFIX=/data/data/com.termux/files/usr
+          export HOME=/data/data/com.termux/files/home TMPDIR=/data/data/com.termux/files/usr/tmp
+          export PATH="$PREFIX/bin:$PATH"
+          # A person answers yes to pkg; here apt does.
+          printf '%s\n' 'APT::Get::Assume-Yes "true";' \
+              'Dpkg::Options { "--force-confdef"; "--force-confold"; };' \
+              > "$PREFIX/etc/apt/apt.conf.d/90-ci"
+          pkg upgrade
+          . /ci/readme-termux.sh
+          cp -r /src "$HOME/OTRv4Plus"
+          cd "$HOME/OTRv4Plus/Rust"
+          bash build.sh
+          cd ..
+          PYTHONMALLOC=malloc .venv/bin/python otrv4plus_xmpp.py --help > /dev/null
+          PYTHONMALLOC=malloc .venv/bin/python otrv4+.py --help > /dev/null
+          echo "both clients start"
+          EOF
+          docker run --rm --security-opt seccomp=unconfined \
+              -v "$PWD:/src:ro" -v "$RUNNER_TEMP/ci:/ci:ro" \
+              termux/termux-docker:x86_64 bash /ci/build.sh 2>&1 | tee termux.log
+          grep -q 'BUILD OK' termux.log
+          grep -q 'both clients start' termux.log
+
+  ubuntu:
+    name: Ubuntu 24.04 (clean), as the README says
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container:
+      image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: A user with sudo, as on a desktop
+        shell: sh
+        run: |
+          set -eu
+          echo 'debconf debconf/frontend select Noninteractive' | debconf-set-selections
+          apt-get update -qq && apt-get install -y -qq sudo git
+          # A person answers yes to apt; here apt does.
+          echo 'APT::Get::Assume-Yes "true";' > /etc/apt/apt.conf.d/90-ci
+          useradd -m -s /bin/bash builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
+
+      - uses: actions/checkout@v4
+
+      - name: The README's Ubuntu commands
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ci"
+          awk '/^On \*\*Ubuntu 24\.04\+ \/ Debian 13\+\*\*/ { f = 1; next }
+               f && /^```bash$/ { c = 1; next }
+               c && /^```$/ { exit }
+               c' README.md > "$RUNNER_TEMP/ci/readme-ubuntu.sh"
+          grep -q '^sudo apt install ' "$RUNNER_TEMP/ci/readme-ubuntu.sh"
+          cat "$RUNNER_TEMP/ci/readme-ubuntu.sh"
+
+      - name: Install and build as a user
+        run: |
+          set -euo pipefail
+          cp -r "$GITHUB_WORKSPACE" /home/builder/OTRv4Plus
+          cp "$RUNNER_TEMP/ci/readme-ubuntu.sh" /home/builder/readme-ubuntu.sh
+          chown -R builder: /home/builder/OTRv4Plus /home/builder/readme-ubuntu.sh
+          su - builder -c 'set -e
+              . ~/readme-ubuntu.sh
+              cd ~/OTRv4Plus/Rust
+              bash build.sh
+              cd ..
+              PYTHONMALLOC=malloc .venv/bin/python otrv4plus_xmpp.py --help > /dev/null
+              PYTHONMALLOC=malloc .venv/bin/python otrv4+.py --help > /dev/null
+              echo "both clients start"' 2>&1 | tee /tmp/ubuntu.log
+          grep -q 'BUILD OK' /tmp/ubuntu.log
+          grep -q 'both clients start' /tmp/ubuntu.log
