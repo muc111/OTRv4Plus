@@ -5,8 +5,9 @@
 #     cd ~/OTRv4Plus/Rust
 #     bash build.sh
 #
-# Prerequisites: Python 3.12+, Rust and a C compiler.
-#     Termux: pkg install python rust clang
+# Prerequisites: Python 3.12+ with its development files, Rust and a C
+# compiler; the README lists each system's packages.
+#     Termux: pkg install python rust openssl clang git cmake
 # They are checked first, before anything is built. Everything else is set up
 # here, and nowhere else:
 #
@@ -650,6 +651,10 @@ if is_termux; then
     PKG_HINT_RUST="pkg install rust"
     PKG_HINT_CC="pkg install clang"
     PKG_HINT_PY="pkg install python"
+    PKG_HINT_PYDEV="pkg install python"
+    # There is no Android wheel of pycares, slixmpp's DNS library: pip builds
+    # it, and its build needs CMake (a clean Termux, CI 2026-12-25).
+    PKG_HINT_MODULES="On Termux, pycares (slixmpp's DNS library) is built from source and needs CMake: pkg install cmake."
     # Keep the CPU awake while the screen is off.
     if command -v termux-wake-lock >/dev/null 2>&1; then
         if termux-wake-lock >/dev/null 2>&1; then
@@ -665,8 +670,10 @@ if is_termux; then
 else
     info "platform: $(uname -s) $(uname -m)"
     PKG_HINT_RUST="https://rustup.rs (or your distribution's rust/cargo)"
-    PKG_HINT_CC="Debian/Ubuntu: apt install build-essential"
-    PKG_HINT_PY="Debian/Ubuntu: apt install python3 python3-venv"
+    PKG_HINT_CC="Debian/Ubuntu: apt install build-essential   Arch: pacman -S base-devel   Fedora, openSUSE: gcc"
+    PKG_HINT_PY="Debian/Ubuntu: apt install python3 python3-venv python3-dev   Fedora, openSUSE: python3 python3-devel   Arch: python"
+    PKG_HINT_PYDEV="Debian/Ubuntu: apt install python3-dev   Fedora, openSUSE: python3-devel"
+    PKG_HINT_MODULES="Most often the network."
 fi
 # rustup puts cargo in ~/.cargo/bin and adds that to PATH only for shells
 # started afterwards, so the terminal that just ran the installer cannot see
@@ -688,6 +695,15 @@ BASE_PY="$(command -v python3)"
 BASE_VER="$("$BASE_PY" -c 'import sys; print("%d.%d" % sys.version_info[:2])')"
 "$BASE_PY" -c "import sys; sys.exit(0 if sys.version_info[:2] >= ($PY_MIN_MAJOR, $PY_MIN_MINOR) else 1)" \
     || die "$BASE_PY is Python $BASE_VER; OTRv4+ needs $PY_MIN_MAJOR.$PY_MIN_MINOR or newer"
+# The Rust tests link libpython3.X.so. Debian and Ubuntu ship it only in
+# python3-dev (Fedora and openSUSE in python3-devel), and without it the
+# tests fail at link time, after the whole compile (openSUSE in CI,
+# 2026-12-19). Checked for a Python built shared, as every distribution's
+# is; a static build (pyenv's default) keeps its library elsewhere.
+"$BASE_PY" -c 'import os, sysconfig as s
+lib = os.path.join(s.get_config_var("LIBDIR") or "", s.get_config_var("LDLIBRARY") or "")
+raise SystemExit(bool(s.get_config_var("Py_ENABLE_SHARED")) and not os.path.exists(lib))' \
+    || die "Python $BASE_VER's development files are missing: the Rust tests link its libpython. Install: $PKG_HINT_PYDEV"
 info "rustc:  $(rustc --version)"
 info "cargo:  $(cargo --version)"
 info "python: $BASE_PY (Python $BASE_VER)"
@@ -762,7 +778,7 @@ info "interpreter: $PY ($("$PY" -c 'import sys; print(sys.version.split()[0])'))
 if ! "$PY" -c 'import socks, slixmpp' 2>/dev/null; then
     info "installing the clients' Python modules into the virtualenv: PySocks, slixmpp (with aiodns)"
     "$PY" -m pip install --disable-pip-version-check -q "PySocks==1.7.1" "slixmpp==1.17.0" \
-        || die "could not install PySocks and slixmpp into $VENV (network?). By hand: $PY -m pip install PySocks slixmpp"
+        || die "could not install PySocks and slixmpp into $VENV; pip's error is above. $PKG_HINT_MODULES By hand: $PY -m pip install PySocks slixmpp"
 fi
 info "client modules: PySocks and slixmpp importable"
 
@@ -784,11 +800,11 @@ elif is_termux; then
            "Install it:  pkg install libopus   (the package is libopus, not opus)"
 else
     notice "voice: libopus is missing, so calls will have no audio." \
-           "Debian/Ubuntu:  sudo apt install libopus0   Fedora: sudo dnf install opus"
+           "Debian/Ubuntu, openSUSE: libopus0   Arch, Fedora, Void: opus"
 fi
 if ! is_termux && ! { command -v parec >/dev/null 2>&1 && command -v pacat >/dev/null 2>&1; }; then
     notice "voice: parec/pacat not found, so calls cannot use the microphone or speaker." \
-           "Debian/Ubuntu:  sudo apt install pulseaudio-utils   (works with PipeWire too)"
+           "Debian/Ubuntu, Fedora, openSUSE, Void: pulseaudio-utils   Arch: libpulse   (with PipeWire too)"
 fi
 
 # Every later step -- cargo's PyO3 build scripts, maturin, the checks -- uses
