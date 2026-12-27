@@ -4,38 +4,31 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
-## Android 0.7.0-experimental.rc.218-untested — 2026-12-16 — release candidate: production, not yet independently audited
+## Android 0.7.0-experimental.rc.219-untested — 2026-12-27 — release candidate: production, not yet independently audited
 
-Client 10.33.2, Rust core 0.16.1, desktop 0.17.2. Talks to rc.217: the
-protocol and the wire format are unchanged. Six group call fixes, none yet
-tried on devices, so the APK keeps `-experimental` and `-untested`
-(docs/VERSIONING.md); the last full device checklist was run on rc.194.
-The Rust core's code is the same as in the last rc.217 build on `main`. Its
-number rises because that code changed after 0.16.0 was set: the Rust core
-review of 2026-12-03 and the RustSec update of 2026-12-13, both under
-rc.217 below. **Merged to `main` on 2026-12-18 at the owner's request**,
-before these fixes were tried on devices, with the desktop's Delete chat and
-the documentation corrections below.
+Client 10.33.2, Rust core 0.16.1, desktop 0.17.2: all unchanged, because
+the app's code is rc.218's. Talks to rc.218 and rc.217: the protocol and
+the wire format are unchanged. What is new is how everything is installed:
+the desktop installer on every Linux it knows (CachyOS included, from fish),
+the terminal clients on a fresh Termux and a fresh Ubuntu, and `build.sh`'s
+messages. The APK is rebuilt at the owner's request ("Rebuild and we can
+test the new upgraded version"), so that the one on the Releases page is
+this tree's. It keeps `-experimental` and `-untested`
+(docs/VERSIONING.md): rc.218's six group call fixes are not yet tried on
+devices, and the last full device checklist was run on rc.194.
 
-**Tried on devices on the evening of 2026-12-16** (all three on 44d71ed,
-which has the last three fixes below, each with a diagnostic report): new
-accounts on both phones, an encrypted group verified with SMP and a vouch,
-and a three-way call of 1 min 40 s. At the start the desktop and the
-Android 15 phone could not hear each other. Both rebuilt their connection,
-and within about 25 s that line was good. But the line between the phones,
-fine until then, carried almost nothing either way from the Android 15
-phone's rebuild until the Pixel hung up 34 s later. The call was too short
-for a key change, and everyone hung up, so two of those three fixes were
-not exercised and the third did not act (docs/ROADMAP.md). The first three
-below answer what it showed.
-
-**Verification run on this tree:** Python 9459 passed, 36 skipped (the
-whole suite, 21 min); Rust core 253 passed, and 253 with the `mls`
-feature (`--release --locked`); `cargo metadata --locked` accepts the
-three lockfiles that name the core. Ruff clean. Not run here: Clippy,
-the MLS crate's own tests, `cargo audit` and the app builds, which CI
-runs on the push.
-
+- **build.sh says what is missing before the compile, with each
+  system's package (2026-12-27).**
+  - The Rust tests link `libpython3.X.so`, which Debian and Ubuntu ship
+    only in `python3-dev` (Fedora and openSUSE in `python3-devel`).
+    Without it the build failed at link time, after the whole compile.
+    `build.sh` now checks first, for a Python built shared as every
+    distribution's is, and names the package.
+  - A failed `pip install` of slixmpp said "(network?)". On Termux it now
+    says `pkg install cmake`, which pycares's build needs, and points at
+    pip's error.
+  - Its hints name Arch, Fedora, openSUSE and Void packages as well as
+    Debian's and Ubuntu's, and its Termux line is the README's.
 - **Terminal clients: a fresh Termux and a fresh Ubuntu, as the README
   says (2026-12-25; owner: "we also install on android termux"). On `dev`
   only. CI built both from the README's own lines.**
@@ -135,6 +128,38 @@ runs on the push.
     with a newer JDK as Arch's default java (`desktop.yml`,
     `install-distros`). `tests/test_install_arch.py` runs the steps before
     the build against stand-in package managers; 17 mutations, all caught.
+## Android 0.7.0-experimental.rc.218-untested — 2026-12-16 — release candidate: production, not yet independently audited
+
+Client 10.33.2, Rust core 0.16.1, desktop 0.17.2. Talks to rc.217: the
+protocol and the wire format are unchanged. Six group call fixes, none yet
+tried on devices, so the APK keeps `-experimental` and `-untested`
+(docs/VERSIONING.md); the last full device checklist was run on rc.194.
+The Rust core's code is the same as in the last rc.217 build on `main`. Its
+number rises because that code changed after 0.16.0 was set: the Rust core
+review of 2026-12-03 and the RustSec update of 2026-12-13, both under
+rc.217 below. **Merged to `main` on 2026-12-18 at the owner's request**,
+before these fixes were tried on devices, with the desktop's Delete chat and
+the documentation corrections below.
+
+**Tried on devices on the evening of 2026-12-16** (all three on 44d71ed,
+which has the last three fixes below, each with a diagnostic report): new
+accounts on both phones, an encrypted group verified with SMP and a vouch,
+and a three-way call of 1 min 40 s. At the start the desktop and the
+Android 15 phone could not hear each other. Both rebuilt their connection,
+and within about 25 s that line was good. But the line between the phones,
+fine until then, carried almost nothing either way from the Android 15
+phone's rebuild until the Pixel hung up 34 s later. The call was too short
+for a key change, and everyone hung up, so two of those three fixes were
+not exercised and the third did not act (docs/ROADMAP.md). The first three
+below answer what it showed.
+
+**Verification run on this tree:** Python 9459 passed, 36 skipped (the
+whole suite, 21 min); Rust core 253 passed, and 253 with the `mls`
+feature (`--release --locked`); `cargo metadata --locked` accepts the
+three lockfiles that name the core. Ruff clean. Not run here: Clippy,
+the MLS crate's own tests, `cargo audit` and the app builds, which CI
+runs on the push.
+
 - **Documentation checked against the code (2026-12-18; owner's request).**
   No code change.
   - SECURITY.md and docs/SECURITY_INVARIANTS.md named the voice ML-KEM key
