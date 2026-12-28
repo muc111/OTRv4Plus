@@ -2,10 +2,16 @@
 # Copyright (C) 2025-2026 muc111
 #
 # NIST ACVP known-answer vectors against the SHIPPING ML-KEM-1024 / ML-DSA-87
-# (Rust/audit: tests/acvp_mlkem.rs, tests/acvp_mldsa.rs), plus the check that
-# the audit crate locks the same ml-kem / ml-dsa versions the core and MLS
-# ship (tests/version_parity.rs). The vectors are committed extracts; see
-# Rust/audit/vectors/extract_acvp.py for how to regenerate and compare them.
+# (Rust/audit: tests/acvp_mlkem.rs, tests/acvp_mldsa.rs), the byte-for-byte
+# differential tests against the PQClean bindings (tests/pq_differential.rs),
+# plus the check that the audit crate locks the same ml-kem / ml-dsa versions
+# the core and MLS ship (tests/version_parity.rs). The vectors are committed
+# extracts; see Rust/audit/vectors/extract_acvp.py for how to regenerate and
+# compare them.
+#
+# On x86-64 and on ARM64, the phones' architecture (2026-12-28). ml-kem
+# 0.3.8 adds an AArch64 NEON path and an x86 AVX2 one; whatever path a
+# platform takes must meet the vectors there (docs/SECURITY_ISSUES.md, D1).
 #
 # Runs on any change to the audit crate or to either shipped lockfile, so a
 # crate bump that skips the audit lockfile fails here. Test-only: nothing
@@ -40,9 +46,17 @@ concurrency:
 
 jobs:
   acvp:
-    name: ML-KEM-1024 / ML-DSA-87 vs NIST ACVP
-    runs-on: ubuntu-latest
+    name: ML-KEM-1024 / ML-DSA-87 vs NIST ACVP (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     defaults:
       run:
         working-directory: Rust/audit
@@ -63,8 +77,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             Rust/audit/target
-          key: cargo-acvp-${{ hashFiles('Rust/audit/Cargo.lock') }}
-          restore-keys: cargo-acvp-
+          key: cargo-acvp-${{ matrix.arch }}-${{ hashFiles('Rust/audit/Cargo.lock') }}
+          restore-keys: cargo-acvp-${{ matrix.arch }}-
 
-      - name: ACVP vectors and version parity
-        run: cargo test --release --locked --test acvp_mlkem --test acvp_mldsa --test version_parity
+      - name: ACVP vectors, the PQClean differential tests and version parity
+        run: cargo test --release --locked --test acvp_mlkem --test acvp_mldsa --test pq_differential --test version_parity
