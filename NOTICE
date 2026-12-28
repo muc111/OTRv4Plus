@@ -91,7 +91,7 @@ blake2 0.11.0
     Copyright (c) 2017 Artyom Pavlov
     Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros
 
-block-buffer 0.12.1
+block-buffer 0.12.3
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/RustCrypto/utils
@@ -165,7 +165,7 @@ cpubits 0.1.1
     copyright license to reproduce, prepare Derivative Works of,
     Copyright (c) 2023-2026 The RustCrypto Project Developers
 
-cpufeatures 0.3.1
+cpufeatures 0.3.2
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/RustCrypto/utils
@@ -222,7 +222,7 @@ ctr 0.10.1
     Copyright (c) 2018-2022 RustCrypto Developers
     Copyright (c) 2018 Artyom Pavlov
 
-ctutils 0.4.8
+ctutils 0.4.9
     Offered: Apache-2.0 OR MIT
     Taken:   MIT
     Source:  https://github.com/RustCrypto/utils
