@@ -80,5 +80,16 @@ jobs:
           key: cargo-acvp-${{ matrix.arch }}-${{ hashFiles('Rust/audit/Cargo.lock') }}
           restore-keys: cargo-acvp-${{ matrix.arch }}-
 
+      # Which Keccak and AES code the vectors run through depends on the CPU:
+      # keccak takes the SHA-3 instructions, and aes the AES ones, when the
+      # runner reports them (docs/SECURITY_ISSUES.md D1). Recorded, not assumed.
+      - name: The runner's CPU features that pick the crypto code
+        run: |
+          uname -m
+          grep -m1 -E '^(flags|Features)' /proc/cpuinfo | tr ' ' '\n' |
+            { grep -x -E 'aes|pmull|sha1|sha2|sha3|sha512|sha_ni|avx2|avx512f|avx512vl|vaes' || echo none; } |
+            sort | tr '\n' ' '
+          echo
+
       - name: ACVP vectors, the PQClean differential tests and version parity
         run: cargo test --release --locked --test acvp_mlkem --test acvp_mldsa --test pq_differential --test version_parity

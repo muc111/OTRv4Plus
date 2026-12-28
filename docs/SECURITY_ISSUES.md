@@ -1480,9 +1480,10 @@ NEON, SHA-1, SHA-2, SHA-3 and SHA-512; from cpufeatures 0.3.2 all must be
 reported, and none past NEON, CRC, AES and SHA-2 is trusted on an Exynos
 9810). So "no platform-specific code" is true of ml-kem 0.3.7 and ml-dsa
 0.1.3 themselves, not of the SHA-3 under them. Whether CI's ARM64 vectors
-ran that path depends on the runner's CPU, which the job does not record
-yet. `RUSTFLAGS='--cfg keccak_backend="soft"'` would build the portable
-code on every target.
+ran that path depends on the runner's CPU: since round 2 the ACVP job
+prints the CPU features that pick the Keccak and AES code.
+`RUSTFLAGS='--cfg keccak_backend="soft"'` would build the portable code on
+every target.
 
 ### Why it is held
 
@@ -1505,8 +1506,8 @@ the ARM64 vectors and the differential tests pass on it (`acvp.yml`), a
 timing check of decapsulation has been run on both paths
 (`Rust/audit/tests/timing_dudect.rs` has the harness), and the docs say the
 crate has platform-specific code. Then lift the exact pin. keccak 0.2.3 or
-later goes with it, on the same evidence, with the ACVP job recording
-whether its runner has the SHA-3 instructions. Or, if the owner wants no
+later goes with it, on the same evidence, with the ACVP job's log showing
+the SHA-3 instructions on its ARM64 runner. Or, if the owner wants no
 SIMD or assembly under SHA-3 at all, build with `keccak_backend="soft"`:
 slower SHAKE everywhere, and a change to what the phones run.
 
