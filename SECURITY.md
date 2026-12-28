@@ -180,7 +180,7 @@ Run before every release:
 cargo test --release --no-default-features --features pq-rust
 ```
 
-Expected: **every test passes** (the count for each release is in CHANGELOG.md: 253 at Rust core 0.16.2).  If `ed448_rfc8032_vectors_byte_exact` fails, the `ed448-goldilocks-plus` crate has diverged from RFC 8032.  If `x448_rfc7748_known_answer` fails, its X448 (the `kex` feature, which replaced the `x448` crate in 2026-11) has diverged from RFC 7748 and the ratchet would desync against any peer — do not ship.  If `mlkem1024_byte_sizes_match_spec` or `mlkem1024_roundtrip_shared_secret_matches` fails, the `ml-kem` crate (`pqcrypto-mlkem` until 2026-11) has diverged from FIPS 203.  All four are build-time gates against the spec documents themselves.
+Expected: **every test passes** (the count for each release is in CHANGELOG.md: 253 at Rust core 0.16.3).  If `ed448_rfc8032_vectors_byte_exact` fails, the `ed448-goldilocks-plus` crate has diverged from RFC 8032.  If `x448_rfc7748_known_answer` fails, its X448 (the `kex` feature, which replaced the `x448` crate in 2026-11) has diverged from RFC 7748 and the ratchet would desync against any peer — do not ship.  If `mlkem1024_byte_sizes_match_spec` or `mlkem1024_roundtrip_shared_secret_matches` fails, the `ml-kem` crate (`pqcrypto-mlkem` until 2026-11) has diverged from FIPS 203.  All four are build-time gates against the spec documents themselves.
 
 Two helper functions were removed at v10.6.17: `_verify_ed448_rust_compat()` and `_verify_ring_sig_rust_compat()`.  The previous comparison against the C extension's `ring_sign` and `ring_verify` is no longer performed.  As of v10.7.5 the C extension itself has been retired (see caveat 4 below), so these comparison paths are doubly obsolete.
 

@@ -4,6 +4,36 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.221-untested — 2026-12-28 — release candidate: production, not yet independently audited
+
+Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.3: its own
+code is 0.16.1's; the number rises for its dependencies, as in 0.16.2.
+Talks to rc.220, rc.219, rc.218 and rc.217: the protocol and the wire
+format are unchanged. Still `-experimental` and `-untested`, for the
+reasons rc.220 gives. Maintenance round 1, continued: a test-only change
+under Rust/ would otherwise have republished rc.220 with different
+contents, so this round's last commits go out as their own release
+candidate.
+
+- **thiserror 2.0.24 and libc 0.2.192** (Dependabot #33, and #34 in
+  part), in every lockfile, with NOTICE regenerated. thiserror's change is
+  to its derive macro's format-string parsing, at compile time. libc adds
+  bindings; on the phones' Android aarch64 the getrandom syscall number
+  is unchanged.
+- **The MLS tests' HPKE cross-check runs against hpke-rs 0.8.3** (test
+  only, never shipped; Dependabot #30's failure). hpke-rs 0.8 derives
+  ML-KEM key pairs by draft-ietf-hpke-pq's labelled DeriveKeyPair by
+  default. Ours is the unlabelled form, which 0.8 keeps behind its
+  deprecated `draft-connolly-cfrg-hpke-mlkem` feature. The tests enable
+  it, so they still check what ships: written up for the owner as
+  docs/SECURITY_ISSUES.md D3 (interoperability only; changing it would be
+  a wire change). The `Rust/mls/src/hpke.rs` header comment now says which
+  derivation it is: a comment only, no code change.
+- **Not taken:** Dependabot #34's ml-kem 0.3.8 (D1) and openmls 0.10.0.
+  openmls 0.10.0 needs the vendored, patched `openmls_traits` redone for
+  0.7.0, and Rust 1.94 where 1.91 is the minimum now: an API migration,
+  written up for the owner later, not landed in a maintenance round.
+
 ## Android 0.7.0-experimental.rc.220-untested — 2026-12-28 — release candidate: production, not yet independently audited
 
 Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.2: its own
