@@ -1481,9 +1481,13 @@ reported, and none past NEON, CRC, AES and SHA-2 is trusted on an Exynos
 9810). So "no platform-specific code" is true of ml-kem 0.3.7 and ml-dsa
 0.1.3 themselves, not of the SHA-3 under them. Whether CI's ARM64 vectors
 ran that path depends on the runner's CPU: since round 2 the ACVP job
-prints the CPU features that pick the Keccak and AES code.
-`RUSTFLAGS='--cfg keccak_backend="soft"'` would build the portable code on
-every target.
+prints the CPU features that pick the Keccak and AES code. On rc.222's run
+(aa5c846) the ARM64 runner reported aes, pmull, sha1, sha2, sha3 and
+sha512, so the NIST vectors there went through the SHA-3-instruction code
+the phones take. The x86-64 runner reported aes, avx2, sha_ni and vaes: no
+AVX-512, so keccak 0.2.3's AVX-512 code would not be checked on that
+runner. `RUSTFLAGS='--cfg keccak_backend="soft"'` would build the portable
+code on every target.
 
 ### Why it is held
 
