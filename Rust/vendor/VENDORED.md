@@ -17,7 +17,14 @@ declared in each leaf's capabilities instead (`Rust/mls/src/client.rs`).
 
 ## The changes, all of them
 
-`patches/` holds the exact diff against the crates.io release of each.
+`patches/` holds the exact diff against the crates.io release of each,
+less the files that Updating below removes.
+`tests/test_vendored_openmls_matches_record.py`
+takes each diff back out of the vendored crate and checks that what is left
+is the crates.io 0.6.0 tree, file for file (pinned by hash; no network). It
+was written on 2026-12-28, when the `openmls_traits` record no longer
+applied and disagreed with the source over a comment (SHA2-384 against
+SHA2-512; the suite hashes with SHA-512).
 
 - `SignatureScheme::ED448_MLDSA87 = 0xFEA1` (TLS private-use range
   0xFE00-0xFFFF): Ed448 + ML-DSA-87 composite, both must verify.
@@ -39,7 +46,11 @@ the composite signature are `Rust/mls/src/hpke.rs` and
 
 Copy the new release over the directory, re-apply the diff in `patches/`,
 remove `README.md`, `CHANGELOG.md`, `.cargo_vcs_info.json`, `.cargo-ok` and
-`Cargo.lock`, and run `cargo test --release` in `Rust/mls`.
+`Cargo.lock`, and run `cargo test --release` in `Rust/mls`. Write the new
+record from the trees, never by hand: with the release unpacked (less those
+files) as `a` and the vendored crate as `b`,
+`git diff --no-index --no-prefix a b > patches/<crate>-<version>.diff`, then
+update the hashes in `tests/test_vendored_openmls_matches_record.py`.
 
 The code points are private: no other MLS client understands this suite,
 and this one refuses any other suite for new groups.

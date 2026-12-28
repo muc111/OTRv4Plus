@@ -538,8 +538,10 @@ pub enum Ciphersuite {
     MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87 = 0x0907,
 
     /// OTRv4Plus PATCH: X448+ML-KEM-1024 (binding combiner) | AES-GCM256 |
-    /// SHA2-384 | Ed448+ML-DSA-87 (composite). MLS private-use code point
+    /// SHA2-512 | Ed448+ML-DSA-87 (composite). MLS private-use code point
     /// (RFC 9420 §17.1: 0xF000-0xFFFF); see docs/MLS_SECURITY_HARDENING.md §2.
+    /// NB: the name keeps the historical SHA384 token; this suite hashes and
+    /// HKDFs with SHA-512 (see the Sha2_512 / HkdfSha512 arms below).
     #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
     MLS_256_X448MLKEM1024_AES256GCM_SHA384_ED448MLDSA87 = 0xF0A1,
 }

@@ -1,7 +1,8 @@
-diff -ru a/src/types.rs b/src/types.rs
---- a/src/types.rs	2006-07-24 01:21:28.000000000 +0000
-+++ b/src/types.rs	2026-10-03 16:21:02.672613503 +0000
-@@ -112,6 +112,10 @@
+diff --git a/src/types.rs b/src/types.rs
+index 4e66836..11ea7e1 100644
+--- a/src/types.rs
++++ b/src/types.rs
+@@ -112,6 +112,10 @@ pub enum SignatureScheme {
      /// ML-DSA87
      #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
      MLDSA87 = 0x0906,
@@ -12,7 +13,7 @@ diff -ru a/src/types.rs b/src/types.rs
  }
  
  impl TryFrom<u16> for SignatureScheme {
-@@ -130,6 +134,8 @@
+@@ -130,6 +134,8 @@ impl TryFrom<u16> for SignatureScheme {
              0x0905 => Ok(SignatureScheme::MLDSA65),
              #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
              0x0906 => Ok(SignatureScheme::MLDSA87),
@@ -21,26 +22,26 @@ diff -ru a/src/types.rs b/src/types.rs
              _ => Err(format!("Unsupported SignatureScheme: {value}")),
          }
      }
-@@ -208,6 +214,11 @@
+@@ -208,6 +214,11 @@ pub enum HpkeKemType {
      /// XWing combiner for ML-KEM and X25519
      #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
      XWingKemDraft6 = 0x004D,
 +
 +    /// OTRv4Plus PATCH: X448 + ML-KEM-1024 with a binding combiner
-+    /// (MLS_SECURITY_HARDENING.md §2). Private code point, not registered.
++    /// (docs/MLS_SECURITY_HARDENING.md §2). Private code point, not registered.
 +    #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
 +    X448MlKem1024 = 0xF0A1,
  }
  
  /// KDF Types for HPKE
-@@ -525,6 +536,12 @@
+@@ -525,6 +536,14 @@ pub enum Ciphersuite {
      /// [draft-ietf-mls-pq-ciphersuites]: https://datatracker.ietf.org/doc/draft-ietf-mls-pq-ciphersuites
      #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
      MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87 = 0x0907,
 +
 +    /// OTRv4Plus PATCH: X448+ML-KEM-1024 (binding combiner) | AES-GCM256 |
 +    /// SHA2-512 | Ed448+ML-DSA-87 (composite). MLS private-use code point
-+    /// (RFC 9420 §17.1: 0xF000-0xFFFF); see MLS_SECURITY_HARDENING.md §2.
++    /// (RFC 9420 §17.1: 0xF000-0xFFFF); see docs/MLS_SECURITY_HARDENING.md §2.
 +    /// NB: the name keeps the historical SHA384 token; this suite hashes and
 +    /// HKDFs with SHA-512 (see the Sha2_512 / HkdfSha512 arms below).
 +    #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
@@ -48,7 +49,7 @@ diff -ru a/src/types.rs b/src/types.rs
  }
  
  impl core::fmt::Display for Ciphersuite {
-@@ -580,6 +597,8 @@
+@@ -580,6 +599,8 @@ impl TryFrom<u16> for Ciphersuite {
              0x0907 => Ok(Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87),
              #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
              0xF042 => Ok(Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_Ed25519),
@@ -57,15 +58,17 @@ diff -ru a/src/types.rs b/src/types.rs
              _ => Err(Self::Error::DecodingError(format!(
                  "{v} is not a valid ciphersuite value"
              ))),
-@@ -654,7 +673,8 @@
-             Ciphersuite::MLS_256_DHKEMX448_AES256GCM_SHA512_Ed448
+@@ -655,7 +676,8 @@ impl Ciphersuite {
              | Ciphersuite::MLS_256_DHKEMP521_AES256GCM_SHA512_P521
              | Ciphersuite::MLS_256_DHKEMX448_CHACHA20POLY1305_SHA512_Ed448 => HashType::Sha2_512,
              #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
 -            Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87 => HashType::Sha2_512,
 +            Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87
 +            | Ciphersuite::MLS_256_X448MLKEM1024_AES256GCM_SHA384_ED448MLDSA87 => HashType::Sha2_512,
-@@ -705,6 +725,8 @@
+         }
+     }
+ 
+@@ -705,6 +727,8 @@ impl Ciphersuite {
              }
              #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
              Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_Ed25519 => SignatureScheme::ED25519,
@@ -74,7 +77,7 @@ diff -ru a/src/types.rs b/src/types.rs
          }
      }
  
-@@ -735,7 +757,8 @@
+@@ -735,7 +759,8 @@ impl Ciphersuite {
              | Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_P256
              | Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65
              | Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87
@@ -84,15 +87,17 @@ diff -ru a/src/types.rs b/src/types.rs
          }
      }
  
-@@ -789,6 +812,7 @@
-             | Ciphersuite::MLS_256_DHKEMX448_CHACHA20POLY1305_SHA512_Ed448 => {
+@@ -768,7 +793,8 @@ impl Ciphersuite {
                  HpkeKdfType::HkdfSha512
              }
              #[cfg(feature = "draft-ietf-mls-pq-ciphersuites")]
 -            Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87 => HpkeKdfType::HkdfSha512,
 +            Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA512_MLDSA87
 +            | Ciphersuite::MLS_256_X448MLKEM1024_AES256GCM_SHA384_ED448MLDSA87 => HpkeKdfType::HkdfSha512,
-@@ -800,6 +824,8 @@
+         }
+     }
+ 
+@@ -800,6 +826,8 @@ impl Ciphersuite {
              Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_P256
              | Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65
              | Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_Ed25519 => HpkeKemType::MlKem768,
@@ -101,7 +106,7 @@ diff -ru a/src/types.rs b/src/types.rs
          }
      }
  
-@@ -830,7 +856,8 @@
+@@ -830,7 +858,8 @@ impl Ciphersuite {
              | Ciphersuite::MLS_128_MLKEM768_AES256GCM_SHA384_P256
              | Ciphersuite::MLS_192_MLKEM768_AES256GCM_SHA384_MLDSA65
              | Ciphersuite::MLS_256_MLKEM1024_AES256GCM_SHA384_MLDSA87
