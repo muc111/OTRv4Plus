@@ -345,7 +345,7 @@ hmac 0.13.0
     copyright license to reproduce, prepare Derivative Works of,
     Copyright (c) 2017 Artyom Pavlov
 
-hybrid-array 0.4.15
+hybrid-array 0.4.16
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/RustCrypto/hybrid-array
