@@ -1446,3 +1446,84 @@ approval only by typing the new address; reconnects using the same check.
 Removing the SCRAM restriction or the change check each fails 3 of them
 (checked by mutation on 2026-10-24).
 
+
+## D1 — ml-kem 0.3.8 brings `unsafe` SIMD code: held at 0.3.7
+
+**Status: OPEN, a decision for the owner (2026-12-28). The build pins ml-kem
+to exactly 0.3.7 (`Rust/Cargo.toml`, `Rust/mls/Cargo.toml`, and the audit
+crate's `=0.3.7`).**
+
+### What changed upstream
+
+ml-kem 0.3.8 (2026-12-12) adds AVX2 code for the NTTs and NTT-domain
+products, chosen at run time on x86 and x86-64, and NEON code on
+little-endian AArch64, which is every phone the APK supports. Its source has
+20 `unsafe` blocks, for the intrinsics. 0.3.7 and every earlier release have
+none, and neither do ml-dsa 0.1.3 and module-lattice 0.2.7, which ship. The
+fix in 0.3.8 (all 12 bits of compressed coefficients kept) applies to custom
+parameter sets only, not to ML-KEM-1024.
+
+### Why it is held
+
+- The phones would run the NEON path, and until 2026-12-28 CI ran the NIST
+  vectors on x86-64 only. Since 74e3b38 `acvp.yml` also runs them, and the
+  PQClean differential tests, on ARM64.
+- It is new code (two weeks old at review) on decapsulation's secret path,
+  and no backend switch was found in the crate to fall back to the portable
+  code for comparison.
+- `docs/DEVELOPMENT.md` describes the post-quantum crates as Rust with no
+  platform-specific code. At 0.3.7 that is still true.
+
+Nothing is lost by holding: the timing fixes of 0.3.5 and 0.3.7 (Cortex-M3,
+RV32I) are in 0.3.7.
+
+### What would resolve it
+
+Keep 0.3.7 until a later release is reviewed. Or take 0.3.8 or later once
+the ARM64 vectors and the differential tests pass on it (`acvp.yml`), a
+timing check of decapsulation has been run on both paths
+(`Rust/audit/tests/timing_dudect.rs` has the harness), and the docs say the
+crate has platform-specific code. Then lift the exact pin.
+
+## D2 — The release profile's overflow checks reach the constant-time crates
+
+**Status: OPEN, a decision for the owner (2026-12-28). Nothing changed.**
+
+### What it is
+
+`Rust/Cargo.toml` sets `overflow-checks = true`, with `panic = "abort"`, for
+release builds, deliberately: an overflow in the core's own arithmetic on
+attacker-influenced input aborts rather than wraps (the comment there says
+why). Cargo applies a profile to every crate in the build, so
+crypto-bigint (SMP's 3072-bit arithmetic), ml-kem, ml-dsa, module-lattice,
+ed448-goldilocks-plus and the rest are compiled with overflow checks too.
+The MLS crate, built as the core's dependency, is too.
+
+crypto-bigint 0.7.12 (2026-12-06) documents that its constant-time
+behaviour assumes an optimized build with `debug-assertions = false` and
+`overflow-checks = false`. The APK, the desktop engine and the Termux client
+therefore build it outside that assumption.
+
+### Impact
+
+Theoretical, as far as is known. An overflow check adds a branch on whether
+an addition or multiplication overflowed. In correct code that never
+happens, so the branch goes the same way for every secret, and its timing
+does not depend on one. The crates use explicit wrapping operations where
+they mean to wrap. What is lost is the authors' statement covering this
+build, and the compiler's freedom to emit the code they analysed.
+
+### What would resolve it
+
+A per-package override, which Cargo allows for `overflow-checks` and
+`debug-assertions` (not for `panic` or `lto`):
+
+```toml
+[profile.release.package.crypto-bigint]
+overflow-checks = false
+# and the same for ml-kem, ml-dsa, module-lattice, ed448-goldilocks-plus, ...
+```
+
+`otrv4_core` itself would keep `overflow-checks = true`. It narrows a
+fail-closed setting the owner chose, so it is the owner's call. The dudect
+harness could measure SMP's exponentiation both ways first.
