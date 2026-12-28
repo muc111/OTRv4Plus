@@ -27,7 +27,7 @@ license = "AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial"
 publish = false
 
 [dependencies]
-openmls = { version = "=0.9.2", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
+openmls = { version = "=0.10.0", default-features = false, features = ["draft-ietf-mls-pq-ciphersuites"] }
 openmls_traits = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 # The storage traits only; the store itself is src/storage.rs (zeroizing,
 # CBOR), derived from openmls_memory_storage, which is not a dependency.
@@ -37,7 +37,7 @@ serde_bytes = "0.11"
 tls_codec = { version = "0.5", features = ["derive", "serde", "mls"] }
 # The core's versions, so no second copy of a primitive enters the build
 # (ml-kem held at exactly 0.3.7 with the core's: see ../Cargo.toml).
-ml-kem = { version = "=0.3.7", default-features = false, features = ["alloc", "zeroize"] }
+ml-kem = { version = "=0.3.8", default-features = false, features = ["alloc", "zeroize"] }
 ml-dsa = { version = "0.1.2", default-features = false, features = ["alloc", "zeroize"] }
 # "zeroize": cipher and hash states are wiped when dropped (see ../Cargo.toml).
 aes-gcm = { version = "0.11", features = ["aes", "zeroize"] }
@@ -75,8 +75,8 @@ required-features = ["reference-interop"]
 openmls_rust_crypto = { version = "=0.6.0", features = ["draft-ietf-mls-pq-ciphersuites"] }
 # TEST ONLY, never shipped: src/hpke.rs replaced hpke-rs (MPL-2.0) in the
 # build; tests/hpke_cross.rs checks it against hpke-rs byte for byte.
-hpke-rs = { version = "=0.7.0", default-features = false, features = ["hazmat"] }
-hpke-rs-crypto = { version = "=0.7.0" }
+hpke-rs = { version = "=0.8.3", default-features = false, features = ["hazmat"] }
+hpke-rs-crypto = { version = "=0.8.1" }
 rand_core_hpke = { package = "rand_core", version = "0.10" }
 
 # OTRv4Plus PATCH (docs/MLS_SECURITY_HARDENING.md §2, decision C1): OpenMLS's
