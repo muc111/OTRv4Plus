@@ -601,7 +601,7 @@ dependencies = [
 
 [[package]]
 name = "otrv4_core"
-version = "0.16.1"
+version = "0.16.2"
 dependencies = [
  "aes-gcm",
  "argon2",

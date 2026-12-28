@@ -4,6 +4,47 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.220-untested — 2026-12-28 — release candidate: production, not yet independently audited
+
+Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.2: its own
+code is 0.16.1's, and the number rises for its dependencies, as it did for
+the RustSec update in 0.16.1. Talks to rc.219, rc.218 and rc.217: the
+protocol and the wire format are unchanged, and the NIST vectors and the
+byte-for-byte checks against the PQClean bindings pass. The first of the
+maintenance rounds the owner asked for while away ("use all credits at 5hr
+intervals performing audits, maintaince and rust crate upgrades"). Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet
+tried on devices, and the last full device checklist was run on rc.194.
+
+- **Rust crate upgrades (2026-12-28; maintenance round 1).** One crate
+  family per commit, each in the core, MLS, audit and fuzz lockfiles
+  together, with NOTICE regenerated. Dependabot's #21 and #30 had updated
+  one lockfile each, which is why their checks failed. Each release's
+  changelog and source diff was read before taking it.
+  - sha2 0.11.3; rand 0.10.5 and getrandom 0.4.4; crypto-bigint 0.7.12;
+    ed448-goldilocks-plus 0.18.2: fixes for other targets and functions
+    this project does not use, a constant-time fix in crypto-bigint's
+    boxed types (SMP uses the fixed-size ones), and refactors with the same
+    results.
+  - ml-kem 0.3.7, ml-dsa 0.1.3, module-lattice 0.2.7: timing fixes for
+    Cortex-M3 and RV32I, and new arithmetic on every target (16-bit NTT in
+    ml-kem, Montgomery arithmetic in ml-dsa). The NIST ACVP vectors for
+    ML-KEM-1024 and ML-DSA-87 and the PQClean differential tests pass on
+    it.
+  - ml-kem is pinned to exactly 0.3.7. 0.3.8 adds AVX2 and NEON code with
+    20 `unsafe` blocks, where every earlier release has none, and the
+    phones would take the NEON path: the owner's decision,
+    docs/SECURITY_ISSUES.md D1.
+  - hpke-rs 0.8 (MLS tests only, never shipped) changed the trait the
+    cross-check backend implements; the port waits for a later round.
+- **CI runs the NIST vectors on ARM64 as well as x86-64**, the phones'
+  architecture, and the PQClean differential tests, which no workflow ran
+  before (`acvp.yml`).
+- **Written up for the owner, not changed** (docs/SECURITY_ISSUES.md):
+  D1, the ml-kem hold; D2, the release profile's `overflow-checks = true`
+  reaching every crate, crypto-bigint included, whose 0.7.12 documents
+  that its constant-time behaviour assumes them off.
+
 ## Android 0.7.0-experimental.rc.219-untested — 2026-12-27 — release candidate: production, not yet independently audited
 
 Client 10.33.2, Rust core 0.16.1, desktop 0.17.2: all unchanged, because
