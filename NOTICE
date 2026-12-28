@@ -454,7 +454,7 @@ openmls 0.9.2
     Source:  https://github.com/openmls/openmls/
     Copyright (c) OpenMLS Authors   [from Cargo.toml authors: the crate ships no licence file to read a holder from]
 
-openmls_serialization_helpers 0.1.0
+openmls_serialization_helpers 0.1.1
     Licence: MIT
     Source:  https://github.com/openmls/openmls/tree/main/serialization_helpers
     Copyright (c) OpenMLS Authors   [from Cargo.toml authors: the crate ships no licence file to read a holder from]
