@@ -197,7 +197,7 @@ crossbeam-utils 0.8.23
     copyright license to reproduce, prepare Derivative Works of,
     Copyright (c) 2019 The Crossbeam Project Developers
 
-crypto-bigint 0.7.11
+crypto-bigint 0.7.12
     Offered: Apache-2.0 OR MIT
     Taken:   MIT
     Source:  https://github.com/RustCrypto/crypto-bigint
