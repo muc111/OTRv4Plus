@@ -377,7 +377,7 @@ kem 0.3.0
     Copyright 2021 RustCrypto Developers
     Copyright (c) 2021-2026 RustCrypto Developers
 
-libc 0.2.191
+libc 0.2.192
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/rust-lang/libc
