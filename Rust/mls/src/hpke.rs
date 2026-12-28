@@ -38,8 +38,10 @@
 //! opening the other's ciphertext). Nothing from it is compiled into what
 //! ships.
 //!
-//! THE CONSTRUCTION (RFC 9180 §5.1, mode_base; ML-KEM per
-//! draft-ietf-hpke-pq, as hpke-rs 0.7.0 implements it)
+//! THE CONSTRUCTION (RFC 9180 §5.1, mode_base; ML-KEM as hpke-rs 0.7.0
+//! implements it. Its DeriveKeyPair is the one hpke-rs 0.8 calls
+//! draft-connolly-cfrg-hpke-mlkem's; draft-ietf-hpke-pq labels the ikm
+//! first, docs/SECURITY_ISSUES.md D3)
 //!   suite_id      = "HPKE" || kem_id || kdf_id || aead_id
 //!   LabeledExtract(salt, label, ikm) = HKDF-Extract(salt, "HPKE-v1"||suite_id||label||ikm)
 //!   LabeledExpand(prk, label, info, L) = HKDF-Expand(prk, I2OSP(L,2)||"HPKE-v1"||suite_id||label||info, L)

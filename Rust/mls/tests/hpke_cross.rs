@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
 // Copyright (C) 2025-2026 muc111
-//! src/hpke.rs against hpke-rs 0.7.0 (the implementation it replaced in the
-//! build), byte for byte. hpke-rs is a dev-dependency only.
+//! src/hpke.rs against hpke-rs (0.7.0 was the implementation it replaced in
+//! the build; now 0.8.3, with draft-connolly-cfrg-hpke-mlkem's DeriveKeyPair,
+//! the one src/hpke.rs implements), byte for byte. hpke-rs is a
+//! dev-dependency only.
 
 #[path = "support/hpke_backend.rs"]
 #[allow(dead_code)]

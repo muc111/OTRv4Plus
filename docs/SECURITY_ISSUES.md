@@ -1527,3 +1527,47 @@ overflow-checks = false
 `otrv4_core` itself would keep `overflow-checks = true`. It narrows a
 fail-closed setting the owner chose, so it is the owner's call. The dudect
 harness could measure SMP's exponentiation both ways first.
+
+## D3 — The MLS suite's ML-KEM DeriveKeyPair is not draft-ietf-hpke-pq's
+
+**Status: OPEN, a decision for the owner (2026-12-28). Interoperability
+only; no weakness is known. Nothing changed.**
+
+### What it is
+
+`Rust/mls/src/hpke.rs` derives an ML-KEM-1024 key pair from `ikm` as
+`KeyGen_internal(SHAKE256(ikm, 64))`, the construction hpke-rs 0.7.0
+implements. hpke-rs 0.8 (2026-10-07) labels the ikm first,
+`SHAKE256(ikm || "HPKE-v1" || "KEM" || kem_id || I2OSP(13, 2) ||
+"DeriveKeyPair" || I2OSP(64, 2), 64)`. Its source says that is
+draft-ietf-hpke-pq's `LabeledDerive`, and its changelog says the
+implementation passes draft-ietf-hpke-pq-04's test vectors. The unlabelled
+form is now its deprecated `draft-connolly-cfrg-hpke-mlkem` feature. The
+draft itself could not be read from the development environment
+(datatracker.ietf.org is not reachable from it), so this rests on hpke-rs's
+statement.
+
+The rest of the construction is unchanged. With hpke-rs 0.8.3 built
+without that feature, sealing, opening and both exports still match
+`Rust/mls/src/hpke.rs` byte for byte, and only
+`derive_key_pair_matches_for_many_inputs` fails ("public key differs for
+ikm #0", checked 2026-12-28). `Rust/mls/tests/hpke_cross.rs` therefore
+builds hpke-rs 0.8.3 with the feature, so it still checks what ships.
+
+### Impact
+
+None known for security. MLS derives every `ikm` it passes to DeriveKeyPair
+(path, node and leaf secrets) with its own labelled `ExpandWithLabel`, so
+the HPKE label adds domain separation that MLS already gives, and the suite
+has one KEM. It matters only if OTRv4+ groups are meant to interoperate
+with another MLS implementation of a post-quantum suite: those would derive
+different node keys from the same path secret.
+
+### What would resolve it
+
+Keep the construction, and say in the MLS docs that it is
+draft-connolly-cfrg-hpke-mlkem's derivation. Or move to the labelled one.
+That changes every derived MLS key: a group protocol change that every
+member must make together, with a version or ciphersuite marker so that
+mixed groups fail clearly, not silently. That is a wire change, so it is
+the owner's call.

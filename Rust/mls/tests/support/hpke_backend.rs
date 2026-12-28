@@ -16,8 +16,8 @@ use aes_gcm::{
 use hkdf::Hkdf;
 use hpke_rs_crypto::{
     error::Error,
-    types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm},
-    HpkeCrypto, HpkeTestRng,
+    types::{AeadAlgorithm, KdfAlgorithm, KemAlgorithm, SingleStageKdfAlgorithm, TwoStageKdfAlgorithm},
+    HpkeCrypto, HpkeDefaultPrng, TryRng,
 };
 use sha2::Sha512;
 use zeroize::Zeroize;
@@ -62,22 +62,12 @@ impl rand_core_hpke::TryRng for OsPrng {
 
 impl rand_core_hpke::TryCryptoRng for OsPrng {}
 
-#[derive(Debug)]
-pub struct NoTestRng;
-impl core::fmt::Display for NoTestRng {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("no test randomness")
+/// hpke-rs's `Hpke::new` takes its randomness from here: the OS, never a
+/// seeded test generator.
+impl HpkeDefaultPrng for CoreHpke {
+    fn try_prng() -> Result<Self::HpkePrng, Error> {
+        Ok(OsPrng)
     }
-}
-
-impl HpkeTestRng for OsPrng {
-    type Error = NoTestRng;
-    /// Not a test PRNG: real randomness, always.
-    fn try_fill_test_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
-        os_fill(dest);
-        Ok(())
-    }
-    fn seed(&mut self, _: &[u8]) {}
 }
 
 impl HpkeCrypto for CoreHpke {
@@ -108,27 +98,32 @@ impl HpkeCrypto for CoreHpke {
         }
     }
 
-    fn prng() -> Self::HpkePrng {
-        OsPrng
-    }
-
-    fn kdf_extract(alg: KdfAlgorithm, salt: &[u8], ikm: &[u8]) -> Result<Vec<u8>, Error> {
-        Self::supports_kdf(alg)?;
+    fn kdf_extract(alg: TwoStageKdfAlgorithm, salt: &[u8], ikm: &[u8]) -> Result<Vec<u8>, Error> {
+        if alg != TwoStageKdfAlgorithm::HkdfSha512 {
+            return Err(Error::UnknownKdfAlgorithm);
+        }
         Ok(Hkdf::<Sha512>::extract(Some(salt), ikm).0.to_vec())
     }
 
     fn kdf_expand(
-        alg: KdfAlgorithm,
+        alg: TwoStageKdfAlgorithm,
         prk: &[u8],
         info: &[u8],
         output_size: usize,
     ) -> Result<Vec<u8>, Error> {
-        Self::supports_kdf(alg)?;
+        if alg != TwoStageKdfAlgorithm::HkdfSha512 {
+            return Err(Error::UnknownKdfAlgorithm);
+        }
         let hkdf = Hkdf::<Sha512>::from_prk(prk).map_err(|_| Error::HpkeInvalidOutputLength)?;
         let mut okm = vec![0u8; output_size];
         hkdf.expand(info, &mut okm)
             .map_err(|_| Error::HpkeInvalidOutputLength)?;
         Ok(okm)
+    }
+
+    /// The single-stage (SHAKE) KDFs: not the MLS suite's, refused.
+    fn kdf_derive(_alg: SingleStageKdfAlgorithm, _ikm: &[u8], _l: usize) -> Result<Vec<u8>, Error> {
+        Err(Error::UnknownKdfAlgorithm)
     }
 
     fn dh(_alg: KemAlgorithm, _pk: &[u8], _sk: &[u8]) -> Result<Vec<u8>, Error> {
@@ -141,7 +136,7 @@ impl HpkeCrypto for CoreHpke {
 
     fn kem_key_gen(alg: KemAlgorithm, prng: &mut Self::HpkePrng) -> Result<(Vec<u8>, Vec<u8>), Error> {
         let mut seed = vec![0u8; mlkem::SEED_BYTES];
-        HpkeTestRng::try_fill_test_bytes(prng, &mut seed).map_err(|_| Error::InsufficientRandomness)?;
+        TryRng::try_fill_bytes(prng, &mut seed).map_err(|_| Error::InsufficientRandomness)?;
         let out = Self::kem_key_gen_derand(alg, &seed);
         seed.zeroize();
         out
@@ -162,6 +157,17 @@ impl HpkeCrypto for CoreHpke {
     ) -> Result<(Vec<u8>, Vec<u8>), Error> {
         Self::supports_kem(alg)?;
         mlkem::encapsulate(pk_r).map(|(ss, ct)| (ss.to_vec(), ct)).ok_or(Error::KemInvalidPublicKey)
+    }
+
+    /// The core draws its own encapsulation randomness and has no
+    /// derandomized form, so this is refused the way hpke-rs asks: with
+    /// UnsupportedKemOperation, it calls `kem_encaps` above instead.
+    fn kem_encaps_derand(
+        _alg: KemAlgorithm,
+        _pk_r: &[u8],
+        _randomness: &[u8],
+    ) -> Result<(Vec<u8>, Vec<u8>), Error> {
+        Err(Error::UnsupportedKemOperation)
     }
 
     fn kem_decaps(alg: KemAlgorithm, ct: &[u8], sk_r: &[u8]) -> Result<Vec<u8>, Error> {
