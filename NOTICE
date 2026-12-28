@@ -766,7 +766,7 @@ wyz 0.5.1
     Source:  https://github.com/myrrlyn/wyz
     Copyright (c) 2018 myrrlyn (Alexander Payne)
 
-zerocopy 0.8.64
+zerocopy 0.8.66
     Offered: BSD-2-Clause OR Apache-2.0 OR MIT
     Taken:   MIT
     Source:  https://github.com/google/zerocopy
@@ -776,7 +776,7 @@ zerocopy 0.8.64
     Copyright 2019 The Fuchsia Authors.
     copyright notice, this list of conditions and the following disclaimer
 
-zerocopy-derive 0.8.64
+zerocopy-derive 0.8.66
     Offered: BSD-2-Clause OR Apache-2.0 OR MIT
     Taken:   MIT
     Source:  https://github.com/google/zerocopy
