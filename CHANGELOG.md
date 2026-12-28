@@ -4,6 +4,56 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.222-untested — 2026-12-28 — release candidate: production, not yet independently audited
+
+Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.4: its own
+code is 0.16.1's (one comment in the vendored openmls_traits corrected);
+the number rises for its dependencies. Talks to rc.221 back to rc.217: the
+protocol and the wire format are unchanged. Still `-experimental` and
+`-untested`, for the reasons rc.220 gives. Maintenance round 2.
+
+**On devices, when the owner is back:** nothing should look different. The
+crates below are under every message, call and file: send a 1:1 message, a
+file and a group message, and make a call. Each should work as on rc.221.
+
+- **Rust crate upgrades**, one family per commit, every lockfile, NOTICE
+  regenerated; each changelog and source diff read:
+  - cpufeatures 0.3.2, which picks the hardware AES, SHA-2 and SHA-3 code,
+    now needs every bit of a grouped ARM feature on Android and trusts
+    only NEON, CRC, AES and SHA-2 on an Exynos 9810, whose cores differ.
+    That makes illegal-instruction crashes from a misdetected feature less
+    likely.
+  - ctutils 0.4.9 (a constant-time lookup's counter could overflow),
+    block-buffer 0.12.3 (a soundness fix), hybrid-array 0.4.16, cipher
+    0.5.3 (AES-GCM's counter mode, checked against known answers),
+    zerocopy 0.8.66, openmls_serialization_helpers 0.1.1, thiserror 2.0.27.
+  - Not taken: keccak 0.2.3 and later, which add AVX2 and AVX-512 code and
+    rework the ARM SHA-3-instruction code (D1); the wasm-bindgen family,
+    whose new js-sys would add tokio to the lockfile for a target never
+    built; cc, which builds the Opus codec, until calls can be tested on
+    devices; crates in no shipped build.
+- **AES-256-GCM known-answer test** (`aead_known_answers`): the GCM
+  specification's AES-256 test cases and a 1000-byte message from OpenSSL.
+  The tests before it were round trips, which a wrong but repeatable
+  keystream would pass. Run here with AES-NI and with the portable AES.
+- **The vendored OpenMLS records are exact again**, with a test. The
+  recorded diff for openmls_traits did not apply, and it disagreed with
+  the source over a comment: SHA2-384 against SHA2-512, and the suite
+  hashes with SHA-512. `tests/test_vendored_openmls_matches_record.py` now
+  takes each diff out of the vendored crate and checks the crates.io
+  0.6.0 tree by hash.
+- **CI**: the ACVP job prints the runner's CPU features that pick the
+  Keccak and AES code, so a green ARM64 run says which code it checked.
+- **Written up for the owner** (docs/SECURITY_ISSUES.md): D1 now covers
+  keccak, and records that keccak 0.2.2, already shipped, uses the ARMv8
+  SHA-3 instructions (docs/DEVELOPMENT.md corrected). D4: Dependabot #24's
+  gradle/actions v6 bundles a proprietary caching component whose terms
+  the upgrade accepts, in six CI jobs including the one that would hold
+  the release key; not taken. D5: openmls 0.10 (Dependabot #35) is an API
+  migration with the hybrid suite's patch to redo and Rust 1.94; not taken.
+- Dependabot alerts are switched off in the repository's settings; only
+  the owner can turn them on.
+
 ## Android 0.7.0-experimental.rc.221-untested — 2026-12-28 — release candidate: production, not yet independently audited
 
 Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.3: its own
