@@ -625,7 +625,7 @@ serdect 0.4.3
     copyright license to reproduce, prepare Derivative Works of,
     Copyright (c) 2022-2025 The RustCrypto Project Developers
 
-sha2 0.11.1
+sha2 0.11.3
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/RustCrypto/hashes
