@@ -10,7 +10,8 @@ Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.4: its own
 code is 0.16.1's (one comment in the vendored openmls_traits corrected);
 the number rises for its dependencies. Talks to rc.221 back to rc.217: the
 protocol and the wire format are unchanged. Still `-experimental` and
-`-untested`, for the reasons rc.220 gives. Maintenance round 2.
+`-untested`: rc.218's group call fixes are not yet tried on devices, and
+the last full device checklist was run on rc.194. Maintenance round 2.
 
 **On devices, when the owner is back:** nothing should look different. The
 crates below are under every message, call and file: send a 1:1 message, a
