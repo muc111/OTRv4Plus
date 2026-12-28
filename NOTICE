@@ -133,7 +133,7 @@ ciborium-ll 0.2.2
     copyright notice that is included in or attached to the work
     copyright license to reproduce, prepare Derivative Works of,
 
-cipher 0.5.2
+cipher 0.5.3
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/RustCrypto/traits
