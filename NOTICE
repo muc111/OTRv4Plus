@@ -247,7 +247,7 @@ digest 0.11.3
     Copyright (c) 2017-2025 RustCrypto Developers
     Copyright (c) 2017 Artyom Pavlov
 
-ed448-goldilocks-plus 0.18.1
+ed448-goldilocks-plus 0.18.2
     Licence: BSD-3-Clause
     Source:  https://github.com/mikelodder7/Ed448-Goldilocks
     Copyright (c) Kevaundray Wedderburn <kevtheappdev@gmail.com>; Michael Lodder <redmike7@gmail.com>   [from Cargo.toml authors: the crate ships no licence file to read a holder from]
