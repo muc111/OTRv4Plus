@@ -281,7 +281,7 @@ funty 2.0.0
     Source:  https://github.com/myrrlyn/funty
     Copyright (c) 2020 myrrlyn (Alexander Payne)
 
-getrandom 0.4.3
+getrandom 0.4.4
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/rust-random/getrandom
@@ -548,7 +548,7 @@ radium 0.7.0
     Source:  https://github.com/bitvecto-rs/radium
     Copyright (c) 2019 kneecaw (Nika Layzell)
 
-rand 0.10.4
+rand 0.10.5
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/rust-random/rand
