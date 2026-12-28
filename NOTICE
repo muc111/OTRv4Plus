@@ -705,14 +705,14 @@ tap 1.0.1
     Source:  https://github.com/myrrlyn/tap
     Copyright (c) 2017 Elliot Linder <darfink@gmail.com>
 
-thiserror 2.0.21
+thiserror 2.0.24
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/dtolnay/thiserror
     copyright notice that is included in or attached to the work
     copyright license to reproduce, prepare Derivative Works of,
 
-thiserror-impl 2.0.21
+thiserror-impl 2.0.24
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/dtolnay/thiserror
