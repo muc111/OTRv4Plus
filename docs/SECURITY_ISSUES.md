@@ -1447,11 +1447,14 @@ Removing the SCRAM restriction or the change check each fails 3 of them
 (checked by mutation on 2026-10-24).
 
 
-## D1 — ml-kem 0.3.8 brings `unsafe` SIMD code: held at 0.3.7
+## D1 — ml-kem 0.3.8 and keccak 0.2.3 bring `unsafe` SIMD code: held
 
 **Status: OPEN, a decision for the owner (2026-12-28). The build pins ml-kem
 to exactly 0.3.7 (`Rust/Cargo.toml`, `Rust/mls/Cargo.toml`, and the audit
-crate's `=0.3.7`).**
+crate's `=0.3.7`). keccak, which the SHA-3 crate uses and so ML-KEM, ML-DSA
+and every SHAKE in the core, stays at 0.2.2 in every lockfile (round 2): it
+is not a direct dependency, so it is the lockfiles that hold it, and
+Dependabot may propose it.**
 
 ### What changed upstream
 
@@ -1462,6 +1465,24 @@ little-endian AArch64, which is every phone the APK supports. Its source has
 none, and neither do ml-dsa 0.1.3 and module-lattice 0.2.7, which ship. The
 fix in 0.3.8 (all 12 bits of compressed coefficients kept) applies to custom
 parameter sets only, not to ML-KEM-1024.
+
+keccak 0.2.3 (2026-12-10), which ml-kem 0.3.8 requires, adds AVX2 and
+AVX-512 code for the Keccak permutation, chosen at run time on x86-64 (the
+desktop, the terminal clients, the x86_64 emulator APK), and reworks the
+AArch64 code that uses the SHA-3 instructions. 0.2.4 unrolls the portable
+code. Its `unsafe` and `asm!` lines go from 10 to 38.
+
+### What already ships
+
+keccak 0.2.2 already uses the ARMv8 SHA-3 instructions, through `unsafe`
+intrinsics, on a phone whose CPU reports them (cpufeatures' `sha3` group:
+NEON, SHA-1, SHA-2, SHA-3 and SHA-512; from cpufeatures 0.3.2 all must be
+reported, and none past NEON, CRC, AES and SHA-2 is trusted on an Exynos
+9810). So "no platform-specific code" is true of ml-kem 0.3.7 and ml-dsa
+0.1.3 themselves, not of the SHA-3 under them. Whether CI's ARM64 vectors
+ran that path depends on the runner's CPU, which the job does not record
+yet. `RUSTFLAGS='--cfg keccak_backend="soft"'` would build the portable
+code on every target.
 
 ### Why it is held
 
@@ -1483,7 +1504,11 @@ Keep 0.3.7 until a later release is reviewed. Or take 0.3.8 or later once
 the ARM64 vectors and the differential tests pass on it (`acvp.yml`), a
 timing check of decapsulation has been run on both paths
 (`Rust/audit/tests/timing_dudect.rs` has the harness), and the docs say the
-crate has platform-specific code. Then lift the exact pin.
+crate has platform-specific code. Then lift the exact pin. keccak 0.2.3 or
+later goes with it, on the same evidence, with the ACVP job recording
+whether its runner has the SHA-3 instructions. Or, if the owner wants no
+SIMD or assembly under SHA-3 at all, build with `keccak_backend="soft"`:
+slower SHAKE everywhere, and a change to what the phones run.
 
 ## D2 — The release profile's overflow checks reach the constant-time crates
 
@@ -1571,3 +1596,83 @@ That changes every derived MLS key: a group protocol change that every
 member must make together, with a version or ciphersuite marker so that
 mixed groups fail clearly, not silently. That is a wire change, so it is
 the owner's call.
+
+## D4 — gradle/actions v6 puts a closed-source component in the CI jobs
+
+**Status: OPEN, a decision for the owner (2026-12-28). Not taken: CI stays on
+`gradle/actions@v4`. Dependabot #24 proposes it.**
+
+### What it is
+
+Dependabot #24 moves seven actions to new major versions. Six are GitHub's
+own (checkout, setup-python, cache, setup-java, upload-artifact,
+download-artifact). The seventh is `gradle/actions` 4 to 6. Its v6.0.0
+release notes, quoted in the pull request, say that its caching was
+extracted into `gradle-actions-caching`, "a proprietary commercial
+component that is not covered by the MIT License", and that "by upgrading
+to v6, you accept the Terms of Use" for it. They also say it is not
+loaded when caching is disabled.
+
+`setup-gradle` runs with caching in six jobs: five in `android.yml`
+(configure, apk, apk-release, kotlin-tests, screens) and the desktop build.
+`apk-release` is the job that decodes the release keystore from the
+repository secrets once they are set (OTRV4PLUS_RELEASE_KEYSTORE_B64 and
+the rest). A component nobody here can read would run beside the signing
+key.
+
+### Impact
+
+Accepting third-party licence terms is the owner's decision, not a
+maintenance round's. The supply-chain cost is closed code in the job that
+signs the APK. The pull request's checks otherwise passed. One job failed
+to resolve the Chaquopy plugin while four other Gradle jobs in the same
+run resolved it: by that evidence, a passing network failure, not the
+upgrade.
+
+### What would resolve it
+
+Any of:
+- Take the six GitHub actions, and keep `gradle/actions` at 4, or 5.0.2,
+  the last release under the MIT licence alone (a Dependabot `ignore` for
+  its major version 6 stops the proposal).
+- Take v6 with `cache-disabled: true` in every `setup-gradle` step, so the
+  component is never loaded. CI is slower.
+- Take v6 as it is, accepting the terms.
+
+Whichever is chosen, the `apk-release` job should not run code that cannot
+be reviewed.
+
+## D5 — openmls 0.10.0 not taken: an API migration with a re-vendored patch
+
+**Status: OPEN, a decision for the owner (2026-12-28). openmls stays at
+exactly 0.9.2 and the vendored openmls_traits at 0.6.0. Dependabot #35
+proposes openmls 0.10.0 together with ml-kem 0.3.8 (D1).**
+
+### What it would take
+
+openmls 0.10.0 and openmls_traits 0.7.0 were released on 2026-12-22. No
+RustSec advisory names 0.9.2 (cargo audit, 2026-12-28). The crate ships no
+changelog, and the project's own release notes are on a site this
+environment cannot read, so the reason for the release is not recorded
+here. What the source shows:
+- openmls_traits 0.7.0 changes its crypto, storage and public-storage
+  traits and its types. `Rust/mls/src/provider.rs` and
+  `Rust/mls/src/storage.rs` implement those traits, so both need porting.
+- The private code points of the hybrid suite (`Rust/vendor/VENDORED.md`)
+  are a patch to openmls_traits. The recorded diff does not apply to 0.7.0
+  (one hunk in `src/types.rs` fails), so the crate has to be vendored
+  again and the change made by hand.
+- Both need Rust 1.94; the minimum here is 1.91, which openmls 0.9.2 set.
+
+### Impact
+
+None known: this is not a security fix that anyone has stated. But a
+maintenance round must not migrate the API of a crate on the group
+protocol's path while no device test can follow it.
+
+### What would resolve it
+
+A planned change: vendor openmls_traits 0.7.0 again with the three code
+points, port the provider and the storage, raise `rust-version`, run the
+MLS suite, the five-way group tests and the HPKE cross-check, then test
+secure groups and group calls on devices before release.

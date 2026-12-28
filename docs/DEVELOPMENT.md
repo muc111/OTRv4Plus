@@ -173,7 +173,9 @@ shadows the module in `.venv`, and build.sh removes it. The test build the
 Python suite needs is below.
 
 The post-quantum primitives are the pure-Rust `ml-kem` / `ml-dsa` crates,
-which have no platform-specific assembly. (The former `pqcrypto-mlkem` /
+which have no platform-specific code of their own; the SHA-3 under them (the
+`keccak` crate) uses the ARMv8 SHA-3 instructions on a CPU that reports them
+(docs/SECURITY_ISSUES.md D1). (The former `pqcrypto-mlkem` /
 `pqcrypto-mldsa` C bindings needed `--no-default-features` on Termux/aarch64
 to dodge a `SIGILL` from their AVX2/NEON paths; that concern is gone.)
 
