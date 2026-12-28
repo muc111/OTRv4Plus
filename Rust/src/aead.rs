@@ -179,6 +179,58 @@ mod tests {
         assert!(result.is_err(), "wrong aad must reject");
     }
 
+    /// Known answers, not only a round trip: counter mode is symmetric, so
+    /// a wrong but repeatable keystream would still round-trip, and the tag
+    /// would still catch tampering. Test cases 13-16 of the GCM
+    /// specification (McGrew and Viega; the AES-256 ones), and a 1000-byte
+    /// message, long enough for the eight-block parallel path and a partial
+    /// last block, whose answer was computed with OpenSSL (Python
+    /// cryptography 51.0.1) on 2026-12-28. OpenSSL gives the specification's
+    /// answers for the first four.
+    #[test]
+    fn aead_known_answers() {
+        use sha2::{Digest, Sha256};
+        let h = |s: &str| hex::decode(s).expect("test vector is hex");
+        let check = |key: &[u8], iv: &[u8], pt: &[u8], aad: &[u8], ct_tag: &[u8]| {
+            let cipher = Aes256Gcm::new_from_slice(key).expect("test key is 32 bytes");
+            let iv: [u8; 12] = iv.try_into().expect("test nonce is 12 bytes");
+            let out = cipher.encrypt(&Nonce::from(iv), Payload { msg: pt, aad }).expect("encrypt");
+            assert_eq!(hex::encode(&out), hex::encode(ct_tag));
+            let back = cipher.decrypt(&Nonce::from(iv), Payload { msg: ct_tag, aad }).expect("decrypt");
+            assert_eq!(&back[..], pt);
+        };
+        let k0 = [0u8; 32];
+        let iv0 = [0u8; 12];
+        let k = h("feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308");
+        let iv = h("cafebabefacedbaddecaf888");
+        let aad = h("feedfacedeadbeeffeedfacedeadbeefabaddad2");
+        let pt = h("d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a72\
+                    1c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b391aafd255");
+        let ct = h("522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa\
+                    8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f662898015ad");
+        // Test case 13: empty message.
+        check(&k0, &iv0, b"", b"", &h("530f8afbc74536b9a963b4f1c4cb738b"));
+        // Test case 14: one zero block.
+        check(&k0, &iv0, &[0u8; 16], b"",
+              &h("cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919"));
+        // Test case 15: four blocks, no associated data.
+        check(&k, &iv, &pt, b"", &[&ct[..], &h("b094dac5d93471bdec1a502270e3cc6c")[..]].concat());
+        // Test case 16: 60 bytes (a partial last block) with associated data.
+        check(&k, &iv, &pt[..60], &aad, &[&ct[..60], &h("76fc6ece0f4e1768cddf8853bb2d551b")[..]].concat());
+
+        // 1000 bytes: 62 whole blocks and a half one.
+        let long: Vec<u8> = (0..1000u32).map(|i| (i % 251) as u8).collect();
+        let cipher = Aes256Gcm::new_from_slice(&k).expect("test key is 32 bytes");
+        let iv: [u8; 12] = iv[..].try_into().expect("test nonce is 12 bytes");
+        let out = cipher.encrypt(&Nonce::from(iv), Payload { msg: &long, aad: &aad }).expect("encrypt");
+        let (body, tag) = out.split_at(long.len());
+        assert_eq!(hex::encode(tag), "984a889e20a1a5a2171abfea5040bee7");
+        assert_eq!(hex::encode(Sha256::digest(body)),
+                   "08cd861a8afa080499d3ac08d09038ebb767f3269eb2287a9229fb2ad555787a");
+        let back = cipher.decrypt(&Nonce::from(iv), Payload { msg: &out, aad: &aad }).expect("decrypt");
+        assert_eq!(back, long);
+    }
+
     /// Tampered ciphertext must fail.
     #[test]
     fn aead_tampered_ct_rejected() {
