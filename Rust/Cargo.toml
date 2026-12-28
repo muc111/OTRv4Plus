@@ -183,7 +183,11 @@ crypto-bigint = { version = "0.7.11", optional = true, features = ["zeroize"] }
 # replaced by the pure-Rust RustCrypto crates. Byte formats are identical
 # (expanded dk 3168, ek 1568, ct 1568; expanded sk 4896, vk 2592, sig 4627),
 # cross-checked in Rust/audit. No FFI, so #![forbid(unsafe_code)] is kept.
-ml-kem = { version = "0.3.4", optional = true, default-features = false, features = ["alloc", "zeroize"] }
+# ml-kem is held at exactly 0.3.7 (2026-12-28): 0.3.8 adds AVX2 and NEON
+# code paths with `unsafe` intrinsics, where 0.3.7 and every earlier release
+# have none, and CI does not yet run the NIST vectors on ARM, whose NEON path
+# the phones would take. The owner's decision: docs/SECURITY_ISSUES.md.
+ml-kem = { version = "=0.3.7", optional = true, default-features = false, features = ["alloc", "zeroize"] }
 ml-dsa = { version = "0.1.2", optional = true, default-features = false, features = ["alloc", "zeroize"] }
 
 # v10.13.0: Argon2id for the SMP passphrase stretch (SMP wire version 0x03).
