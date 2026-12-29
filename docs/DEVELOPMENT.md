@@ -371,8 +371,10 @@ retain sensitive data in the small-object arenas.
 - `ml-kem` 0.3 (FIPS 203), `ml-dsa` 0.1 (FIPS 204) — pure-Rust RustCrypto,
   `#![forbid(unsafe_code)]`, hedged ML-DSA signing. NIST ACVP vectors pinned
   against them in `Rust/audit`.
-- `crypto-bigint` 0.5 — constant-time modular exponentiation for SMP. Promoted
-  from transitive to direct dependency at v10.7.6.
+- `crypto-bigint` 0.7 — constant-time modular exponentiation for SMP
+  (`FixedMontyForm`). A direct dependency since v10.7.6; 0.5 until 2026-10-25
+  (RUSTSEC-2026-0387). Whether its constant-time guarantee covers the release
+  build's overflow checks is docs/SECURITY_ISSUES.md D2.
 - `num-bigint` — still used for public-value ZKP arithmetic and random sampling
   (no secret-dependent timing in those paths). See the known limitation in
   [SECURITY.md](../SECURITY.md) regarding the ZKP scalar response.
@@ -380,12 +382,24 @@ retain sensitive data in the small-object arenas.
 - `aes-gcm` 0.11, `sha3` 0.12, `zeroize`, `subtle` — AEAD, hashing, wiping,
   constant-time comparison.
 
-- `pyo3` 0.29 — the Python/Rust boundary itself. See the upgrade procedure
+- `pyo3` 0.30 — the Python/Rust boundary itself. See the upgrade procedure
   below; this one does not get bumped casually.
 
-Run `cargo audit` (`cargo install cargo-audit`) on-device for the authoritative
-CVE check against the live RustSec database. `cargo update -p dashmap --precise
-5.5.3` is recommended.
+`cargo audit` checks both shipped lockfiles (`Rust/Cargo.lock`,
+`Rust/mls/Cargo.lock`) against the RustSec database in CI
+(`.github/workflows/rust-audit.yml`: on every manifest or lockfile change and
+weekly). Run it locally with `cargo install cargo-audit`.
+
+The Gradle builds verify every dependency they download against a committed
+checksum list: `desktop/gradle/verification-metadata.xml` for the desktop and
+`android/gradle/verification-metadata.xml` for the APK (strict, added by
+`.github/scripts/gradle.sh`; docs/SECURITY_ISSUES.md C2). So a Gradle
+dependency upgrade, Dependabot's included, has to refresh the list in the same
+change. For Android: remove the file, and each Gradle job writes the checksums
+it saw, and the `checksums` job prints the merged file in its log; review it
+and commit it, and the next run verifies against it. An entry added by hand
+must be checked against the checksum its repository publishes, and say so in
+its `origin`.
 
 ### Upgrading PyO3
 
@@ -454,6 +468,10 @@ belongs in Rust behind `zeroize()`, not in a panel.
 
 ## Native APK
 
-Packaging a signed `.apk` bundling the Python interpreter and the Rust `.so` has
-been investigated but is non-trivial. Termux is the supported development
-environment; a native APK is future work (see [ROADMAP.md](ROADMAP.md)).
+The Android app is in `android/`: a Compose UI, with the Python engine and
+`android_bridge/` embedded by Chaquopy, and the Rust core built as a Python
+extension for arm64-v8a and x86_64. `.github/workflows/android.yml` builds,
+tests and publishes it: one APK on the Releases page, numbered as
+[VERSIONING.md](VERSIONING.md) describes. How it is put together:
+[ANDROID_ARCHITECTURE_AUDIT.md](ANDROID_ARCHITECTURE_AUDIT.md) and the other
+`docs/ANDROID_*.md`.
