@@ -1747,7 +1747,14 @@ build and sign the APK.
    say (fail closed). Regression gate:
    `tests/test_android_gradle_dependency_verification.py`.
 2. Merge the five files, review them, and commit
-   `android/gradle/verification-metadata.xml`.
+   `android/gradle/verification-metadata.xml`. The development environment
+   cannot download workflow artifacts (their storage host is outside its
+   network policy), so since round 4 (2026-12-29) a `checksums` job in
+   `android.yml` merges them on the runner with
+   `.github/scripts/merge-verification-metadata.py` and prints the result
+   in its log. The script keeps Gradle's layout byte for byte and refuses
+   two different checksums for one artifact
+   (`tests/test_merge_verification_metadata.py`).
 
 ### Residual and cost
 

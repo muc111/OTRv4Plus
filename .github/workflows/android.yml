@@ -1024,3 +1024,45 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/publish-experimental-apk.sh
+
+  # ---------------------------------------------------------------------------
+  # docs/SECURITY_ISSUES.md C2, step 2: while android/gradle/verification-
+  # metadata.xml is not committed, each Gradle job above writes the checksums
+  # of what it downloaded. No one job downloads everything, so this joins
+  # them into the one file to commit (.github/scripts/merge-verification-
+  # metadata.py, which refuses two different checksums for one artifact) and
+  # prints it, so it can be read from the log, reviewed and committed. The
+  # publish job does not wait for this one.
+  # ---------------------------------------------------------------------------
+  checksums:
+    name: Dependency checksums, merged (while none are committed)
+    needs: [configure, apk, apk-release, kotlin-tests, screens]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: android-verification-metadata-*
+          path: checksums
+      - name: Merge, and print the file to commit
+        run: |
+          set -o pipefail
+          files=$(find checksums -name verification-metadata.xml | sort)
+          if [ -z "$files" ]; then
+            echo "No job wrote checksums: android/gradle/verification-metadata.xml is committed."
+            exit 0
+          fi
+          echo "Merging: $files"
+          python3 .github/scripts/merge-verification-metadata.py $files > merged-verification-metadata.xml
+          echo "----- BEGIN android/gradle/verification-metadata.xml -----"
+          cat merged-verification-metadata.xml
+          echo "----- END android/gradle/verification-metadata.xml -----"
+          sha256sum merged-verification-metadata.xml
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-verification-metadata-merged
+          path: merged-verification-metadata.xml
+          if-no-files-found: ignore
