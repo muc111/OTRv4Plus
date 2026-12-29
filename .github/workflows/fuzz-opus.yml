@@ -50,7 +50,7 @@ jobs:
           # The schedule fuzzes `dev`; a manual run, the branch it was
           # started on.
           ref: ${{ github.event_name == 'schedule' && 'dev' || '' }}
-      - uses: dtolnay/rust-toolchain@nightly
+      - uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394 # nightly branch
       # The same cargo-fuzz as the core's fuzzing (fuzz.yml), and its cache.
       - uses: actions/cache@v4
         with:

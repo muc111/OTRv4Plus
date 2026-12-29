@@ -1681,3 +1681,39 @@ A planned change: vendor openmls_traits 0.7.0 again with the three code
 points, port the provider and the storage, raise `rust-version`, run the
 MLS suite, the five-way group tests and the HPKE cross-check, then test
 secure groups and group calls on devices before release.
+
+## C1 — Third-party CI actions ran on movable tags and branches
+
+**Status: RESOLVED (2026-12-29), with a residual: GitHub's own actions are
+still referenced by major-version tag.**
+
+### What was wrong
+
+`dtolnay/rust-toolchain` ran on its `stable` and `nightly` branches (10
+steps) and `gradle/actions/setup-gradle` on its `v4` tag (6 steps,
+`apk-release` among them). A tag or branch can be moved to new code by
+whoever controls the action's repository, and the next run executes it. In
+`android.yml` that includes the jobs that build the APK, the job that would
+sign it with the release key once that is configured, and, two steps
+later, the one that publishes it.
+
+### The fix
+
+Each is pinned to the commit its ref resolved to in this repository's own
+runs (every job log names it), with the ref in a comment:
+`dtolnay/rust-toolchain@e3de266d…` (stable), `@433b3478…` (nightly),
+`gradle/actions/setup-gradle@ed408507…` (v4). The toolchains themselves
+still come from rustup's channels, as before.
+
+### Regression gate
+
+`tests/test_ci_third_party_actions_pinned.py`: every action whose owner is
+not `actions` must be referenced by a 40-character commit with a comment.
+Checked by mutation: putting `@stable` back fails it.
+
+### Residual
+
+`actions/checkout`, `setup-python`, `cache`, `setup-java`, `upload-artifact`
+and `download-artifact` are on major tags, so GitHub could change the code
+under them. Pinning them too would be the same change; their major-version
+upgrades wait on D4's decision (Dependabot #24).
