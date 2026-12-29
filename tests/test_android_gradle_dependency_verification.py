@@ -43,7 +43,11 @@ def _project(path, git=True):
     if git:
         subprocess.run(GIT + ["init", "-q"], cwd=path, check=True)
     gradlew = path / "gradlew"
-    gradlew.write_text("#!/bin/sh\necho \"ARGS: $*\"\n")
+    # Like Gradle: asked to write checksums, it writes the file.
+    gradlew.write_text("#!/bin/sh\necho \"ARGS: $*\"\n"
+                       "case \"$*\" in *--write-verification-metadata*)\n"
+                       "  mkdir -p gradle && echo '<written/>' > gradle/verification-metadata.xml;;\n"
+                       "esac\n")
     gradlew.chmod(0o755)
     return path
 
@@ -58,6 +62,8 @@ def test_with_nothing_committed_each_run_writes_the_checksums(tmp_path):
     project = _project(tmp_path)
     args = _args(project, "./gradlew", ":app:assembleDebug", "--no-daemon")
     assert args == "ARGS: :app:assembleDebug --no-daemon --write-verification-metadata sha256"
+    # ... and leaves a copy for the job to upload.
+    assert (project / "build" / "verification-metadata.written.xml").read_text() == "<written/>\n"
 
 
 def test_a_file_written_by_an_earlier_run_is_not_yet_a_reference(tmp_path):
@@ -75,6 +81,9 @@ def test_once_committed_every_artifact_is_verified(tmp_path):
     subprocess.run(GIT + ["commit", "-q", "-m", "checksums"], cwd=project, check=True)
     args = _args(project, "./gradlew", ":app:assembleRelease")
     assert args == "ARGS: :app:assembleRelease --dependency-verification strict"
+    # Nothing written, so nothing for the job to upload: the merge job then
+    # has nothing to merge, rather than five copies of the committed file.
+    assert not (project / "build" / "verification-metadata.written.xml").exists()
 
 
 def test_other_commands_are_left_alone(tmp_path):

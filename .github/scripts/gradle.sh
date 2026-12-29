@@ -34,12 +34,16 @@ LOG="${GRADLE_LOG:-$(mktemp)}"
 # git says is untracked was written by an earlier run of this job (configure
 # runs Gradle three times) and is not a reference yet. Any other file that is
 # there is verified against, also when git cannot say: fail closed.
+WRITING=0
 if [ "${1:-}" = "./gradlew" ]; then
     META=gradle/verification-metadata.xml
     if [ ! -f "$META" ]; then
-        set -- "$@" --write-verification-metadata sha256
+        WRITING=1
     elif git rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
          ! git ls-files --error-unmatch "$META" >/dev/null 2>&1; then
+        WRITING=1
+    fi
+    if [ "$WRITING" = 1 ]; then
         set -- "$@" --write-verification-metadata sha256
     else
         set -- "$@" --dependency-verification strict
@@ -48,6 +52,11 @@ fi
 
 "$@" 2>&1 | tee "$LOG"
 status=$?
+# What this run wrote, apart from the committed file, for the job to upload:
+# once the file is committed nothing is copied, so nothing stale is uploaded.
+if [ "$WRITING" = 1 ] && [ -f gradle/verification-metadata.xml ]; then
+    mkdir -p build && cp gradle/verification-metadata.xml build/verification-metadata.written.xml
+fi
 if [ "$status" -eq 0 ]; then
     exit 0
 fi

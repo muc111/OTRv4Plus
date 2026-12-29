@@ -222,7 +222,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-verification-metadata-configure
-          path: android/gradle/verification-metadata.xml
+          path: android/build/verification-metadata.written.xml
           if-no-files-found: ignore
 
       - name: Keep the licence report
@@ -564,7 +564,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-verification-metadata-apk
-          path: android/gradle/verification-metadata.xml
+          path: android/build/verification-metadata.written.xml
           if-no-files-found: ignore
 
       - uses: actions/download-artifact@v4
@@ -767,7 +767,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-verification-metadata-apk-release
-          path: android/gradle/verification-metadata.xml
+          path: android/build/verification-metadata.written.xml
           if-no-files-found: ignore
 
       - uses: actions/download-artifact@v4
@@ -884,7 +884,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-verification-metadata-kotlin-tests
-          path: android/gradle/verification-metadata.xml
+          path: android/build/verification-metadata.written.xml
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
@@ -947,7 +947,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: android-verification-metadata-screens
-          path: android/gradle/verification-metadata.xml
+          path: android/build/verification-metadata.written.xml
           if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
@@ -1049,7 +1049,7 @@ jobs:
       - name: Merge, and print the file to commit
         run: |
           set -o pipefail
-          files=$(find checksums -name verification-metadata.xml | sort)
+          files=$(find checksums -name verification-metadata.written.xml | sort)
           if [ -z "$files" ]; then
             echo "No job wrote checksums: android/gradle/verification-metadata.xml is committed."
             exit 0
