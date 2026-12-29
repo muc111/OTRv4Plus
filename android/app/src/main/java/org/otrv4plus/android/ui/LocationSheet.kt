@@ -5,8 +5,6 @@ package org.otrv4plus.android.ui
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -227,8 +225,9 @@ fun LocationCard(pin: Location.Pin) {
                  fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 TextButton(onClick = {
-                    context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                        ClipData.newPlainText("Plus Code", "${pin.code} (${Location.coordinates(pin)})"))
+                    // A place is sensitive: the system's clipboard preview
+                    // shows it hidden (SensitiveClipboard.kt).
+                    copySensitive(context, "Plus Code", "${pin.code} (${Location.coordinates(pin)})")
                 }) { Text("Copy") }
                 TextButton(onClick = { confirmOpen = true }) { Text("Open in maps app") }
             }

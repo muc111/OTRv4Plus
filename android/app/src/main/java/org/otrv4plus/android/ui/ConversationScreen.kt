@@ -564,7 +564,7 @@ internal val QUICK_REACTIONS = listOf("\uD83D\uDC4D", "\u2764\uFE0F", "\uD83D\uD
 @Composable
 internal fun MessageActions(message: Message, model: ChatViewModel,
                            onOpenChat: ((String) -> Unit)? = null) {
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     Box {
         Text("\u22EF", style = MaterialTheme.typography.labelLarge,
              color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -583,7 +583,9 @@ internal fun MessageActions(message: Message, model: ChatViewModel,
             HorizontalDivider()
             DropdownMenuItem(text = { Text("Reply") }, onClick = { model.startReply(message) })
             DropdownMenuItem(text = { Text("Copy") }, onClick = {
-                clipboard.setText(androidx.compose.ui.text.AnnotatedString(message.body))
+                // Marked sensitive: the system's clipboard preview, outside
+                // FLAG_SECURE's reach, shows it hidden (SensitiveClipboard.kt).
+                copySensitive(context, "Message", message.body)
                 model.actionsFor = null
             })
             // A secure-group member, by the address MLS proved (never the
