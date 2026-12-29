@@ -101,7 +101,7 @@ AI-assisted analysis, but not independently audited.**
 | Compromised endpoint at time of message | Out of scope. If the device has malware, no messaging app helps. |
 | Compromised endpoint after message is sent | Skipped message keys cached for out-of-order delivery: up to 1000 skipped in one gap, 2000 held in all. They are wiped on session close or eviction, not after each message. |
 | Side-channel timing analysis on Python | Python is not constant-time. Rust core uses constant-time crypto via `ed448-goldilocks-plus` and `subtle`. |
-| Side-channel on SMP modular exponentiation | Constant-time as of v10.7.6: SMP `modpow` uses `crypto-bigint` 0.7.8 `FixedMontyForm` (Montgomery form; 0.7.8 since 2026-10-25 for RUSTSEC-2026-0387, which found secret-dependent branches in 0.5's Montgomery multiplication), not `num-bigint`'s variable-time `modpow`. The secret SMP exponents (blinding scalars, the secret, ZKP randomisers) no longer leak via exponentiation timing. |
+| Side-channel on SMP modular exponentiation | Constant-time as of v10.7.6: SMP `modpow` uses `crypto-bigint` 0.7 `FixedMontyForm` (Montgomery form; 0.7.8 from 2026-10-25 for RUSTSEC-2026-0387, which found secret-dependent branches in 0.5's Montgomery multiplication, and 0.7.12 since 2026-12-28), not `num-bigint`'s variable-time `modpow`. The secret SMP exponents (blinding scalars, the secret, ZKP randomisers) no longer leak via exponentiation timing. One open question: crypto-bigint documents its constant-time behaviour for a build with overflow checks off, and the release build turns them on (docs/SECURITY_ISSUES.md D2). |
 | Side-channel on the Rust core | `ed448-goldilocks-plus`, `x448`, and `crypto-bigint` claim constant-time but have not been formally audited. Treat as best-effort. |
 | Traffic analysis | Visible message size and timing leak metadata. Use a transport that pads (I2P with destinations does some of this; Tor does less). |
 | Replay across sessions | DAKE includes both peers' fresh randomness, so a replay of an old DAKE produces a different session. Replay within a session is rejected by ratchet message counters. |
@@ -526,7 +526,7 @@ Tests: `tests/test_pdf_isolation.py` (isolation and wiring), `PdfScanTest`
 
 ## Known issues and limitations
 
-1. **Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.1 is the only viable pure-Rust Ed448, and its `kex` feature the X448 (it replaced `x448` 0.6); it has had no formal review. ML-KEM-1024 and ML-DSA-87 are RustCrypto's pure-Rust `ml-kem` 0.3.4 (FIPS 203) and `ml-dsa` 0.1.2 (FIPS 204), checked against NIST ACVP vectors in `Rust/audit` but not formally reviewed. (Until v10.32 they were the PQClean-derived `pqcrypto-mlkem` and `pqcrypto-mldsa`.)
+1. **Rust crypto crates are not audited.** `ed448-goldilocks-plus` 0.18.2 is the only viable pure-Rust Ed448, and its `kex` feature the X448 (it replaced `x448` 0.6); it has had no formal review. ML-KEM-1024 and ML-DSA-87 are RustCrypto's pure-Rust `ml-kem` 0.3.7 (FIPS 203) and `ml-dsa` 0.1.3 (FIPS 204), checked against NIST ACVP vectors in `Rust/audit`, on x86-64 and ARM64, but not formally reviewed. (Until v10.32 they were the PQClean-derived `pqcrypto-mlkem` and `pqcrypto-mldsa`.)
 
 2. **No persistent identity vault for IRC.** IRC identity keys regenerate at every launch and fingerprints change each time — correct for ephemeral IRC nicks. **XMPP is different as of v10.12.0**: it holds a persistent sealed identity so that a stable JID has a stable fingerprint and TOFU can mean something. See caveats 5 and 5b.
 

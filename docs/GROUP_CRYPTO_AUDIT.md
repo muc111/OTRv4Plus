@@ -7,7 +7,8 @@ Repository state `51c7ebb`, `otrv4_core 0.10.26`, client `10.14.0`.
 
 > **Note (2026-12-18):** the crate table below is of that state. Since then X448
 > is `ed448-goldilocks-plus`'s own (the `x448` crate is gone), ML-KEM-1024 and
-> ML-DSA-87 are RustCrypto's `ml-kem` 0.3.4 and `ml-dsa` 0.1.2 (the PQClean
+> ML-DSA-87 are RustCrypto's `ml-kem` 0.3.4 and `ml-dsa` 0.1.2 (0.3.7 and 0.1.3
+> since 2026-12-28; the PQClean
 > crates are gone), and the core takes `aes-gcm` 0.11, `sha3` 0.12, `hkdf` 0.13,
 > `sha2` 0.11 and `argon2` 0.6. Groups were built (see
 > [MLS_FEASIBILITY.md](MLS_FEASIBILITY.md)). The current list is

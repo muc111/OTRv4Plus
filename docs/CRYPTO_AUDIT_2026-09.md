@@ -133,7 +133,8 @@ AUDIT_HANDOFF.md):
 
 > **Since this audit (noted 2026-12-18):** X448 is `ed448-goldilocks-plus`
 > 0.18.1's own (`x448` removed). ML-KEM-1024 and ML-DSA-87 are RustCrypto's
-> `ml-kem` 0.3.4 and `ml-dsa` 0.1.2: recommendation 2 below was done, and the
+> `ml-kem` 0.3.4 and `ml-dsa` 0.1.2 (0.3.7 and 0.1.3 since 2026-12-28, with
+> `ed448-goldilocks-plus` 0.18.2): recommendation 2 below was done, and the
 > PQClean crates of A7 and A8 are gone. The core takes `aes-gcm` 0.11,
 > `sha3` 0.12, `hmac` 0.13, `hkdf` 0.13 and `argon2` 0.6; OpenMLS is 0.9.2. The
 > DAKE3 ML-DSA-87 signature went with protocol v3. The current list is
