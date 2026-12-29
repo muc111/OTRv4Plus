@@ -1449,7 +1449,7 @@ Removing the SCRAM restriction or the change check each fails 3 of them
 
 ## D1 — ml-kem 0.3.8 and keccak 0.2.3 bring `unsafe` SIMD code: held
 
-**Status: OPEN, a decision for the owner (2026-12-28). The build pins ml-kem
+**Status: DECIDED (2026-12-29; the owner delegated the decision on 2026-12-29: 'select most secure options for answers and proceed'): held. The build pins ml-kem
 to exactly 0.3.7 (`Rust/Cargo.toml`, `Rust/mls/Cargo.toml`, and the audit
 crate's `=0.3.7`). keccak, which the SHA-3 crate uses and so ML-KEM, ML-DSA
 and every SHAKE in the core, stays at 0.2.2 in every lockfile (round 2): it
@@ -1515,9 +1515,19 @@ the SHA-3 instructions on its ARM64 runner. Or, if the owner wants no
 SIMD or assembly under SHA-3 at all, build with `keccak_backend="soft"`:
 slower SHAKE everywhere, and a change to what the phones run.
 
+### Decision (2026-12-29)
+
+Held: ml-kem stays at exactly 0.3.7 and keccak at 0.2.2, so no new `unsafe`
+code enters the cryptographic path unreviewed. Each later release is reviewed
+in the maintenance rounds, and is taken only when its NIST vectors and the
+PQClean differential tests pass on x86-64 and ARM64 (`acvp.yml`), a timing
+check of the changed code is clean, and the docs say what platform-specific
+code it adds. Dependabot keeps proposing them, as a reminder; its pull
+requests that carry them are not merged.
+
 ## D2 — The release profile's overflow checks reach the constant-time crates
 
-**Status: OPEN, a decision for the owner (2026-12-28). Nothing changed.**
+**Status: DECIDED (2026-12-29; the owner delegated the decision on 2026-12-29: 'select most secure options for answers and proceed'): overflow checks stay on everywhere.**
 
 ### What it is
 
@@ -1558,10 +1568,20 @@ overflow-checks = false
 fail-closed setting the owner chose, so it is the owner's call. The dudect
 harness could measure SMP's exponentiation both ways first.
 
+### Decision (2026-12-29)
+
+Overflow checks stay on in every crate. An arithmetic overflow anywhere in the
+cryptographic stack then aborts instead of silently computing a wrong value,
+which fails closed. A check on an overflow that never happens costs the same
+time for every input, so it is not expected to leak, and that expectation is
+to be measured: SMP's modular exponentiation under the release profile with
+the dudect harness (`Rust/audit/tests/timing_dudect.rs`). If the measurement
+shows a leak, the per-package override above is the remedy.
+
 ## D3 — The MLS suite's ML-KEM DeriveKeyPair is not draft-ietf-hpke-pq's
 
-**Status: OPEN, a decision for the owner (2026-12-28). Interoperability
-only; no weakness is known. Nothing changed.**
+**Status: DECIDED (2026-12-29; the owner delegated the decision on 2026-12-29: 'select most secure options for answers and proceed'): the construction is kept. Interoperability
+only; no weakness is known.**
 
 ### What it is
 
@@ -1602,10 +1622,17 @@ member must make together, with a version or ciphersuite marker so that
 mixed groups fail clearly, not silently. That is a wire change, so it is
 the owner's call.
 
+### Decision (2026-12-29)
+
+Kept. The labelled derivation adds domain separation that MLS already gives,
+so changing it would buy no security, and it would break every existing
+group: members on either side of the change would derive different keys from
+the same path secret. `Rust/mls/src/hpke.rs` says which derivation it is.
+
 ## D4 — gradle/actions v6 puts a closed-source component in the CI jobs
 
-**Status: OPEN, a decision for the owner (2026-12-28). Not taken: CI stays on
-`gradle/actions@v4`. Dependabot #24 proposes it.**
+**Status: DECIDED (2026-12-29; the owner delegated the decision on 2026-12-29: 'select most secure options for answers and proceed'): refused. CI stays on `gradle/actions` 4,
+pinned to a commit (C1).**
 
 ### What it is
 
@@ -1647,11 +1674,20 @@ Any of:
 Whichever is chosen, the `apk-release` job should not run code that cannot
 be reviewed.
 
+### Decision (2026-12-29)
+
+Refused: no closed component in the jobs that build and sign the APK. CI
+stays on the open-source `gradle/actions` 4 (4.4.3), pinned to its commit,
+and `.github/dependabot.yml` ignores its versions 5 and later, so the
+proposal does not come back. GitHub's own six actions are a separate matter:
+they may move to their new major versions, pinned to commits, once each
+change is checked in CI.
+
 ## D5 — openmls 0.10.0 not taken: an API migration with a re-vendored patch
 
-**Status: OPEN, a decision for the owner (2026-12-28). openmls stays at
-exactly 0.9.2 and the vendored openmls_traits at 0.6.0. Dependabot #35
-proposes openmls 0.10.0 together with ml-kem 0.3.8 (D1).**
+**Status: DECIDED (2026-12-29; the owner delegated the decision on 2026-12-29: 'select most secure options for answers and proceed'): openmls stays at exactly 0.9.2 until
+0.10.0's changes are reviewed. Dependabot #35, which also carries ml-kem
+0.3.8 (D1), is not merged.**
 
 ### What it would take
 
@@ -1681,6 +1717,16 @@ A planned change: vendor openmls_traits 0.7.0 again with the three code
 points, port the provider and the storage, raise `rust-version`, run the
 MLS suite, the five-way group tests and the HPKE cross-check, then test
 secure groups and group calls on devices before release.
+
+### Decision (2026-12-29)
+
+openmls stays at 0.9.2, which no advisory names, for now. A large change to
+the group protocol's library, with the patch for the hybrid suite to redo,
+is not taken while no device test can follow it and without knowing what it
+fixes. The next step is a review of 0.9.2 -> 0.10.0's source changes for
+security fixes. If one bears on this build, the migration is planned as its
+own change, with the MLS suite, the five-way group tests and the HPKE
+cross-check, and a CHANGELOG note for a device test of secure groups.
 
 ## C1 — Third-party CI actions ran on movable tags and branches
 
