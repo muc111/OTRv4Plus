@@ -493,7 +493,7 @@ polyval 0.7.3
     copyright license to reproduce, prepare Derivative Works of,
     Copyright (c) 2019-2026 The RustCrypto Project Developers
 
-proc-macro2 1.0.107
+proc-macro2 1.0.113
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/dtolnay/proc-macro2
@@ -693,7 +693,7 @@ syn 2.0.119
     copyright notice that is included in or attached to the work
     copyright license to reproduce, prepare Derivative Works of,
 
-syn 3.0.10
+syn 3.0.12
     Offered: MIT OR Apache-2.0
     Taken:   MIT
     Source:  https://github.com/dtolnay/syn
