@@ -4,6 +4,35 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.225-untested — 2026-12-29 — release candidate: production, not yet independently audited
+
+Client 10.33.3, Rust core 0.16.5 and desktop 0.17.2, unchanged. Talks to
+rc.224 back to rc.217: the protocol and the wire format are unchanged.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not
+yet tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 4's follow-up and round 5's Android audit.
+
+**On devices, when the owner is back:** on Android 13 or later, copy a
+message (its ⋯ menu, Copy) and a location pin (Copy): the system's preview
+should show the text hidden, and pasting should give it whole. Nothing else
+should differ from rc.224.
+
+- **A copied message or place is marked sensitive.** The app's FLAG_SECURE
+  keeps conversations out of screenshots, but from Android 13 the system
+  previews whatever is copied, outside the app's window. Copies now carry
+  ClipDescription.EXTRA_IS_SENSITIVE (`ui/SensitiveClipboard.kt`), and
+  `tests/test_android_clipboard_sensitive.py` fails on any clipboard write
+  that does not. The rest of the Android audit (exported components,
+  PendingIntents, isolated decoders, FileProvider paths, backup rules,
+  storage, logging) needed no change.
+- **The Android build verifies every Gradle download** (docs/SECURITY_ISSUES.md
+  C2, resolved). `android/gradle/verification-metadata.xml` holds the 852
+  SHA-256 checksums that rc.224's five Gradle jobs saw, merged without a
+  conflict and read back from the CI log with the checksum the runner
+  printed. Every Android Gradle run now uses `--dependency-verification
+  strict`, as the desktop's has. Each Gradle dependency upgrade now needs
+  the file refreshed.
+
 ## Android 0.7.0-experimental.rc.224-untested — 2026-12-29 — release candidate: production, not yet independently audited
 
 Client 10.33.3 (logging only), Rust core 0.16.5 and desktop 0.17.2,
