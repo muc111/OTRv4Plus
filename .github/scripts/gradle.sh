@@ -27,6 +27,25 @@ set -o pipefail
 
 LOG="${GRADLE_LOG:-$(mktemp)}"
 
+# Dependency verification (docs/SECURITY_ISSUES.md C2), as the desktop build
+# does it. Once android/gradle/verification-metadata.xml is committed, every
+# artifact Gradle downloads must match its SHA-256 there. Until then each
+# run WRITES the file, which the job uploads for review and commit. A file that
+# git says is untracked was written by an earlier run of this job (configure
+# runs Gradle three times) and is not a reference yet. Any other file that is
+# there is verified against, also when git cannot say: fail closed.
+if [ "${1:-}" = "./gradlew" ]; then
+    META=gradle/verification-metadata.xml
+    if [ ! -f "$META" ]; then
+        set -- "$@" --write-verification-metadata sha256
+    elif git rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
+         ! git ls-files --error-unmatch "$META" >/dev/null 2>&1; then
+        set -- "$@" --write-verification-metadata sha256
+    else
+        set -- "$@" --dependency-verification strict
+    fi
+fi
+
 "$@" 2>&1 | tee "$LOG"
 status=$?
 if [ "$status" -eq 0 ]; then

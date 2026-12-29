@@ -1717,3 +1717,42 @@ Checked by mutation: putting `@stable` back fails it.
 and `download-artifact` are on major tags, so GitHub could change the code
 under them. Pinning them too would be the same change; their major-version
 upgrades wait on D4's decision (Dependabot #24).
+
+## C2 — The Android build verified none of its Gradle dependencies
+
+**Status: OPEN, being fixed (2026-12-29). Step 1 landed: CI writes the
+checksums. Step 2, committing them so every run verifies, follows once a
+run's files have been reviewed.**
+
+### What was wrong
+
+The desktop build verifies every artifact Gradle downloads against
+`desktop/gradle/verification-metadata.xml` (`--dependency-verification
+strict`), and the offline Qubes build refuses to run without it. The
+Android build had no such file. AGP, AndroidX, Kotlin and the Chaquopy
+plugin were trusted as served by their repositories, in the jobs that
+build and sign the APK.
+
+### The fix, in two steps
+
+1. Every Android Gradle step runs through `.github/scripts/gradle.sh`.
+   While no `android/gradle/verification-metadata.xml` is committed, it adds
+   `--write-verification-metadata sha256`, and each of the five Gradle jobs
+   (configure, apk, apk-release, kotlin-tests, screens) uploads what it
+   wrote as an `android-verification-metadata-<job>` artifact. The build is
+   otherwise unchanged. Once the file is committed, the script adds
+   `--dependency-verification strict`. A file git reports as untracked was
+   written by an earlier run in the same job and keeps the writing mode;
+   any other file that is there is verified against, also when git cannot
+   say (fail closed). Regression gate:
+   `tests/test_android_gradle_dependency_verification.py`.
+2. Merge the five files, review them, and commit
+   `android/gradle/verification-metadata.xml`.
+
+### Residual and cost
+
+A checksum file proves that later builds get what the first one got, not
+that the first one was right. Each Gradle dependency upgrade, Dependabot's
+included, then needs the file refreshed, as the desktop's already does.
+Robolectric's Android jars, which it downloads itself at test time, are
+outside Gradle's verification.

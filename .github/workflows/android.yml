@@ -217,6 +217,14 @@ jobs:
         # docs/LICENSING_AUDIT.md §0.
         run: ../.github/scripts/gradle.sh ./gradlew :app:checkRuntimeDependencyLicences --no-daemon --console=plain
 
+      - name: Dependency checksums, while none are committed (SECURITY_ISSUES C2)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-verification-metadata-configure
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: ignore
+
       - name: Keep the licence report
         if: always()
         uses: actions/upload-artifact@v4
@@ -551,6 +559,14 @@ jobs:
         # not the "What went wrong" summary at the end.
         run: ../.github/scripts/gradle.sh ./gradlew :app:assembleDebug --no-daemon --console=plain
 
+      - name: Dependency checksums, while none are committed (SECURITY_ISSUES C2)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-verification-metadata-apk
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: ignore
+
       - uses: actions/download-artifact@v4
         with:
           name: host-core-smoke
@@ -746,6 +762,14 @@ jobs:
           OTRV4PLUS_RELEASE_KEY_PASSWORD: ${{ secrets.OTRV4PLUS_RELEASE_KEY_PASSWORD }}
         run: ../.github/scripts/gradle.sh ./gradlew :app:assembleRelease --no-daemon --console=plain
 
+      - name: Dependency checksums, while none are committed (SECURITY_ISSUES C2)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-verification-metadata-apk-release
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: ignore
+
       - uses: actions/download-artifact@v4
         with:
           name: host-core-smoke
@@ -855,6 +879,14 @@ jobs:
         # not the "What went wrong" summary at the end.
         run: ../.github/scripts/gradle.sh ./gradlew :app:testDebugUnitTest --no-daemon --console=plain
 
+      - name: Dependency checksums, while none are committed (SECURITY_ISSUES C2)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-verification-metadata-kotlin-tests
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -909,6 +941,14 @@ jobs:
       - name: Render the screens
         working-directory: android
         run: ../.github/scripts/gradle.sh ./gradlew :app:testDebugUnitTest -Pscreens --tests 'org.otrv4plus.android.screens.*' --no-daemon --console=plain
+
+      - name: Dependency checksums, while none are committed (SECURITY_ISSUES C2)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-verification-metadata-screens
+          path: android/gradle/verification-metadata.xml
+          if-no-files-found: ignore
 
       - uses: actions/upload-artifact@v4
         with:
