@@ -1049,7 +1049,8 @@ jobs:
       - name: Merge, and print the file to commit
         run: |
           set -o pipefail
-          files=$(find checksums -name verification-metadata.written.xml | sort)
+          # No job wrote any: then download-artifact made no directory at all.
+          files=$( { find checksums -name verification-metadata.written.xml 2>/dev/null || true; } | sort)
           if [ -z "$files" ]; then
             echo "No job wrote checksums: android/gradle/verification-metadata.xml is committed."
             exit 0
