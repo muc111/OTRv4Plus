@@ -71,6 +71,13 @@ updates:
     schedule:
       interval: monthly
     open-pull-requests-limit: 2
+    # gradle/actions 6 moves its caching into a proprietary component whose
+    # terms the upgrade accepts, and it would run in the job that signs the
+    # APK. Refused (docs/SECURITY_ISSUES.md D4, decided 2026-12-29): stay on
+    # the open-source 4, pinned to a commit.
+    ignore:
+      - dependency-name: "gradle/actions*"
+        versions: [">= 5"]
     groups:
       actions:
         patterns: ["*"]
