@@ -50,8 +50,8 @@ concurrency:
 
 jobs:
   test:
-    name: cargo test${{ matrix.ref && format(' on {0}', matrix.ref) || '' }}
-    runs-on: ubuntu-latest
+    name: cargo test${{ matrix.runner == 'ubuntu-24.04-arm' && ' (arm64)' || '' }}${{ matrix.ref && format(' on {0}', matrix.ref) || '' }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -59,6 +59,11 @@ jobs:
         # The weekly run: both branches. Otherwise the commit that
         # triggered the run ("" is what actions/checkout does by default).
         ref: ${{ fromJSON(github.event_name == 'schedule' && '["main", "dev"]' || '[""]') }}
+        # And on ARM64, the phones' architecture (2026-12-29): there AES-GCM,
+        # SHA-2 and SHA-3 take the ARMv8 instructions when the runner reports
+        # them, so the known-answer tests (aead_known_answers, RFC 8032 and
+        # RFC 7748) check the code the phones run. docs/SECURITY_ISSUES.md D1.
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
     defaults:
       run:
         working-directory: Rust
@@ -82,8 +87,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             Rust/target
-          key: cargo-core-test-${{ hashFiles('Rust/Cargo.lock') }}
-          restore-keys: cargo-core-test-
+          key: cargo-core-test-${{ runner.arch }}-${{ hashFiles('Rust/Cargo.lock') }}
+          restore-keys: cargo-core-test-${{ runner.arch }}-
 
       # `--locked`: the lock file as committed, or the job fails.
       - name: The core as built by default
