@@ -4,6 +4,26 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.226-untested — 2026-12-29 — release candidate: production, not yet independently audited
+
+The app is rc.225's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
+unchanged, and so is everything a device does. Still `-experimental` and
+`-untested`: rc.218's group call fixes are not yet tried on devices, and the
+last full device checklist was run on rc.194. Released only because a fix
+to the build's checksum list publishes a new APK, and the rc number rises
+with every published one.
+
+- **Android dependency verification: the last missing checksums** (C2).
+  rc.225's first strict run stopped on three BOM files the writing run had
+  not recorded (junit-bom 5.9.2 and 5.9.3, kotlinx-coroutines-bom 1.8.0), and
+  its screenshots job on two parent POMs (bc-jdk18on-bom 1.86.2,
+  guava-parent 33.7.2-jre). Each was fetched from Maven Central and checked
+  against the checksum Maven Central publishes beside it before being added;
+  the list says so in each entry. Re-running Gradle unverified to collect
+  them was ruled out: that would run unchecked build plugins in jobs that
+  can hold the signing key.
+- The checksums job no longer fails when there is nothing to merge.
+
 ## Android 0.7.0-experimental.rc.225-untested — 2026-12-29 — release candidate: production, not yet independently audited
 
 Client 10.33.3, Rust core 0.16.5 and desktop 0.17.2, unchanged. Talks to
