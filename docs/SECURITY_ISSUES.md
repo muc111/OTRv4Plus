@@ -1720,9 +1720,9 @@ upgrades wait on D4's decision (Dependabot #24).
 
 ## C2 — The Android build verified none of its Gradle dependencies
 
-**Status: OPEN, being fixed (2026-12-29). Step 1 landed: CI writes the
-checksums. Step 2, committing them so every run verifies, follows once a
-run's files have been reviewed.**
+**Status: RESOLVED (2026-12-29, maintenance round 5): every Android Gradle
+run verifies strictly against the committed
+`android/gradle/verification-metadata.xml`. Residuals below.**
 
 ### What was wrong
 
@@ -1754,7 +1754,13 @@ build and sign the APK.
    `.github/scripts/merge-verification-metadata.py` and prints the result
    in its log. The script keeps Gradle's layout byte for byte and refuses
    two different checksums for one artifact
-   (`tests/test_merge_verification_metadata.py`).
+   (`tests/test_merge_verification_metadata.py`). rc.224's run merged the
+   five jobs' files without a conflict: 456 components, 852 SHA-256
+   checksums, all written by Gradle, from the publishers an AGP 8.7,
+   Kotlin, Compose, Robolectric and Chaquopy build uses (JetBrains, Android
+   and Google, AndroidX, Apache, Netty and gRPC, ASM, Chaquopy, Bouncy
+   Castle). The file read back from the log had the SHA-256 the runner
+   printed (e9d8f39d…933e). Committed in round 5.
 
 ### Residual and cost
 
