@@ -4,6 +4,38 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.223-untested — 2026-12-29 — release candidate: production, not yet independently audited
+
+Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.5: its own
+code is 0.16.1's; the number rises for its dependencies (two compile-time
+crates). Talks to rc.222 back to rc.217: the protocol and the wire format
+are unchanged. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 3, on CI and the supply chain. Nothing on
+the phones should differ from rc.222.
+
+- **Third-party CI actions are pinned to commits** (docs/SECURITY_ISSUES.md
+  C1). `dtolnay/rust-toolchain` ran on movable branches and
+  `gradle/actions/setup-gradle` on a movable tag, in the jobs that build,
+  sign and publish the APK. They are now pinned to the commits those refs
+  resolved to in this repository's own runs, with a test that fails on any
+  unpinned third-party action. Token permissions were audited and need no
+  change: contents: read everywhere except the publish job (contents:
+  write) and the Opus fuzz job (issues: write).
+- **Android Gradle dependency verification, step 1** (C2). The Android
+  build verified none of its Gradle downloads; the desktop's verifies all
+  of them. Each Android Gradle job now writes the SHA-256 of everything it
+  downloads and uploads it. Once the merged file is reviewed and committed,
+  every run verifies strictly, failing closed. Tested by
+  `tests/test_android_gradle_dependency_verification.py`.
+- **The core's tests run on ARM64 too**, the phones' architecture: there
+  AES-GCM, SHA-2 and SHA-3 use the ARMv8 instructions, which the ARM64
+  runner has. So `aead_known_answers` and the RFC 8032 and RFC 7748
+  vectors now check the code the phones run.
+- **proc-macro2 1.0.113 and syn 3.0.12** (compile time only), in every
+  lockfile, with NOTICE regenerated. Still held: keccak (D1), cc (it builds
+  the Opus codec; waits for a device test of calls).
+
 ## Android 0.7.0-experimental.rc.222-untested — 2026-12-28 — release candidate: production, not yet independently audited
 
 Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.4: its own
