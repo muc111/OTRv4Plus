@@ -4,6 +4,35 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.224-untested — 2026-12-29 — release candidate: production, not yet independently audited
+
+Client 10.33.3 (logging only), Rust core 0.16.5 and desktop 0.17.2,
+unchanged. Talks to rc.223 back to rc.217: the protocol and the wire format
+are unchanged. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 4. Nothing on the phones should differ
+from rc.223: the engine's two changed lines are debug lines, and the app
+gives the engine no logger.
+
+- **No peer identity in the IRC client's debug log** (docs/SECURITY_ISSUES.md
+  I1). With `--debug`, `~/.otrv4/logs/otrv4plus.log`, written outside the
+  transcript's allowlist, named every peer, every incoming line's
+  `nick!user@host` (a host, an IP address or an I2P destination) and the
+  server. It now writes a per-run label for each: stable within the run,
+  a keyed hash under a key that is never stored. The engine's debug lines no
+  longer name the peer. `tests/test_log_identities.py` also fails on any
+  logging call in the clients or bridges that formats a bare identity.
+- **Android dependency verification, step 2a** (C2). This environment cannot
+  download workflow artifacts, so a new `checksums` job in `android.yml`
+  merges the five Gradle jobs' checksums on the runner and prints the file
+  to commit (`.github/scripts/merge-verification-metadata.py`). The script
+  keeps Gradle's layout byte for byte, and refuses two different checksums
+  for one artifact. Committing the file, after which every Android Gradle
+  run verifies strictly, is the next step.
+- Dependabot #36 replaces #24 with the same seven Actions upgrades, and
+  `gradle/actions/setup-gradle` goes to 6.5.0, which brings the proprietary
+  caching component (D4): not merged.
+
 ## Android 0.7.0-experimental.rc.223-untested — 2026-12-29 — release candidate: production, not yet independently audited
 
 Client 10.33.2 and desktop 0.17.2, unchanged. Rust core 0.16.5: its own
