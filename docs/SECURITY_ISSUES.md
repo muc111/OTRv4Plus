@@ -1763,3 +1763,47 @@ that the first one was right. Each Gradle dependency upgrade, Dependabot's
 included, then needs the file refreshed, as the desktop's already does.
 Robolectric's Android jars, which it downloads itself at test time, are
 outside Gradle's verification.
+
+## I1 — The IRC client's debug log named peers, hosts and destinations
+
+**Status: RESOLVED (2026-12-29).**
+
+### What was wrong
+
+The session transcript has been an allowlist since INV-03
+(`tests/test_log_boundary.py`), and a tracer line naming a peer reaches it
+only as `<unlogged line: N chars>`. The IRC client also writes
+`~/.otrv4/logs/otrv4plus.log` through `OTRLogger`
+(`client/otrv4plus_logging.py`), outside that boundary. With `--debug` it
+wrote `PEER=<nick>` on every protocol step, every incoming line's IRC prefix
+(`nick!user@host`, which can carry a host, an IP address or an I2P
+destination) and the server's name, and the engine's debug lines named the
+peer whose SMP secret failed to load, with the exception's text. The file
+rotates up to 60 MB and outlives the run. Without `--debug` none of these
+were written. The Android app, the desktop and the XMPP terminal client give
+the engine no logger, so its lines went nowhere there.
+
+### The fix
+
+`OTRLogger` writes `peer_label(peer)` in place of any peer or server name
+(the literal `SERVER` excepted): the same label for the same peer within a
+run, so a debug log can still be followed, from a keyed hash under a random
+key that is never stored, so it cannot be turned back into a name or matched
+across runs. The engine's two lines name the exception's class only.
+
+### Regression gate
+
+`tests/test_log_identities.py`: `OTRLogger` at DEBUG is given a nick, a
+hostmask with an IP address, a JID, an I2P destination and a server name,
+and none may reach the file. A source scan fails on any logging call in
+`client/`, `android_bridge/` or `desktop_bridge/` that formats a bare
+identity-shaped value (peer, jid, nick, host, password, body, ...).
+Checked by mutation: the raw peer back in `OTRLogger`, or in the engine's
+line, fails it.
+
+### Residual
+
+With `--debug` the on-screen debug panel still shows `[OTR:<peer>]` lines,
+which is what it is for; they are not written to a file. The scan reads
+logging calls only: a `print()` is covered by the transcript boundary, not
+by it.

@@ -4752,7 +4752,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
                         self.smp_storage.bind_into(peer, session)
             except Exception as _se:
                 self.logger.debug(
-                    f"_handle_data_message: smp_storage pre-load failed for {peer }: {_se }"
+                    f"_handle_data_message: smp_storage pre-load failed ({type (_se ).__name__ })"
                 )
             try:
                 text_bytes = session.decrypt_message(data_msg)
@@ -4791,7 +4791,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
                         self.smp_storage.bind_into(peer, session)
             except Exception as _se:
                 self.logger.debug(
-                    f"_handle_smp_message: smp_storage pre-load failed for {peer }: {_se }"
+                    f"_handle_smp_message: smp_storage pre-load failed ({type (_se ).__name__ })"
                 )
 
             if len(smp_tlv) < 4:

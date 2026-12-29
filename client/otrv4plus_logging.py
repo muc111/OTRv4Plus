@@ -9,10 +9,13 @@
 
 Moved out of otrv4+.py, which re-exports all three.
 """
+import hashlib
+import hmac
 import json
 import logging
 import logging.handlers
 import os
+import secrets
 import threading
 from typing import Any, Dict, Optional
 
@@ -20,6 +23,26 @@ import otrv4plus_debug as _debug
 from otrv4plus_config import OTRConfig
 from otrv4plus_states import colorize
 from otrv4plus_tty import colorize_username
+
+
+# A key for this run only, never stored: see peer_label.
+_PEER_LABEL_KEY = secrets.token_bytes(32)
+
+
+def peer_label(peer: Optional[str]) -> str:
+    """What a log file says instead of a peer (2026-12-29).
+
+    A nickname, JID, IRC hostmask (which can hold a host, an IP address or an
+    I2P destination) or server name must not reach a log. The same peer gets
+    the same label for the rest of the run, so a debug log can still be
+    followed. The label is a keyed hash under a random key that is never
+    stored, so it cannot be turned back into the name or matched across runs.
+    """
+    if not peer:
+        return "-"
+    digest = hmac.new(_PEER_LABEL_KEY, str(peer).encode("utf-8", "surrogatepass"),
+                      hashlib.sha256).hexdigest()
+    return "peer-" + digest[:12]
 
 
 class NullLogger:
@@ -104,13 +127,13 @@ class OTRLogger:
     def security_event(self, event: str, session_id: str, peer: str, details: dict):
         """Log security events"""
         self.security_logger.info(
-            f"EVENT={event } | SESSION={session_id } | PEER={peer } | {json .dumps (details )}"
+            f"EVENT={event } | SESSION={session_id } | PEER={peer_label (peer )} | {json .dumps (details )}"
         )
 
     def network_message(self, direction: str, peer: str, msg_type: str, length: int):
         """Log network I/O"""
         self.network_logger.debug(
-            f"DIRECTION={direction } | PEER={peer } | TYPE={msg_type } | LENGTH={length }"
+            f"DIRECTION={direction } | PEER={peer if peer == 'SERVER' else peer_label (peer )} | TYPE={msg_type } | LENGTH={length }"
         )
 
     def ui_interaction(self, action: str, panel: str, user_input: str):
@@ -120,7 +143,7 @@ class OTRLogger:
     def session_transition(self, old_state: str, new_state: str, peer: str, session_id: str):
         """Log session state transitions"""
         self.session_logger.info(
-            f"TRANSITION={old_state }→{new_state } | PEER={peer } | SESSION={session_id }"
+            f"TRANSITION={old_state }→{new_state } | PEER={peer_label (peer )} | SESSION={session_id }"
         )
 
     def info(self, msg: str):
