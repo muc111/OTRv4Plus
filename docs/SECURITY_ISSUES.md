@@ -1588,8 +1588,14 @@ exponent). Its control, textbook square-and-multiply timed the same way,
 must show. On x86-64, built as the core is (overflow checks on, LTO, one
 codegen unit): max |t| = 2.1 and 1.3 in two runs; with overflow checks off,
 0.6; the control 103.5 and 185.8. No sign that the time depends on the
-secret exponent, in either build. Evidence, not proof. The ACVP job now runs
-the same step on ARM64 too, the phones' architecture, as the core is built.
+secret exponent, in either build. Evidence, not proof.
+
+The ACVP job runs the same step on both architectures, as the core is built.
+Its first run (rc.227, 2e89391): on the ARM64 runner, the phones'
+architecture (it reports aes, pmull, sha1, sha2, sha3, sha512), max |t| =
+2.1, with the control separating the classes completely (|t| infinite); on
+the x86-64 runner, 0.5, the control 186.1. So no exponent dependence is
+seen on ARM64 either. D2 stands as decided: overflow checks stay on.
 
 ## D3 — The MLS suite's ML-KEM DeriveKeyPair is not draft-ietf-hpke-pq's
 
