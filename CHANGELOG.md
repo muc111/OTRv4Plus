@@ -4,6 +4,24 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.234-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+Client 10.33.4, Rust core 0.16.5 and desktop 0.17.3 (below). Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194.
+Maintenance round 9. Device test note: nothing a phone shows or does
+changes; only what it writes to the system log.
+
+- **The released APK no longer writes what Python prints to the system log
+  (logcat)** (docs/SECURITY_ISSUES.md I3). The voice engine's call lines
+  could name the person called and carried short fingerprints of the call's
+  keys, and `adb` and apps allowed to read the log could see them. The
+  diagnostic report keeps what it needs, as codes; the debug APK keeps the
+  log for diagnosis.
+- **A new fuzzer for secure groups**: every message posted to a room and
+  every published key package now goes through coverage-guided fuzzing too
+  (millions of runs here, no crash; CI runs it weekly).
+
 ## Desktop 0.17.3 — 2026-12-30 — pre-release
 
 Desktop only: the Android app stays rc.233 (client 10.33.4, Rust core
