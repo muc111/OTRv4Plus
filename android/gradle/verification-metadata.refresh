@@ -1,7 +1,0 @@
-The Android toolchain (docs/SECURITY_ISSUES.md D6): AGP 8.7.3 -> 9.5.3
-(Dependabot #27), Gradle 8.14.3 -> 9.9.4 (#28, pinned to the SHA-256
-Gradle publishes, read by gradle-wrapper.yml's candidate input), Kotlin
-and its Compose compiler plugin 2.4.21 -> 2.5.0 (#25; Kotlin 2.5 needs
-AGP 8.8.2 or later). The Gradle jobs add the new artifacts' checksums to
-verification-metadata.xml in this run (C7); the next push commits the
-reviewed list and removes this file.
