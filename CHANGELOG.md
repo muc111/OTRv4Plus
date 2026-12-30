@@ -4,6 +4,30 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.229-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+The app is rc.228's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
+unchanged, and nothing a device does is different. Still `-experimental` and
+`-untested`: rc.218's group call fixes are not yet tried on devices, and the
+last full device checklist was run on rc.194. Released because this round
+changes the Android workflow, which publishes, and the rc number rises with
+every published APK. Maintenance round 8, continued.
+
+- **Every CI action runs at a fixed commit**, GitHub's own included (C1's
+  residual), at their current majors: checkout and setup-python 7, cache and
+  setup-java 6, upload-artifact 7, download-artifact 8. This APK is the first
+  built with them. A downloaded artifact whose digest does not match is now
+  an error, not a warning.
+- **ML-KEM decapsulation is timed** (D1): on the shipped ml-kem 0.3.7,
+  accepted and rejected ciphertexts, and the message a ciphertext carries,
+  take the same time (max |t| 2.7 or less), and a control with a
+  variable-time check shows (|t| 28 to 192). CI runs it on x86-64 and ARM64.
+- **The held ml-kem 0.3.8 and keccak 0.2.4 go through the same checks in
+  CI**, in a copy of the tree that is thrown away, so the evidence D1 asks
+  for builds up without shipping them. In a local run on x86-64 with
+  AVX-512 they pass the NIST vectors, the differential tests and the timing
+  check. They stay held.
+
 ## Android 0.7.0-experimental.rc.228-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 The app is rc.227's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
