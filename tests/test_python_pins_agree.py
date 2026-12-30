@@ -25,6 +25,11 @@ FETCH = os.path.join(ROOT, "qubes", "packaging", "fetch-sources.sh")
 QUBES_LOCKS = [os.path.join(ROOT, "qubes", "packaging", "lock-cp%s.sha256" % v)
                for v in ("312", "313")]
 BUILD_SH = os.path.join(ROOT, "Rust", "build.sh")
+#: The workflows that build the APK's core and test the engine, at the
+#: versions above (2026-12-30: maturin floated to the newest release, and
+#: the suite installed the APK's packages unpinned).
+WORKFLOW_PINS = [os.path.join(ROOT, ".github", "workflows", w) for w in ("android.yml", "python.yml")]
+WORKFLOWS_DIR = os.path.join(ROOT, ".github", "workflows")
 
 
 def _read(path):
@@ -55,7 +60,7 @@ def _quoted_pins(path):
     """name -> version for every "name==version" a script passes to pip,
     and maturin's from a `MATURIN_VERSION="..."` line (Rust/build.sh)."""
     text = _read(path)
-    pins = {_norm(n): v for n, v in re.findall(r'"([A-Za-z0-9_.-]+)==([0-9][^"]*)"', text)}
+    pins = {_norm(n): v for n, v in re.findall(r'["\']([A-Za-z0-9_.-]+)==([0-9][^"\']*)["\']', text)}
     m = re.search(r'^MATURIN_VERSION="([0-9][^"]*)"', text, re.M)
     if m:
         pins["maturin"] = m.group(1)
@@ -93,6 +98,7 @@ def test_a_version_named_anywhere_is_named_everywhere():
                ("Rust/build.sh", _quoted_pins(BUILD_SH))]
     sources += [(os.path.relpath(p, ROOT), {n: v for n, (v, _) in _qubes_lock(p).items()})
                 for p in QUBES_LOCKS]
+    sources += [(os.path.relpath(p, ROOT), _quoted_pins(p)) for p in WORKFLOW_PINS]
     for where, pins in sources:
         for name, version in pins.items():
             named.setdefault(name, {})[where] = version
@@ -115,3 +121,24 @@ def test_a_shared_pure_python_wheel_has_the_apks_hash():
             if name in apk and name != "slixmpp":       # slixmpp's wheels are per-ABI
                 assert apk[name][0] == version
                 assert digest in apk[name][1], "%s %s in %s" % (name, version, lock)
+
+
+def test_no_workflow_installs_maturin_unpinned():
+    """maturin builds the core the APK ships. An unpinned or ranged install
+    runs whatever PyPI published that day, in the job that builds (and will
+    sign) the APK."""
+    loose = []
+    for name in sorted(os.listdir(WORKFLOWS_DIR)):
+        if not name.endswith((".yml", ".yaml")):
+            continue
+        for n, line in enumerate(_read(os.path.join(WORKFLOWS_DIR, name)).splitlines(), 1):
+            if "pip install" in line and "maturin" in line:
+                if not re.search(r'["\']maturin==[0-9][^"\']*["\']', line):
+                    loose.append("%s:%d %s" % (name, n, line.strip()))
+    assert not loose, "maturin installed without an exact version: %r" % loose
+
+
+def test_the_workflows_pin_the_apks_packages_and_maturin():
+    for path in WORKFLOW_PINS:
+        assert "maturin" in _quoted_pins(path), path
+    assert {"pysocks", "slixmpp", "pyasn1", "pyasn1-modules"} <= set(_quoted_pins(WORKFLOW_PINS[1]))

@@ -133,7 +133,7 @@ jobs:
       - name: Build otrv4_core for the host
         working-directory: Rust
         run: |
-          pip install 'maturin>=1.0,<2.0'
+          pip install "maturin==1.13.3"   # the version every build pins
           # android-opus too, so the APK's codec (and the Android voice path
           # that uses it) is exercised here, not only on a handset. The
           # Termux build (Rust/build.sh) does not enable it.
@@ -167,8 +167,10 @@ jobs:
       - name: Install what the suite imports
         run: |
           python -m pip install --upgrade pip
-          # The APK's closure, minus otrv4_core (built above).
-          pip install PySocks slixmpp argon2-cffi pyasn1 pyasn1-modules
+          # The APK's closure, minus otrv4_core (built above), at the
+          # versions android/app/python-lock.txt ships, so the suite tests
+          # what a handset runs (tests/test_python_pins_agree.py).
+          pip install "PySocks==1.7.1" "slixmpp==1.17.0" "pyasn1==0.6.5" "pyasn1-modules==0.4.2" argon2-cffi
           # Test-and-desktop only. These are answerable to a different
           # question from the list above: that one is what a handset must
           # have, this one is what a test needs in order to check a rule at

@@ -365,7 +365,11 @@ jobs:
       - name: Build the wheel
         working-directory: Rust
         run: |
-          pip install maturin
+          # The version Rust/build.sh and the Qubes build pin, kept equal by
+          # tests/test_python_pins_agree.py. It floated to the newest until
+          # 2026-12-30, so the APK's core was built with whatever PyPI had
+          # published that day (maturin 1.17.3, one day old, for rc.229).
+          pip install "maturin==1.13.3"
           maturin build --release \
             --target ${{ matrix.target }} \
             --features pyo3/extension-module,android-opus,mls \
@@ -446,7 +450,7 @@ jobs:
       - name: Build the wheel
         working-directory: Rust
         run: |
-          pip install 'maturin>=1.0,<2.0'
+          pip install "maturin==1.13.3"       # as the cross-compile above
           maturin build --release \
             --features pyo3/extension-module,android-opus,mls \
             --interpreter python${{ env.PYTHON_VERSION }} \
