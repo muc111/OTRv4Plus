@@ -4,6 +4,35 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.245-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.244 (below) with two more hardenings, found by sending both apps'
+XMPP code a stranger's stanzas and recording every answer. Client 10.34.5
+and desktop 0.18.6 (below); Rust core 0.17.0 as before, and nothing on the
+wire changes. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 13.
+
+- **The terminal app no longer answers a stranger's contact request by
+  itself** (docs/SECURITY_ISSUES.md J11). It refused each request at once,
+  and the refusal came from this device: anybody could ask, and learn that
+  you were online and how to reach this device. A request now waits for
+  `/accept` or `/deny`, as its help always said. The Android and desktop
+  apps already left requests to you.
+- **A fault in any part of the app can no longer answer a stranger** (J12).
+  When something failed while reading a message, the XMPP library sent the
+  sender an error back -- from this device. Neither app sends such errors
+  any more; nothing else changes.
+
+Device test note: adding a contact from both sides, and refusing a request,
+as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.6 — 2026-12-30 — pre-release
+
+With Android rc.245 and client 10.34.5 (above): no error goes back in
+answer to a message or presence (J12), in the engine host. Still
+pre-release; the last full device checklist was run on rc.194.
+
 ## Android 0.7.0-experimental.rc.244-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.243 (below) with one more hardening, found in the same audit. Client
