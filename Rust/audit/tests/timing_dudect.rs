@@ -215,3 +215,90 @@ fn control_a_variable_time_mod_exp_is_detected() {
     println!("control, square-and-multiply (one bit set vs random exponent): max|t| = {t:.1}");
     assert!(t > 10.0, "the harness did not see a variable-time exponentiation");
 }
+
+// ── ML-KEM-1024 decapsulation (D1) ──────────────────────────────────────
+//
+// FIPS 203's decapsulation re-encrypts the message it recovers and compares
+// the result with the ciphertext; on a mismatch it returns the
+// implicit-rejection key instead. The two outcomes must take the same time,
+// or a chosen-ciphertext attacker learns which ciphertexts were valid. Fixed
+// class: one valid ciphertext, accepted. Random class: random ciphertexts,
+// rejected. The control adds the leak the check must not have, an early-exit
+// comparison of the ciphertext, and must show. D1 asks for this check on the
+// code that ships and on any ml-kem release before it is taken.
+
+const N_DECAPS: usize = 100_000;
+
+fn mlkem_key_and_valid_ciphertext() -> (
+    ml_kem::DecapsulationKey<ml_kem::MlKem1024>,
+    ml_kem::Ciphertext<ml_kem::MlKem1024>,
+) {
+    use ml_kem::array::Array;
+    let mut seed = [0u8; 64];
+    rand::rng().fill_bytes(&mut seed);
+    let dk = ml_kem::DecapsulationKey::<ml_kem::MlKem1024>::from_seed(Array::from(seed));
+    let mut m = [0u8; 32];
+    rand::rng().fill_bytes(&mut m);
+    let (c, _k) = dk.encapsulation_key().encapsulate_deterministic(&Array::from(m));
+    (dk, c)
+}
+
+fn random_ciphertext() -> ml_kem::Ciphertext<ml_kem::MlKem1024> {
+    let mut c = ml_kem::Ciphertext::<ml_kem::MlKem1024>::default();
+    rand::rng().fill_bytes(c.as_mut_slice());
+    c
+}
+
+#[test]
+#[ignore]
+fn mlkem_decaps_accepted_vs_rejected_ciphertext() {
+    use ml_kem::Decapsulate;
+    let (dk, valid) = mlkem_key_and_valid_ciphertext();
+    let t = measure(
+        |c| if c { valid.clone() } else { random_ciphertext() },
+        |c| { black_box(dk.decapsulate(black_box(c))); },
+        N_DECAPS);
+    println!("ML-KEM-1024 decapsulate (accepted vs rejected ciphertext): max|t| = {t:.1}");
+    assert!(t < 10.0);
+}
+
+/// The secret the ciphertext carries: valid ciphertexts of an all-zero
+/// message against valid ciphertexts of random ones. Decryption, the
+/// re-encryption and its noise sampling all run on that message.
+#[test]
+#[ignore]
+fn mlkem_decaps_fixed_vs_random_message() {
+    use ml_kem::array::Array;
+    use ml_kem::Decapsulate;
+    let (dk, _) = mlkem_key_and_valid_ciphertext();
+    let ek = dk.encapsulation_key();
+    let fixed = ek.encapsulate_deterministic(&Array::from([0u8; 32])).0;
+    let t = measure(
+        |c| if c { fixed.clone() } else {
+            let mut m = [0u8; 32];
+            rand::rng().fill_bytes(&mut m);
+            ek.encapsulate_deterministic(&Array::from(m)).0
+        },
+        |c| { black_box(dk.decapsulate(black_box(c))); },
+        N_DECAPS);
+    println!("ML-KEM-1024 decapsulate (zero vs random message): max|t| = {t:.1}");
+    assert!(t < 10.0);
+}
+
+#[test]
+#[ignore]
+fn control_a_variable_time_decaps_rejection_is_detected() {
+    use ml_kem::Decapsulate;
+    let (dk, valid) = mlkem_key_and_valid_ciphertext();
+    let t = measure(
+        |c| if c { valid.clone() } else { random_ciphertext() },
+        |c| {
+            black_box(dk.decapsulate(black_box(c)));
+            // The leak: the ciphertext compared byte by byte, stopping at
+            // the first difference, as a variable-time check would.
+            black_box(leaky_eq(black_box(c.as_slice()), black_box(valid.as_slice())));
+        },
+        N_DECAPS);
+    println!("control, decapsulate + early-exit ciphertext compare: max|t| = {t:.1}");
+    assert!(t > 10.0, "the harness cannot see a variable-time rejection (|t|={t:.1}); the decapsulation result means nothing");
+}
