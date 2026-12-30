@@ -2506,3 +2506,36 @@ its input) and
 Checked by mutation: with the publish step unconditional, or the marker
 ignored, a test fails.
 
+## D6 — The toolchain majors (Dependabot #25, #27, #28, #29, #31, #32)
+
+**Status: DECIDED 2026-12-30 (the owner: "Fix"): taken one at a time, each
+once CI has built and tested it, through C7's two pushes (a refresh run that
+is never published, then the verified run that is). Not yet tested on
+devices.**
+
+Each of these Dependabot pull requests failed only at dependency
+verification: their new artifacts had no checksums yet. None was a fix for a
+known vulnerability in this build, except as noted.
+
+- **#25, Kotlin 2.5.0 for Android: taken** (rc.236): Kotlin and its Compose
+  compiler plugin 2.4.21 -> 2.5.0, no code change.
+- **#29 and #32, the desktop's Kotlin and Compose: held.** Kotlin 2.4 and
+  later refuse `ComposeFeatureFlag.StrongSkipping.disabled()`, and the desktop
+  UI depends on it: it is redrawn through `AppModel.revision` with strong
+  skipping off, and with it on, typed text never appeared (device report,
+  2026-10-20; desktop/README.md, Versions). The way out is a UI change (every
+  model read observes the revision, as Android's ChatViewModel does) and a
+  desktop test. Meanwhile CVE-2026-53914, in the Kotlin Gradle plugin's
+  build cache and fixed in 2.4.20, is out of reach: no desktop build turns on
+  Gradle's build cache, which `tests/test_desktop_build_cache_off.py` holds
+  for as long as the desktop's Kotlin is older than the fix.
+- **#31, AndroidX (Compose BOM 2026.12.00, core 1.20.0, navigation 2.10.2):
+  next.** These libraries likely require compileSdk 36, which wants a newer
+  AGP than 8.7.3, so they go with #27.
+- **#27, AGP 9.5.3, and #28, Gradle 9.9.4: next.** AGP 9 needs Gradle 9.6 or
+  later, builds Kotlin itself (the `org.jetbrains.kotlin.android` plugin is
+  dropped) and must be supported by Chaquopy 17.2.0, which CI has to show.
+  Gradle 9.9.4 alone passed Dependabot's run with AGP 8.7.3; its pin is read
+  first with `gradle-wrapper.yml`'s `candidate` input (C7), so it is pushed
+  already pinned.
+
