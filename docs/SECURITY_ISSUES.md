@@ -3047,3 +3047,40 @@ flood of them can still push out OTHER strangers' events (a stranger's
 event is a stranger's to lose) and, past 512 between two drains, is counted
 as a gap. Contacts' events are not touched by it.
 
+## M1 — A developer script ran whatever compiler it found in /tmp
+
+**Status: RESOLVED (found and fixed 2026-12-30, the CI and supply-chain
+audit). Developer tooling only: nothing ships or runs in CI from it.**
+
+### What was wrong
+
+`android/verify-security-layer.sh` downloads a Kotlin compiler and the test
+libraries from Maven Central and RUNS them, to test the app-lock code without
+the Android SDK. It kept them in `${TMPDIR:-/tmp}/otrv4plus-kotlin` and
+used any file already there, unchecked. On a machine shared with another
+account, that account could create the directory first and leave a
+`kotlin-compiler.jar` of its own in it, which the script then ran as the
+developer. Nothing checked even a fresh download.
+
+### The fix
+
+The cache is the user's own (`${XDG_CACHE_HOME:-$HOME/.cache}/otrv4plus-kotlin`,
+made with `umask 077` and `chmod 700`), and the script refuses one that
+belongs to somebody else or that others can still write. Every jar is
+checked against a pinned SHA-256 before anything uses it, a fresh download
+or not; a mismatch is removed and the script stops. The nine SHA-256s were
+taken on 2026-12-30 from downloads that matched Maven Central's published
+SHA-1 and MD5; the five also in a Gradle cache here matched those copies
+byte for byte. Downloads are HTTPS only. The script had also stopped
+working (two sources it compiled now use Android APIs); it compiles only
+the plain-Kotlin part again, and runs end to end: all nine pins checked, 43
+tests pass.
+
+### Regression gate
+
+`tests/test_m1_security_layer_script_pins_its_jars.py` (4 tests, two of them
+running the real script with a stand-in `curl` and `java`): every jar on a
+classpath is pinned; the default cache is the user's own; a planted jar is
+refused, removed, and nothing is downloaded or run; a cache others could
+write is made private. All four fail on the old script.
+
