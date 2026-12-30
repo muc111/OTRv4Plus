@@ -641,6 +641,19 @@ OTR_PREFIX = _frag.OTR_PREFIX
 OTR_PREFIX_B = OTR_PREFIX.encode("utf-8")
 
 
+def _no_error_replies(stanza):
+    """J12 (docs/SECURITY_ISSUES.md): an outgoing filter. No error goes out
+    in answer to a message or a presence.
+
+    This client never sends one on purpose. slixmpp does, by itself, when a
+    handler raises: "got into trouble", back to the sender -- from our full
+    address, to whoever sent the stanza, stranger or not. IQ errors still go
+    (an IQ must be answered, and only reaches us at our full address)."""
+    if getattr(stanza, "name", "") in ("message", "presence") and stanza["type"] == "error":
+        return None
+    return stanza
+
+
 def _is_otr_frame(out) -> bool:
     """Whether the engine's answer to a frame is an OTR frame to send back
     (a handshake reply), not plaintext to show."""
@@ -1170,6 +1183,9 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
             "Entity Capabilities (asked-to-see only)",
             StanzaPath("presence/caps"),
             self._caps_if_asked))
+        # J12: no error in answer to a message or presence; an 'out' filter,
+        # so it runs before XEP-0198 counts what is sent ('out_sync').
+        self.add_filter("out", _no_error_replies)
         # XEP-0184: Message delivery receipts. NOT answered automatically
         # (J4, docs/SECURITY_ISSUES.md): slixmpp's auto_ack answers a request
         # from ANYONE, and the answer tells a stranger -- who was never

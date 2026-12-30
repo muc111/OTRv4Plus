@@ -2534,6 +2534,12 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             # An older slixmpp without stream filters still works; the probe
             # is then the only liveness signal.
             _log.warning("could not install the inbound filter")
+        try:
+            # J12: no error in answer to a message or presence. 'out', so it
+            # runs before XEP-0198 counts what is sent ('out_sync').
+            client.add_filter("out", _no_error_replies)
+        except Exception:
+            _log.warning("could not install the outbound filter")
         # Carbons, the archive, receipts, read markers and chat states
         # (android_bridge.sync): one handler that sees body-less messages too.
         self._install_sync_handler(client)
@@ -3116,6 +3122,20 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             self._on_state(state, self._profile.effective_server)
         except Exception:
             _log.warning("the state handler raised")
+
+
+def _no_error_replies(stanza):
+    """J12 (docs/SECURITY_ISSUES.md): an outgoing filter. No error goes out
+    in answer to a message or a presence.
+
+    The apps never send one on purpose. slixmpp does, by itself, when a
+    handler raises: "got into trouble", back to the sender -- from our full
+    address, to whoever sent the stanza, stranger or not. IQ errors still go
+    (an IQ must be answered, and only reaches us at our full address)."""
+    if getattr(stanza, "name", "") in ("message", "presence") and stanza["type"] == "error":
+        _TRACE.record("xmpp", "error_reply_withheld", "info", stanza=stanza.name)
+        return None
+    return stanza
 
 
 def endpoint_authenticated_by(profile) -> Optional[str]:

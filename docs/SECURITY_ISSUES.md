@@ -3371,3 +3371,39 @@ everything sent back. slixmpp's own parsing raised on none of them (which
 would have sent its "got into trouble" error from our full address); the
 apps answered none.
 
+## J12 — A bug in any handler would have answered a stranger from our full address
+
+**Status: RESOLVED (hardened 2026-12-30, maintenance round 13). Both
+clients.**
+
+### What was wrong
+
+When a stanza handler raises, slixmpp answers the stanza by itself with an
+error ("Slixmpp got into trouble.", `RootStanza.exception`) -- back to the
+sender, from our full address. From a stranger, one stanza that tripped any
+bug in any handler, ours or a plugin's, would have told them that the user
+was online and which resource to probe: what P4, J4, J7, J10 and J11 keep
+from them. In a room, an error sent back to a groupchat message is also
+something room services may remove the sender for. The J11 probes found no
+stanza that made slixmpp's own handlers raise, but every handler added
+later would have carried the same consequence.
+
+### The fix
+
+Both clients install an outgoing filter (`_no_error_replies`, in
+client/otrv4plus_xmpp.py and android_bridge/transport.py) that withholds any
+message or presence of type "error". Neither client sends one on purpose.
+IQ errors still go: an IQ must be answered, and reaches us only at our full
+address. The filter is an 'out' one, so it runs before XEP-0198 counts what
+is sent ('out_sync'), and a withheld error never skews stream management.
+The apps trace each one withheld (no address).
+
+### Regression gate
+
+`tests/test_j12_no_error_replies_to_messages_or_presence.py` (6), through
+slixmpp's own send path (session started, `run_filters` running, what
+reaches `send_raw` captured), for each client: a handler that raises sends
+a stranger's message or presence nothing back; an unknown IQ is still
+answered with an error; what the client sends itself still goes. Without
+the filters the first fails for both.
+
