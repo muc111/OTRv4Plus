@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+"""Every place that pins a Python dependency names the same version (2026-12-30).
+
+The engine's Python dependencies are pinned in four places: the APK's lock
+(android/app/python-lock.txt, by hash), the Qubes build's fetcher
+(qubes/packaging/fetch-sources.sh) and the two locks it checks its downloads
+against (lock-cp312.sha256, lock-cp313.sha256), and Rust/build.sh, which the
+terminal clients and the desktop installer run.
+
+They had drifted: fetch-sources.sh downloaded pyasn1 0.6.5, as the APK
+ships, while both Qubes locks named pyasn1 0.6.4, so the Qubes build's
+`sha256sum --strict --check` failed on a file that was never downloaded and
+the offline build could not start. These hold them together: a version
+named anywhere is the version named everywhere, each Qubes lock lists
+exactly what the fetcher downloads, and a pure-Python wheel the Qubes locks
+share with the APK has the hash the APK's lock pins.
+"""
+import os
+import re
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+APK_LOCK = os.path.join(ROOT, "android", "app", "python-lock.txt")
+FETCH = os.path.join(ROOT, "qubes", "packaging", "fetch-sources.sh")
+QUBES_LOCKS = [os.path.join(ROOT, "qubes", "packaging", "lock-cp%s.sha256" % v)
+               for v in ("312", "313")]
+BUILD_SH = os.path.join(ROOT, "Rust", "build.sh")
+
+
+def _read(path):
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
+def _norm(name):
+    """PEP 503: case, and runs of -, _ and . , do not distinguish names."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _apk_pins():
+    """name -> (version, [sha256, ...]) from the APK's hashed lock."""
+    pins = {}
+    name = None
+    for line in _read(APK_LOCK).splitlines():
+        m = re.match(r"^([A-Za-z0-9_.-]+)==([0-9][^ \\]*)", line)
+        if m:
+            name = _norm(m.group(1))
+            pins[name] = (m.group(2), [])
+        for digest in re.findall(r"--hash=sha256:([0-9a-f]{64})", line):
+            pins[name][1].append(digest)
+    return pins
+
+
+def _quoted_pins(path):
+    """name -> version for every "name==version" a script passes to pip."""
+    return {_norm(n): v for n, v in re.findall(r'"([A-Za-z0-9_.-]+)==([0-9][^"]*)"', _read(path))}
+
+
+def _qubes_lock(path):
+    """name -> (version, sha256) from a `sha256sum` lock of wheels and sdists."""
+    entries = {}
+    for line in _read(path).splitlines():
+        m = re.match(r"^([0-9a-f]{64})  (\S+)$", line)
+        if not m:
+            continue
+        digest, filename = m.groups()
+        f = re.match(r"^([A-Za-z0-9_.]+?)-([0-9][^-]*?)(?:-|\.tar\.gz$)", filename)
+        assert f, "unparseable lock entry %r in %s" % (filename, path)
+        entries[_norm(f.group(1))] = (f.group(2), digest)
+    return entries
+
+
+def test_the_parses_found_the_pins():
+    apk = _apk_pins()
+    assert {"slixmpp", "pysocks", "pyasn1", "pyasn1-modules"} <= set(apk)
+    assert all(len(h) >= 1 for _, h in apk.values())
+    assert len(_quoted_pins(FETCH)) >= 5
+    for lock in QUBES_LOCKS:
+        assert len(_qubes_lock(lock)) >= 5, lock
+    assert {"slixmpp", "pysocks"} <= set(_quoted_pins(BUILD_SH))
+
+
+def test_a_version_named_anywhere_is_named_everywhere():
+    named = {}
+    sources = [("android/app/python-lock.txt", {n: v for n, (v, _) in _apk_pins().items()}),
+               ("qubes/packaging/fetch-sources.sh", _quoted_pins(FETCH)),
+               ("Rust/build.sh", _quoted_pins(BUILD_SH))]
+    sources += [(os.path.relpath(p, ROOT), {n: v for n, (v, _) in _qubes_lock(p).items()})
+                for p in QUBES_LOCKS]
+    for where, pins in sources:
+        for name, version in pins.items():
+            named.setdefault(name, {})[where] = version
+    drift = {n: w for n, w in named.items() if len(set(w.values())) > 1}
+    assert not drift, "one package, different versions: %r" % drift
+
+
+def test_each_qubes_lock_lists_exactly_what_the_fetcher_downloads():
+    fetched = _quoted_pins(FETCH)
+    for lock in QUBES_LOCKS:
+        listed = {n: v for n, (v, _) in _qubes_lock(lock).items()}
+        wanted = {n: v for n, v in fetched.items() if n in listed or n != "maturin"}
+        assert listed == wanted, "%s: %r, fetcher: %r" % (os.path.basename(lock), listed, wanted)
+
+
+def test_a_shared_pure_python_wheel_has_the_apks_hash():
+    apk = _apk_pins()
+    for lock in QUBES_LOCKS:
+        for name, (version, digest) in _qubes_lock(lock).items():
+            if name in apk and name != "slixmpp":       # slixmpp's wheels are per-ABI
+                assert apk[name][0] == version
+                assert digest in apk[name][1], "%s %s in %s" % (name, version, lock)
