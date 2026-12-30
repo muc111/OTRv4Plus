@@ -248,7 +248,10 @@ Log in ──► Conversations ──► Conversation(jid)
 
 An ordinary thing to happen, and the conversation already worked: a message
 from a stranger is still a message, and it got a row from the union of the
-roster and the store.
+roster and the store. (Since rc.240 within limits -- 100 messages and 64 Ki
+characters per stranger, 64 strangers, until the user replies or saves them
+(docs/SECURITY_ISSUES.md J2) -- and since rc.242 a stranger's encrypted chat
+starts when the user replies (J7).)
 
 What was missing is the **explanation**. The server does not send us the
 presence of somebody we have not subscribed to, so their availability reads
