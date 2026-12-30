@@ -1,0 +1,79 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+#
+# Advisory audit of the Python packages the apps are built from: the Python
+# counterpart of rust-audit.yml (2026-12-30). PyPA's pip-audit checks each
+# pinned version against the advisories PyPI publishes (the Python Packaging
+# Advisory Database and OSV). Any advisory against a pinned version fails
+# the job.
+#
+# WHAT IT READS
+# - android/app/python-lock.txt: the APK's Python closure, by hash, the
+#   packages that ship and those that only build slixmpp's wheel. Its own
+#   rule is that a version moves early when a newer one fixes an advisory;
+#   until now nothing told anyone there was one.
+# - every version qubes/packaging/fetch-sources.sh pins: the same four
+#   packages, and opuslib and maturin, which Rust/build.sh pins too (the
+#   terminal clients and the desktop installer). tests/test_python_pins_agree.py
+#   keeps every place that pins a package on the same version.
+#
+# WHEN IT RUNS
+# On a change to any of those pins, and weekly, on `main` AND `dev`, as
+# rust-audit.yml does: advisories arrive against versions that have not
+# moved, and a scheduled workflow only ever runs from the default branch.
+# Nothing is installed from the locks: pip-audit reads the versions.
+name: Python audit
+
+on:
+  push:
+    branches: [main, dev, "claude/**"]
+    paths: &audited
+      - "android/app/python-lock.txt"
+      - "qubes/packaging/fetch-sources.sh"
+      - "qubes/packaging/lock-*.sha256"
+      - "Rust/build.sh"
+      - ".github/workflows/python-audit.yml"
+  pull_request:
+    paths: *audited
+  schedule:
+    - cron: "47 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: pip-audit (PyPI advisories)${{ matrix.ref && format(' on {0}', matrix.ref) || '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # The weekly run: both branches. Otherwise the commit that
+        # triggered the run ("" is what actions/checkout does by default).
+        ref: ${{ fromJSON(github.event_name == 'schedule' && '["main", "dev"]' || '[""]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ matrix.ref }}
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+
+      # The auditor itself, at a fixed version. Its own dependencies come
+      # from PyPI unpinned; this job has no secrets and writes nothing.
+      - name: Install pip-audit
+        run: python -m pip install --disable-pip-version-check "pip-audit==2.10.1"
+
+      - name: The APK's Python closure, by hash
+        run: pip-audit --progress-spinner off --disable-pip --require-hashes -r android/app/python-lock.txt
+
+      - name: Every version the Qubes build and build.sh pin
+        run: |
+          grep -o -E '"[A-Za-z0-9_.-]+==[0-9][^"]*"' qubes/packaging/fetch-sources.sh \
+            | tr -d '"' | sort -u > "$RUNNER_TEMP/pinned.txt"
+          cat "$RUNNER_TEMP/pinned.txt"
+          test "$(wc -l < "$RUNNER_TEMP/pinned.txt")" -ge 6
+          pip-audit --progress-spinner off --disable-pip --no-deps -r "$RUNNER_TEMP/pinned.txt"

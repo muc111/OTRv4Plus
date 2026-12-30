@@ -52,8 +52,14 @@ def _apk_pins():
 
 
 def _quoted_pins(path):
-    """name -> version for every "name==version" a script passes to pip."""
-    return {_norm(n): v for n, v in re.findall(r'"([A-Za-z0-9_.-]+)==([0-9][^"]*)"', _read(path))}
+    """name -> version for every "name==version" a script passes to pip,
+    and maturin's from a `MATURIN_VERSION="..."` line (Rust/build.sh)."""
+    text = _read(path)
+    pins = {_norm(n): v for n, v in re.findall(r'"([A-Za-z0-9_.-]+)==([0-9][^"]*)"', text)}
+    m = re.search(r'^MATURIN_VERSION="([0-9][^"]*)"', text, re.M)
+    if m:
+        pins["maturin"] = m.group(1)
+    return pins
 
 
 def _qubes_lock(path):
@@ -77,7 +83,7 @@ def test_the_parses_found_the_pins():
     assert len(_quoted_pins(FETCH)) >= 5
     for lock in QUBES_LOCKS:
         assert len(_qubes_lock(lock)) >= 5, lock
-    assert {"slixmpp", "pysocks"} <= set(_quoted_pins(BUILD_SH))
+    assert {"slixmpp", "pysocks", "opuslib", "maturin"} <= set(_quoted_pins(BUILD_SH))
 
 
 def test_a_version_named_anywhere_is_named_everywhere():
