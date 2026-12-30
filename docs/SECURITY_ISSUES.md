@@ -2140,3 +2140,29 @@ one argument where `ConnectionController` builds the transport, plus a
 device test of adding a contact. Not changed in a maintenance round: the
 code records ACCEPT as the owner's request, and it changes what adding a
 contact looks like on a phone.
+
+## C6 — The Android Gradle wrapper does not check the Gradle it downloads
+
+**Status: OPEN (found 2026-12-30, maintenance round 8).**
+
+### What it is
+
+`android/gradle/wrapper/gradle-wrapper.properties` names
+`gradle-8.14.3-bin.zip` on services.gradle.org with no
+`distributionSha256Sum`, so the wrapper runs whatever Gradle that URL
+serves, checked by HTTPS alone, in the jobs that build and will sign the
+APK. Everything Gradle then downloads is verified (C2), and CI validates the
+committed `gradle-wrapper.jar` against Gradle's published list
+(setup-gradle: "All Gradle Wrapper jars are valid"); the distribution itself
+is the gap.
+
+### What would resolve it
+
+`distributionSha256Sum=<SHA-256 of gradle-8.14.3-bin.zip>` in that file,
+the value taken from Gradle's published `.sha256` for that release, never
+computed from a download alone; the wrapper then refuses any other file.
+Not done in round 8: this session's network refuses downloads.gradle.org, so
+the published value could not be read, and a checksum is not written from
+memory. A later round with that host, or a CI step that prints the
+published value beside the downloaded file's, can finish it; the change
+rebuilds the APK, so it goes out with an rc.
