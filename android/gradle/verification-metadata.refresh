@@ -1,0 +1,5 @@
+Kotlin 2.5.0 (Dependabot #25): org.jetbrains.kotlin.android and
+org.jetbrains.kotlin.plugin.compose 2.4.21 -> 2.5.0, and the Kotlin
+artifacts they bring. The Gradle jobs add their checksums to
+verification-metadata.xml in this run (docs/SECURITY_ISSUES.md C7); the
+next push commits the reviewed list and removes this file.

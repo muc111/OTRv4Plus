@@ -401,7 +401,7 @@ PSF licence notice must appear in the app's attribution screen.
 |---|---|---|---|---|
 | Chaquopy Gradle plugin + runtime | 16.0.0 | **MIT** | bundled (plugin + runtime in APK) | **Yes** |
 | Android Gradle Plugin | 8.7.3 | Apache-2.0 | build tool, not shipped | Yes |
-| Kotlin stdlib / compiler | 2.4.21 | Apache-2.0 | stdlib bundled | Yes |
+| Kotlin stdlib / compiler | 2.5.0 | Apache-2.0 | stdlib bundled | Yes |
 | AndroidX Core KTX | 1.15.0 | Apache-2.0 | bundled | Yes |
 | AndroidX Lifecycle | 2.8.7 | Apache-2.0 | bundled | Yes |
 | AndroidX Activity Compose | 1.9.3 | Apache-2.0 | bundled | Yes |
