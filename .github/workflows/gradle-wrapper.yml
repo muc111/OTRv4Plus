@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+#
+# The Gradle the Android build downloads is the one Gradle published
+# (docs/SECURITY_ISSUES.md C6, 2026-12-30).
+#
+# android/gradle/wrapper/gradle-wrapper.properties names the distribution
+# the wrapper fetches, in the jobs that build and will sign the APK. Its
+# distributionSha256Sum makes the wrapper refuse any other file; this checks
+# that the pinned value is the SHA-256 Gradle publishes beside that release,
+# so a wrong or stale pin cannot pass review. While no value is pinned, the
+# published one is printed, with a warning, to be copied into the file.
+#
+# Network: services.gradle.org only, read-only; nothing is built here.
+name: Gradle wrapper
+
+on:
+  push:
+    branches: [main, dev, "claude/**"]
+    paths: &wrapper
+      - "android/gradle/wrapper/**"
+      - ".github/workflows/gradle-wrapper.yml"
+  pull_request:
+    paths: *wrapper
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checksum:
+    name: The pinned Gradle distribution is the one Gradle published
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Compare the pin with Gradle's published SHA-256
+        run: |
+          set -euo pipefail
+          props=android/gradle/wrapper/gradle-wrapper.properties
+          url="$(sed -n 's/^distributionUrl=//p' "$props" | sed 's/\\:/:/g')"
+          case "$url" in
+            https://services.gradle.org/distributions/gradle-*-bin.zip) ;;
+            *) echo "::error::unexpected distributionUrl: $url"; exit 1 ;;
+          esac
+          published="$(curl -fsSL --proto '=https' --tlsv1.2 "$url.sha256" | tr -d '[:space:]')"
+          [[ "$published" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no SHA-256 published for $url"; exit 1; }
+          echo "Gradle publishes, for $(basename "$url"): $published"
+          pinned="$(sed -n 's/^distributionSha256Sum=//p' "$props")"
+          if [ -z "$pinned" ]; then
+            echo "::warning::$props pins no distributionSha256Sum (C6); Gradle publishes distributionSha256Sum=$published"
+            exit 0
+          fi
+          if [ "$pinned" != "$published" ]; then
+            echo "::error::$props pins $pinned; Gradle publishes $published"
+            exit 1
+          fi
+          echo "the pin is the published value"
