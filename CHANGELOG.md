@@ -4,6 +4,29 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.236-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0, as rc.235 (below). Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194. Same app,
+newer build tools: the owner approved the toolchain upgrades on 2026-12-30
+("Fix"; docs/SECURITY_ISSUES.md D6).
+
+- **The Android build moves to AGP 9.5.3, Gradle 9.9.4 and Kotlin 2.5.0.**
+  No line of the app's own code changed; the compiler, the Kotlin standard
+  library and R8 (which shrinks the release APK) did. Every new build
+  dependency's checksum was recorded by CI and is verified from now on, and
+  Gradle itself is pinned to the checksum Gradle publishes.
+- **Only a verified build is published** (docs/SECURITY_ISSUES.md C7). An APK
+  now reaches the Releases page only from a build that checked every
+  dependency it downloaded and the Gradle it ran; the runs that recorded this
+  upgrade's checksums built and tested everything and published nothing.
+
+Device test note: rc.236 should behave exactly as rc.235. If something works
+on rc.235 and not on rc.236, it is these tools: say which, and rc.235 is the
+build to compare with. rc.235's notes (update every device together;
+contact requests) apply.
+
 ## Android 0.7.0-experimental.rc.235-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0 (below). Still

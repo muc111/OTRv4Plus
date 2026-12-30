@@ -2508,17 +2508,27 @@ ignored, a test fails.
 
 ## D6 — The toolchain majors (Dependabot #25, #27, #28, #29, #31, #32)
 
-**Status: DECIDED 2026-12-30 (the owner: "Fix"): taken one at a time, each
-once CI has built and tested it, through C7's two pushes (a refresh run that
-is never published, then the verified run that is). Not yet tested on
-devices.**
+**Status: DECIDED 2026-12-30 (the owner: "Fix"): taken once CI has built and
+tested them, through C7's refresh runs (never published) and then a verified
+run that is. #25, #27 and #28 TAKEN in rc.236; #31 next; #29 and #32 held.
+Not yet tested on devices.**
 
 Each of these Dependabot pull requests failed only at dependency
 verification: their new artifacts had no checksums yet. None was a fix for a
 known vulnerability in this build, except as noted.
 
-- **#25, Kotlin 2.5.0 for Android: taken** (rc.236): Kotlin and its Compose
-  compiler plugin 2.4.21 -> 2.5.0, no code change.
+- **#25, #27 and #28: taken together** (rc.236). Kotlin 2.5.0's Gradle plugin
+  refuses AGP below 8.8.2, so Kotlin 2.5.0 (and its Compose compiler plugin),
+  AGP 9.5.3 and Gradle 9.9.4 moved at once. Three refresh runs found what
+  AGP 9 needed: the app no longer applies `org.jetbrains.kotlin.android` (AGP
+  9 compiles Kotlin itself; the root declares it `apply false` only to pin the
+  Kotlin Gradle plugin), the NOTICE asset directory is given to the source set
+  as a directory rather than a Provider, and the screenshot sources are added
+  as a Kotlin directory. Gradle 9.9.4 is pinned to the SHA-256 Gradle
+  publishes. 178 components were added to the checksum list, all "Generated
+  by Gradle", and no existing checksum changed. Nothing in the app's code
+  changed; R8, the Kotlin compiler and the standard library did, so the
+  device test is what shows it behaves as rc.235 did.
 - **#29 and #32, the desktop's Kotlin and Compose: held.** Kotlin 2.4 and
   later refuse `ComposeFeatureFlag.StrongSkipping.disabled()`, and the desktop
   UI depends on it: it is redrawn through `AppModel.revision` with strong
@@ -2530,17 +2540,10 @@ known vulnerability in this build, except as noted.
   Gradle's build cache, which `tests/test_desktop_build_cache_off.py` holds
   for as long as the desktop's Kotlin is older than the fix.
 - **#31, AndroidX (Compose BOM 2026.12.00, core 1.20.0, navigation 2.10.2):
-  next.** These libraries likely require compileSdk 36, which wants a newer
-  AGP than 8.7.3, so they go with #27.
-- **#27, AGP 9.5.3, and #28, Gradle 9.9.4: next.** AGP 9 needs Gradle 9.6 or
-  later and builds Kotlin itself, so the `org.jetbrains.kotlin.android`
-  plugin is dropped (in `android/build.gradle.kts` and the app's), and
-  whether the app's top-level `kotlin { compilerOptions }` block stays as it
-  is, CI has to show; the app uses none of the variant API that AGP 9's new
-  DSL hides. Chaquopy does not block it: its maintainer reports that 17.0
-  works with AGP 9.0.0 and Gradle 9.1.0 (chaquo/chaquopy issue 1096, closed
-  January 2026), and this build has 17.2.0. Gradle 9.9.4 alone passed
-  Dependabot's run with AGP 8.7.3; its pin is read first with
-  `gradle-wrapper.yml`'s `candidate` input (C7), so it is pushed already
-  pinned.
+  next**, by the same refresh and verified pushes. These libraries likely
+  require compileSdk 36, which AGP 9.5 supports; targetSdk stays 35.
+  Chaquopy 17.2.0 runs under AGP 9 (its maintainer reports 17.0 works with
+  AGP 9.0.0 and Gradle 9.1.0; chaquo/chaquopy issue 1096), and the app's
+  top-level `kotlin { compilerOptions }` block holds. The app uses none of
+  the variant API AGP 9's new DSL hides.
 
