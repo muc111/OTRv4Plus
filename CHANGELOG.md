@@ -4,6 +4,32 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.228-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+The app is rc.227's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
+unchanged, and nothing a device does is different. Still `-experimental` and
+`-untested`: rc.218's group call fixes are not yet tried on devices, and the
+last full device checklist was run on rc.194. Released because this round
+changes the Android workflow and the MLS crate's manifest, which publish,
+and the rc number rises with every published APK. Maintenance round 8,
+continued.
+
+- **D5 reviewed**: openmls 0.10.0's changes hold no security fix this build
+  needs, so 0.9.2 stays (docs/SECURITY_ISSUES.md D5). The one weakness both
+  versions share, a variable-time check on plaintext handshake messages, is
+  unreachable here: secure groups accept encrypted ones only, now held by a
+  test.
+- **Hostile input into secure groups**: new tests send mutated room
+  messages, Welcomes, key packages and members' key publications to the MLS
+  code. Every one is refused and none crashes the app. No fault was found.
+- **The MLS crate's own tests build with overflow checks on**, as the apps
+  do. Before, an overflow that a peer's bytes could reach would have passed
+  CI and aborted the app.
+- **D2 measured on ARM64**, the phones' architecture: SMP's exponentiation
+  shows no exponent dependence there either (max |t| 2.1).
+- **The Android build no longer runs for the MLS crate's integration
+  tests**, which no app build compiles.
+
 ## Android 0.7.0-experimental.rc.227-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 The app is rc.226's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
