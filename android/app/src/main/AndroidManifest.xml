@@ -81,6 +81,13 @@
       usesCleartextTraffic=false
           No cleartext anywhere. The XMPP transport uses TLS, and over I2P the
           .b32 destination is itself cryptographically authenticated.
+
+      taskAffinity="" (docs/SECURITY_ISSUES.md V3, 2026-12-30)
+          No task carries this app's affinity, so another app cannot declare
+          the same affinity and have its own screen (a look-alike sign-in
+          asking for the password) placed in this app's task, shown when the
+          user opens the app from the launcher: task hijacking, StrandHogg.
+          The app has one activity and never shares a task with another app.
     -->
     <application
         android:name=".OtrApplication"
@@ -92,6 +99,7 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
+        android:taskAffinity=""
         android:usesCleartextTraffic="false">
 
         <activity

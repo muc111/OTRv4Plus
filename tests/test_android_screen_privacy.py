@@ -86,3 +86,18 @@ def test_no_other_activity_draws_a_screen():
             if re.search(r"^\s*setContent\s*\{", text, re.M) or "ComponentActivity()" in text:
                 others.append(os.path.relpath(path, ROOT))
     assert not others, others
+
+
+def test_no_other_app_can_join_this_apps_task():
+    """V3 (2026-12-30): task hijacking (StrandHogg). With the default
+    affinity (the package name) another app could declare the same affinity
+    and have its own look-alike screen placed in this app's task; an empty
+    taskAffinity on the application leaves no task to join, and no activity
+    may set one back."""
+    import re
+    manifest = _read(MANIFEST)
+    application = re.search(r"<application\b[^>]*>", manifest, re.S).group(0)
+    assert 'android:taskAffinity=""' in application
+    for activity in re.findall(r"<activity\b[^>]*>", manifest, re.S):
+        assert "android:taskAffinity" not in activity or 'android:taskAffinity=""' in activity
+        assert "allowTaskReparenting=\"true\"" not in activity

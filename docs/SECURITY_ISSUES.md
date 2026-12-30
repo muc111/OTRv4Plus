@@ -2607,3 +2607,38 @@ unit tests in CI); checked here against the shared sources compiled with
 the bundled Kotlin compiler: 1,000 askers held as 64, the 65th refused, room
 after an answer, and 1,000 held with the cap taken out.
 
+## V3 — Another app could place its own screen in this app's task
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 11,
+auditing the Android app as an outsider). Not yet tested on devices.**
+
+### What was wrong
+
+The launcher activity runs `singleTask` with the default task affinity, the
+package name. An app on the same phone can declare that same affinity for
+one of its own activities and, through Android's task reparenting (task
+hijacking, "StrandHogg"; the minimum here is Android 8, where unpatched
+phones exist), have it shown in this app's task: the user taps this app's
+icon and sees the other app's look-alike screen, a sign-in asking for the
+account password, say. FLAG_SECURE, the overlay and accessibility
+protections (V1) do not reach a screen drawn by another app.
+
+### The fix
+
+`android:taskAffinity=""` on the application: no task carries this app's
+affinity, so there is none to join. The app has one activity and never
+shares a task with another app; Android still finds this app's task for the
+launcher and for notifications by the activity itself.
+
+### Regression gate
+
+`tests/test_android_screen_privacy.py::test_no_other_app_can_join_this_apps_task`:
+the application's affinity is empty, and no activity sets one back or
+allows task reparenting. Checked by mutation: without the attribute it
+fails.
+
+### Device test
+
+Open the app from the launcher, from Recents and from a message
+notification: each returns to the one app, never a second copy of it.
+
