@@ -132,6 +132,18 @@ class SubscriptionPolicy:
         return policy
 
 
+#: At most this many subscription requests reach the app per connection
+#: (docs/SECURITY_ISSUES.md P5, 2026-12-30). A request costs its sender
+#: nothing, and a hostile server can send them from any number of addresses;
+#: each is a question on screen, and a burst of them could also push other
+#: events (messages, calls) out of the app's bounded event queue before the
+#: screen reads them. Each address is reported once per connection; past the
+#: limit a request is not reported (it stays pending on the server, which
+#: delivers it again at the next sign-in, RFC 6121 section 3.1.3), and a
+#: contact the user asked to see is still approved.
+SUBSCRIPTION_REPORT_LIMIT = 64
+
+
 #: How long teardown waits. Short on purpose: `close` is called from Android
 #: lifecycle callbacks that must return promptly, and a shutdown that blocks
 #: is a worse failure than one that gives up and logs.
@@ -645,6 +657,11 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         self._on_state = on_state
         self._on_subscription_request = on_subscription_request
         self._subscription_policy = subscription_policy
+        # P5: the addresses reported this connection, and how many requests
+        # past SUBSCRIPTION_REPORT_LIMIT were left for the server. Reset in
+        # _wire, once per connection.
+        self._subscriptions_reported: set = set()
+        self._subscriptions_held_back = 0
         # Injected so the tests can drive the whole state machine without
         # slixmpp, a SAM bridge, or a network. Defaulted lazily rather than
         # here, because importing the real ones costs the engine.
@@ -2438,6 +2455,8 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         # would silently change if upstream changed its mind.
         self._subscription_policy = SubscriptionPolicy.apply(
             client, self._subscription_policy)
+        self._subscriptions_reported = set()
+        self._subscriptions_held_back = 0
         # Before any handler, and for EVERY stanza -- presence, message, IQ,
         # the roster result. This is the keepalive's primary evidence, and it
         # has to see everything: a session where only presence arrives is just
@@ -2775,6 +2794,20 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                 _log.warning("could not approve a contact's subscription")
         if self._on_subscription_request is None:
             return
+        # P5: one report per address per connection (a server resends), and
+        # no more than SUBSCRIPTION_REPORT_LIMIT addresses, so a flood can
+        # neither fill the screen nor push other events out of the queue.
+        if jid in self._subscriptions_reported:
+            return
+        if len(self._subscriptions_reported) >= SUBSCRIPTION_REPORT_LIMIT:
+            self._subscriptions_held_back += 1
+            if self._subscriptions_held_back == 1:
+                _log.warning("subscription requests past the limit are left "
+                             "pending on the server")
+                _TRACE.record("presence", "subscriptions_held_back", "warning",
+                              limit=SUBSCRIPTION_REPORT_LIMIT)
+            return
+        self._subscriptions_reported.add(jid)
         try:
             self._on_subscription_request(jid, policy)
         except Exception:

@@ -2561,3 +2561,44 @@ known vulnerability in this build, except as noted.
   top-level `kotlin { compilerOptions }` block holds. The app uses none of
   the variant API AGP 9's new DSL hides.
 
+## P5 — A flood of subscription requests filled the screen and the event queue
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 10, looking
+at P4's fix as an attacker would). Not yet tested on devices.**
+
+### What was wrong
+
+A presence subscription request costs its sender nothing, and a hostile
+server can send them from any number of addresses. Since P4 each one is a
+question on screen (it was a notice before), and every one became an event
+in the bridge's event queue, which holds 512 and drops the oldest when full
+(`android_bridge/eventlog.py`). The chat state lists one request per address
+with no overall limit. So a flood of requests from distinct addresses grew
+the list of questions without bound, and a burst between two reads of the
+queue could push other events, messages and calls among them, out of it
+before the screen saw them.
+
+### The fix
+
+`XmppTransport._on_subscribe` reports each address once per connection (a
+server resends a pending request) and at most `SUBSCRIPTION_REPORT_LIMIT`
+(64) addresses per connection. Past the limit a request is not reported: it
+stays pending on the server, which delivers it again at the next sign-in
+(RFC 6121 section 3.1.3), so nothing the user could answer is lost. A
+contact the user asked to see is still approved during a flood (only the
+notice is held back), and the flood is traced once, not once per stanza.
+
+### Regression gate
+
+`tests/test_p5_subscription_flood.py`: 1,000 distinct requests reach the app
+as 64, with nothing approved; one report per address; a contact we asked is
+approved in a flood; a new connection starts afresh; one trace entry.
+Checked by mutation: without the limit, four of the five fail.
+
+### Residual
+
+Across reconnections a sender can bring 64 new addresses each time; the
+chat state still de-duplicates per address. A cap in the chat state itself
+(shared with the desktop) would bound that too, and is the next step if it
+is ever seen in practice.
+
