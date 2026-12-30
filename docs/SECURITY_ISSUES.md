@@ -2221,3 +2221,64 @@ phone's`); with no bundled router, the phone's is used.
   most of them open at once.
 - An APK built without a router still uses whatever answers on 7656, as
   before.
+
+## V1 — Other apps on the phone could read what FLAG_SECURE only blanks
+
+**Status: RESOLVED-CODE (2026-12-30, maintenance round 8; rc.233). Not yet
+tested on devices; no property is claimed beyond what each control does.**
+
+### What was wrong
+
+`FLAG_SECURE` was set on the app's window from the first screen, so
+screenshots, screen recordings, casting and the recents thumbnail show it
+blank. That hides pixels, not content. Three routes past it remained for an
+app on the same phone (owner, 2026-12-30: "obscure end user device scanning
+our app or screen recording"):
+- an accessibility service reads every screen node by node, text included,
+  and can tap: the usual way stalkerware reads a messenger;
+- another app's floating window can sit over this one, to draw a fake
+  prompt or to catch taps;
+- the keyboard, another app, sees every character typed (messages,
+  passphrases, SMP answers, the app-lock code), and most keyboards keep a
+  learned dictionary of it.
+
+### The fix
+
+In `MainActivity.onCreate`, before any screen is drawn:
+- Android 14+: the decor view, the root of every screen, is marked
+  accessibility-data-sensitive. Only services that declare themselves
+  assistive tools (`isAccessibilityTool`: TalkBack, Switch Access, Voice
+  Access, Braille) can read or act on it; any other service sees nothing.
+- Android 12+: `Window.setHideOverlayWindows(true)`, with the normal
+  permission `HIDE_OVERLAY_WINDOWS`: other apps' overlays are hidden while
+  the app is shown.
+- Every screen is wrapped in `PrivateKeyboard`
+  (`android/app/src/main/java/org/otrv4plus/android/ui/PrivateKeyboard.kt`),
+  which sets `IME_FLAG_NO_PERSONALIZED_LEARNING` on every text field through
+  Compose's text-input interceptor: the keyboard is asked to learn and keep
+  nothing (Gboard's incognito mode).
+
+### Regression gate
+
+`tests/test_android_screen_privacy.py`: the three window controls are set
+before the first screen, each behind the Android version that has it; the
+permission is declared; every `setContent` in the app wraps
+`PrivateKeyboard`, which sets the flag; no other activity draws a screen.
+Checked by mutation: one screen unwrapped fails it, and so do overlays left
+shown.
+
+### Residuals
+
+- `isAccessibilityTool` is declared by the service itself. Google Play
+  allows it only for real assistive apps, but a sideloaded app can claim it,
+  and would then read the screen. Android 13+ makes a sideloaded app's
+  accessibility access harder to switch on (restricted settings), not
+  impossible.
+- The keyboard flag is a request: a keyboard written to spy can ignore it.
+  Only the keyboard the user chooses decides that.
+- Android 11 and older have neither the data-sensitive mark nor overlay
+  hiding; Android 12 and 13 have overlay hiding only.
+- Nothing an app sets defeats a camera pointed at the screen, a rooted or
+  compromised phone, or malware with system privileges. Visual "noise" was
+  considered and not used: what a person can read, a capture can read, and
+  noise would make the app harder for its user, not for the capture.

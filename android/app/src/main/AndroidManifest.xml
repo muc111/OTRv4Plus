@@ -26,6 +26,14 @@
     <uses-permission android:name="android.permission.VIBRATE" />
 
     <!--
+      Other apps' floating windows are hidden while ours is shown
+      (MainActivity: Window.setHideOverlayWindows, Android 12+): no app can
+      draw a fake prompt over this one or lie over it to catch taps. A normal
+      permission: granted at install, never asked for.
+    -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+
+    <!--
       THE MOMENT THIS WAITED FOR. This declaration was deliberately held
       back, with the note that a permission the app cannot yet use is one
       the user cannot evaluate, and that it would be requested when voice

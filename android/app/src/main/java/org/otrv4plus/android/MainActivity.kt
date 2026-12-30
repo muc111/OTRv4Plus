@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -56,6 +57,7 @@ import org.otrv4plus.android.security.AppLock
 import org.otrv4plus.android.security.WipeAndExit
 import org.otrv4plus.android.ui.AppLockSection
 import org.otrv4plus.android.ui.UnlockScreen
+import org.otrv4plus.android.ui.PrivateKeyboard
 
 /**
  * Single Activity, Compose, unidirectional data flow.
@@ -212,8 +214,10 @@ class MainActivity : ComponentActivity() {
     fun lockNow() {
         lockScreen = true
         setContent {
-            OtrTheme(ThemeStore.load(this)) {
-                Surface { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Locking…") } }
+            PrivateKeyboard {
+                OtrTheme(ThemeStore.load(this)) {
+                    Surface { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Locking…") } }
+                }
             }
         }
         AppLock.lockNow(this, restartUi = true)
@@ -276,6 +280,30 @@ class MainActivity : ComponentActivity() {
             WindowManager.LayoutParams.FLAG_SECURE,
         )
 
+        // What FLAG_SECURE does not cover (2026-12-30, owner: "obscure end
+        // user device scanning our app or screen recording"). FLAG_SECURE
+        // blanks the window's pixels for screenshots, recordings, casting
+        // and the recents thumbnail. It does not hide its CONTENT:
+        //
+        // * Accessibility services read a screen node by node, text and all,
+        //   and can act on it -- the usual way stalkerware reads a messenger.
+        //   From Android 14 a view marked data-sensitive, with everything
+        //   under it, is shown only to services that declare themselves
+        //   assistive tools (isAccessibilityTool: TalkBack, Switch Access,
+        //   Voice Access, Braille); any other service sees nothing here and
+        //   cannot tap anything. The decor view is the root of every screen,
+        //   the lock screen included.
+        // * Other apps' floating windows. From Android 12 a window may hide
+        //   every non-system overlay while it is shown (HIDE_OVERLAY_WINDOWS,
+        //   a normal permission in the manifest): no app can draw a fake
+        //   prompt over this one, or lie over it to catch taps.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            window.decorView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            window.setHideOverlayWindows(true)
+        }
+
         // A tap that started the Activity; a recreation (rotation) is not
         // a second tap.
         if (savedInstanceState == null && intent?.action == ACTION_OPEN_ARRIVAL) arrivalTaps++
@@ -283,20 +311,22 @@ class MainActivity : ComponentActivity() {
         if (AppLock.mustUnlock(this)) {
             lockScreen = true
             setContent {
-                OtrTheme(ThemeStore.load(this)) {
-                    Surface {
-                        UnlockScreen(onUnlocked = {
-                            lockScreen = false
-                            connection.setUiVisible(true)
-                            setContent { AppRoot() }
-                        })
+                PrivateKeyboard {
+                    OtrTheme(ThemeStore.load(this)) {
+                        Surface {
+                            UnlockScreen(onUnlocked = {
+                                lockScreen = false
+                                connection.setUiVisible(true)
+                                setContent { PrivateKeyboard { AppRoot() } }
+                            })
+                        }
                     }
                 }
             }
             return
         }
         setContent {
-            AppRoot()
+            PrivateKeyboard { AppRoot() }
         }
     }
 

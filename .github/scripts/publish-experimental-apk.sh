@@ -271,6 +271,9 @@ except the one row in the next table.
 
 | Area | What to test | Since |
 |---|---|---|
+| Hidden from other apps that read screens | On Android 14 or newer, with TalkBack on, the app reads aloud as before. An accessibility app that is not an assistive tool (an automation or "screen reading" app) sees nothing on any of the app's screens | rc.233 |
+| No floating windows over the app | On Android 12 or newer, with another app's floating window showing (a chat bubble, a screen filter), open the app: the floating window disappears while the app is in front, and comes back after | rc.233 |
+| Incognito keyboard | Type in any of the app's text fields: Gboard shows its incognito sign, and words typed in the app are not suggested later in other apps | rc.233 |
 | The built-in router, always | With i2pd or the I2P app running (SAM on), sign in: the app starts and uses its own router, not the other app's, because any app can answer on that port pretending to be a router. The first sign-in after updating waits while the built-in router joins I2P | rc.233 |
 | Five-person group call | A secure group of five verified members (the maximum): one starts a call, the other four join; everyone hears everyone, and each phone's report shows four participants (\`peers=4\`) | rc.84 |
 | Sign-up and sign-in on a just-started built-in router | Force-stop the app, open it and create an account (or sign in) at once: the Connect screen counts down ("still joining the I2P network ... for up to 2:30 more") while the router finds the server (*router_too_new* in the report), instead of failing in a second, with no need to tap again | rc.197 |
