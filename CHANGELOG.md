@@ -4,6 +4,31 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.233-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+Client 10.33.4, Rust core 0.16.5 and desktop 0.17.2 unchanged. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194. Two
+changes a phone shows, both found or asked for on 2026-12-30 (owner:
+"actively look for new methods to attack and bypass our code", "obscure end
+user device scanning our app or screen recording"). Device test notes below.
+
+- **The built-in I2P router, always** (docs/SECURITY_ISSUES.md N2). An I2P
+  app already running on the phone was used first, whenever something
+  answered on its port. Any app on a phone can answer there, pretend to be a
+  router and carry the whole connection. The app now uses its own router
+  whenever it has one. Device test: with i2pd or the I2P app running, sign
+  in: the app starts its own router, and the first sign-in after updating
+  waits while it joins I2P.
+- **What screen protection did not cover** (V1). Screenshots and recordings
+  were already blank. Now also: on Android 14 or newer, only real assistive
+  tools (TalkBack and the like) can read the app's screens, so other
+  accessibility apps see nothing; on Android 12 or newer, other apps'
+  floating windows are hidden while the app is open; and every text field
+  asks the keyboard not to learn what is typed (Gboard shows its incognito
+  sign). Device test: TalkBack still reads the app; a floating window
+  disappears while the app is in front; Gboard shows incognito.
+
 ## Android 0.7.0-experimental.rc.232-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 The app is rc.231's: client 10.33.4, Rust core 0.16.5 and desktop 0.17.2,
