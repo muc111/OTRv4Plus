@@ -3123,3 +3123,37 @@ A GitHub environment with required reviewers for the signing secrets would
 also stop a push to dev by anybody with write access from using the key
 unseen; that is a repository setting, the owner's to make.
 
+## M3 — The Qubes fetcher trusted the servers it downloaded from
+
+**Status: RESOLVED (found and fixed 2026-12-30, the CI and supply-chain
+audit). The Qubes desktop build only.**
+
+### What was wrong
+
+`qubes/packaging/fetch-sources.sh` fetched the Rust signing key from the
+same server as the Rust toolchain and accepted a signature by whatever key
+that was; it printed a short key ID for a person to compare, and went on
+regardless. It fetched Gradle's SHA-256 from the same server as Gradle,
+which only shows the download was not cut short. Whoever could serve a
+different toolchain or Gradle from those hosts could serve a matching key
+or checksum with it -- and that toolchain builds the desktop app.
+
+### The fix
+
+The Rust release key is pinned by its whole fingerprint,
+`108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE` (as the Rust project publishes
+it), and the toolchain must carry a valid signature by exactly that key
+(`gpg --status-fd` `VALIDSIG`, primary-key fingerprint). Gradle 8.14.3's
+SHA-256 is pinned in the script, read by `gradle-wrapper.yml`'s `candidate`
+input (run 52829738403), the CI read the rules ask for when this session
+cannot reach a host.
+
+### Regression gate
+
+`tests/test_m3_qubes_fetcher_trust_anchors.py`: the full fingerprint is
+pinned and the signature check names it (no short key ID); Gradle's
+SHA-256 is pinned and no checksum is fetched from the server. Checked by
+hand against a real signature: Rust's signed release manifest
+(`channel-rust-stable.toml`) passes the new check, and a tampered copy is
+refused.
+

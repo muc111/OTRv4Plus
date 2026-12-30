@@ -72,9 +72,16 @@ curl --proto '=https' --tlsv1.2 -fsSLo "$OUT/rust/$base.asc" "https://static.rus
 curl --proto '=https' --tlsv1.2 -fsSLo "$OUT/rust/rust-key.gpg.ascii" "https://static.rust-lang.org/rust-key.gpg.ascii"
 export GNUPGHOME="$(mktemp -d)"
 gpg --quiet --import "$OUT/rust/rust-key.gpg.ascii"
-gpg --fingerprint 85AB96E6FA1BE5FE
-gpg --verify "$OUT/rust/$base.asc" "$OUT/rust/$base" || die "Rust toolchain signature does not verify"
-echo "rust: signature OK -- check the fingerprint above against https://forge.rust-lang.org/infra/other-installation-methods.html"
+# M3 (docs/SECURITY_ISSUES.md): the key comes from the same server as the
+# toolchain, so a signature by "a key it served" proves nothing about who
+# made the toolchain. The signature must be by the Rust release key, named
+# by its WHOLE fingerprint (as https://forge.rust-lang.org/infra/
+# other-installation-methods.html publishes it), not by a short key ID.
+RUST_KEY_FPR=108F66205EAEB0AAA8DD5E1C85AB96E6FA1BE5FE
+gpg --status-fd 1 --verify "$OUT/rust/$base.asc" "$OUT/rust/$base" 2>/dev/null \
+    | grep -Eq "^\[GNUPG:\] VALIDSIG [0-9A-F]{40} .* $RUST_KEY_FPR\$" \
+    || die "the Rust toolchain is not signed by the Rust release key ($RUST_KEY_FPR)"
+echo "rust: signed by the Rust release key $RUST_KEY_FPR"
 
 tmp="$(mktemp -d)"
 tar -xJf "$OUT/rust/$base" -C "$tmp"
@@ -95,11 +102,14 @@ python3 -m pip download --quiet --disable-pip-version-check --no-deps \
 #    SHA-256s) as it is downloaded. The result is a read-only dependency
 #    cache that build-desktop.sh uses offline (GRADLE_RO_DEP_CACHE).
 GRADLE_VERSION="8.14.3"
+# M3: pinned here, not read from the server the zip comes from (that only
+# proved the download was not cut short). Gradle's published value, read by
+# gradle-wrapper.yml's `candidate` input on 2026-12-30 (run 52829738403).
+GRADLE_SHA256=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531
 gz="gradle-$GRADLE_VERSION-bin.zip"
 curl --proto '=https' --tlsv1.2 -fsSLo "$OUT/$gz" "https://services.gradle.org/distributions/$gz"
-curl --proto '=https' --tlsv1.2 -fsSL "https://services.gradle.org/distributions/$gz.sha256" \
-    | awk -v f="$gz" '{print $1"  "f}' > "$OUT/$gz.sha256"
-( cd "$OUT" && sha256sum --strict --check "$gz.sha256" ) || die "Gradle does not match its checksum"
+printf '%s  %s\n' "$GRADLE_SHA256" "$gz" > "$OUT/$gz.sha256"
+( cd "$OUT" && sha256sum --strict --check "$gz.sha256" ) || die "Gradle does not match its pinned checksum"
 gtmp="$(mktemp -d)"
 unzip -q "$OUT/$gz" -d "$gtmp"
 GRADLE_USER_HOME="$OUT/gradle-home" "$gtmp/gradle-$GRADLE_VERSION/bin/gradle" --no-daemon -q \
