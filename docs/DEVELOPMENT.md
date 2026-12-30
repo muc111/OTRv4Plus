@@ -413,9 +413,12 @@ Android's `checksums` job prints the merged file in its log, and the desktop
 job prints its own. That run is never published (android.yml's release job
 refuses a refresh, an uncommitted list and an unpinned Gradle). Review the
 new entries, then push the lists with the markers removed: that run is
-verified, and its APK is the one published, under the rc bump. An entry added
-by hand must be checked against the checksum its repository publishes, and
-say so in its `origin`.
+verified, and its APK is the one published, under the rc bump. The writing
+runs can miss an imported BOM's `.pom` that strict verification then reads
+(three in round 5; `groovy-bom` 4.0.29, for lint's tool classpath, in D6):
+the verified run names it and publishes nothing, and its SHA-256 is added by
+hand. An entry added by hand must be checked against the checksum its
+repository publishes, and say so in its `origin`.
 
 Gradle itself is pinned too: `android/gradle/wrapper/gradle-wrapper.properties`
 carries the distribution's `distributionSha256Sum`, the value Gradle publishes
