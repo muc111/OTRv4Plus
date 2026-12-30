@@ -2923,3 +2923,39 @@ MLS, room and invite tests pass.
 A member of the group can still invite us back into a copy of their own;
 they can already read what the group says, and the change is shown.
 
+## J7 — A stranger can still learn when the user is online, from a handshake
+
+**Status: OPEN (found 2026-12-30, maintenance round 12). Decided, to be
+implemented in a later round: it needs a new question on three screens and
+changes how a first chat starts, which is device-tested ground.**
+
+### What is wrong
+
+P4 made presence something the user grants, and J4 and `android_bridge/sync.py`
+answer receipts, read markers and typing notices only to somebody who sees
+our presence already. But every client answers a DAKE1 by itself, from its
+full JID (`_handle_dake1`): anybody can send one and the DAKE2 that comes
+back says the account is online now, from which resource -- five times a
+minute per address (the DAKE1 rate limit), from as many addresses as they
+like. The handshake is what OTR is for, so this is not a bug in it; it is
+the last automatic answer to a stranger.
+
+### What will be done (the most secure option, as the owner delegated)
+
+A DAKE1 is answered at once only from somebody who may see our presence
+(roster subscription "from" or "both", read without adding anyone) or whom
+the user has written to. From anybody else nothing goes back: the app says
+"<address> wants to start an encrypted chat", and Allow starts OUR handshake
+with them (we send DAKE1), so the answer is the user's act, not the
+client's. Nothing of theirs is kept but that one line (bounded, as J1 and J2
+bound the rest). The terminal client gets the same question as a line and
+an /otr command. Tests, a CHANGELOG device-test note (a first encrypted chat
+with somebody not yet a contact, from each side), and the same gate in all
+three clients.
+
+### Meanwhile
+
+The DAKE1 rate limit (five a minute per address, 512 addresses tracked)
+bounds the probing, and since J1 a crowd of half-finished handshakes no
+longer costs anything lasting.
+
