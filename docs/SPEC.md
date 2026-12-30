@@ -1647,6 +1647,16 @@ A DAKE1 is answered in every session state, because every state is one a real
 network produces (a lost frame, a VPN switch, a peer that restarted with a new
 identity). The per-peer DAKE1 rate limit applies in each case.
 
+WHETHER A DAKE1 FROM SOMEBODY WITH NO SESSION IS ANSWERED AT ALL is the
+client's choice, not the protocol's, because a DAKE2 comes from the device's
+full address and tells the sender it is online (docs/SECURITY_ISSUES.md J7).
+The XMPP clients answer at once only a peer they hold a session with, or one
+who sees their presence already (roster "from" or "both"); anybody else gets
+nothing back until the user writes to them, which starts the client's own
+DAKE1. The IRC client, where who is online is public, answers everybody.
+Nothing on the wire changes: the other side simply sees no DAKE2 until ours
+arrives.
+
 | Receiver's state | Action |
 |------------------|--------|
 | No session, or Failed/Finished | Answer with DAKE2. |
@@ -1655,9 +1665,11 @@ identity). The per-peer DAKE1 rate limit applies in each case.
 | Encrypted | Answer from a **pending** session. The live session keeps encrypting and decrypting until the new DAKE3 verifies, and only then is it replaced and its keys destroyed. SMP state starts unverified in the replacement. |
 
 A client that receives a DATA frame for which it has no encrypted session MAY
-start a DAKE (never plaintext). The reference client does so at most once per
-30 seconds per peer, and only to a contact whose OTRv4Plus capability is
-confirmed.
+start a DAKE (never plaintext). The reference clients do so at most once per
+peer in 30 seconds (the apps) or a minute (the terminal client), and only to a
+contact whose OTRv4Plus capability is confirmed (the apps) or who sees their
+presence (the terminal client, J7) -- a DAKE1 is an answer too, and junk from
+a stranger must not draw one.
 
 ### 8.2 SMP Phase Machine
 
