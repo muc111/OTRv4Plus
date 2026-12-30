@@ -36,6 +36,12 @@ on:
       - "android/**"
       - "android_bridge/**"
       - "Rust/**"
+      # ...except the audit and fuzz crates, which the APK never builds: a
+      # change there ran two cross-compiles and Gradle, and republished the
+      # APK under the same version, for nothing (2026-12-30). acvp.yml and
+      # fuzz.yml watch them.
+      - "!Rust/audit/**"
+      - "!Rust/fuzz/**"
       - ".github/workflows/android.yml"
       # The APK inspection and the publish script, whose notes are the
       # release page. Editing either without a build left the page stale.
