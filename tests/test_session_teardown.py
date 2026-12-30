@@ -54,6 +54,7 @@ def _manager():
     mgr._sent_dake1 = {}
     mgr._answering_dake1 = {}
     mgr._answered_at = {}
+    mgr._handshake_requests = {}
     mgr.logger = type("L", (), {"debug": lambda *a, **k: None})()
     mgr.tracer = type("T", (), {"trace": lambda *a, **k: None})()
     return mgr

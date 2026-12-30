@@ -28,7 +28,9 @@ def test_every_request_the_engine_sends_alerts():
     assert "is OtrEvent.GroupEntryRequested -> Kind.ENTRY_REQUEST" in att
     assert "if (event.live) Kind.ENTRY_REQUEST" not in att
     service = _read(A, "connection", "OtrConnectionService.kt")
-    assert "Attention.of(event)?.let { needAttention(it) }" in service
+    # Through ChatState since J7, which hands this event to Attention.of.
+    assert "chat.attentionFor(event)?.let { needAttention(it) }" in service
+    assert "else -> Attention.of(event)" in _read(A, "chat", "ChatState.kt")
 
 
 def test_the_prompt_is_on_every_screen():

@@ -91,6 +91,13 @@ class PresenceMixin:
         except Exception:
             return False
 
+    def _handshake_requested(self, peer):
+        """J7: a DAKE1 not answered -- the answer would tell them we are
+        online. The engine says so at most once per peer in ten minutes."""
+        print(f"[otr] {_sanitise(peer, 128)} wants to start an encrypted chat. "
+              "It was not answered: an answer would tell them you are online. "
+              f"To start it:  /otr {_sanitise(peer, 3072)}")
+
     def _answer_receipt_request(self, msg):
         """XEP-0184: answer a delivery receipt request, only from somebody
         who may see our presence (J4, docs/SECURITY_ISSUES.md).

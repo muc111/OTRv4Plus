@@ -133,6 +133,8 @@ internal object ChaquopyEvents {
             "OtrCapabilityChanged" ->
                 OtrEvent.CapabilityChanged(str("peer"), str("state"))
 
+            "HandshakeRequested" -> OtrEvent.HandshakeRequested(str("peer"))
+
             "QueuedSent" ->
                 OtrEvent.QueuedSent(
                     str("peer"), int("count"),

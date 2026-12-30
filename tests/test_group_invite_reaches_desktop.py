@@ -121,7 +121,11 @@ def test_the_desktop_notifies_an_invitation_like_the_phone():
     gradle = _read("desktop", "build.gradle.kts")
     assert '"org/otrv4plus/android/chat/Attention.kt",' in gradle
     model = _read("desktop", "src", "main", "kotlin", "org", "otrv4plus", "desktop", "AppModel.kt")
-    assert "org.otrv4plus.android.chat.Attention.of(event)?.let { notifier.attention(it) }" in model
+    # Through ChatState since J7 (it hands every other event to Attention.of).
+    assert "chat.attentionFor(event)?.let { notifier.attention(it) }" in model
+    chat = _read("android", "app", "src", "main", "java", "org", "otrv4plus", "android",
+                 "chat", "ChatState.kt")
+    assert "else -> Attention.of(event)" in chat
     notifier = _read("desktop", "src", "main", "kotlin", "org", "otrv4plus", "desktop", "Notifier.kt")
     body = notifier[notifier.index("fun attention("):notifier.index("fun call(")]
     assert "post(kind.text" in body, "the kind's words only, never who"

@@ -72,7 +72,8 @@ class TestARequestNamesNobody:
         assert texts == ["Verification requested", "Group invitation",
                          "Group verification started",
                          "A group needs its password",
-                         "Someone asks to join a group"]
+                         "Someone asks to join a group",
+                         "Encrypted chat requested"]
 
     def test_coming_to_the_front_takes_it_down(self):
         assert "if (visible) cancelAttentionNotification()" in SERVICE
@@ -81,7 +82,11 @@ class TestARequestNamesNobody:
 class TestEveryoneOnScreenGetsATone:
 
     def test_the_drain_loop_asks(self):
-        assert "Attention.of(event)?.let { needAttention(it) }" in SERVICE
+        # Through ChatState since J7, which hands every other event to
+        # Attention.of: a held handshake alerts only when its line was kept.
+        assert "chat.attentionFor(event)?.let { needAttention(it) }" in SERVICE
+        chat = _read("chat", "ChatState.kt")
+        assert "else -> Attention.of(event)" in chat
 
     def test_the_in_app_tone_also_buzzes_as_the_ring_mode_allows(self):
         fb = _read("connection", "AlertFeedback.kt")

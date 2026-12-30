@@ -221,7 +221,7 @@ import base64
 import ctypes
 import ctypes.util
 import tempfile
-from typing import Optional, Dict, Any, Tuple, List
+from typing import Optional, Dict, Any, Tuple, List, Callable
 from dataclasses import dataclass
 from collections import defaultdict, deque
 
@@ -4382,6 +4382,11 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         self._answering_dake1: Dict[str, bytes] = {}
         # When each of those was answered (J1): how long it has waited.
         self._answered_at: Dict[str, float] = {}
+        # J7: who may have a DAKE1 answered at once (None: everybody), who
+        # to tell about one that was not, and when each was last told.
+        self.dake1_gate: Optional[Callable[[str], bool]] = None
+        self.on_handshake_request: Optional[Callable[[str], None]] = None
+        self._handshake_requests: Dict[str, float] = {}
 
         self.lock = threading.RLock()
 
@@ -5063,6 +5068,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             self._sent_dake1.clear()
             self._answering_dake1.clear()
             self._answered_at.clear()
+            self._handshake_requests.clear()
             self._orphan_data.clear()
             old = self.client_profile
             self.client_profile = build()
@@ -5150,6 +5156,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             self._orphan_data.clear()
             self._answering_dake1.clear()
             self._answered_at.clear()
+            self._handshake_requests.clear()
 
             profile = getattr(self, "client_profile", None)
             for name in ("identity_key", "prekey"):

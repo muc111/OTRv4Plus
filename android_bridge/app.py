@@ -51,7 +51,8 @@ from otrv4plus_mode import OtrMode
 
 from .events import (
     CallState, ConnectionState, ConnectionStateChanged, ChatStateChanged,
-    AccountRestricted, ErrorOccurred, Event, EventSink, HistorySynced, MessageBlocked, MessageChanged,
+    AccountRestricted, ErrorOccurred, Event, EventSink, HandshakeRequested, HistorySynced,
+    MessageBlocked, MessageChanged,
     MessageDelivered, MessageDisplayed, MessageReceived, MessageSentElsewhere,
     OtrCapabilityChanged, QueuedSent, SecurityState, SessionStateChanged,
     SmpProgress, SmpState, security_state_from_level, smp_state_from_status,
@@ -185,6 +186,13 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         self._transport = transport
         self._sink = event_sink
         self._clock = clock
+        # J7: a DAKE1 is answered at once only from somebody who sees our
+        # presence already; anybody else is held and the screen is told.
+        try:
+            engine.dake1_gate = self._may_answer_handshake
+            engine.on_handshake_request = self._handshake_requested
+        except AttributeError:
+            pass                                # a stand-in engine without them
         #: When each peer last got an automatic recovery handshake.
         self._recovered_at: Dict[str, float] = {}
         #: Secure groups (MLS), created on first use; see `groups`.
@@ -659,6 +667,28 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
     # -- messaging -------------------------------------------------------------
 
     # -- OTRv4Plus capability ---------------------------------------------------
+
+    def _may_answer_handshake(self, peer: str) -> bool:
+        """J7: whether a DAKE1 from *peer* is answered at once. The DAKE2
+        comes from this device's full address and says we are online, so
+        only somebody who sees our presence already ("from", "both") gets it
+        straight away; the engine has already let through anybody it holds a
+        session with (we wrote to them, or answered them before). A
+        transport that cannot say (a test double) answers everybody, as
+        before; one that fails, nobody."""
+        sees = getattr(self._transport, "sees_our_presence", None)
+        if not callable(sees):
+            return True
+        try:
+            return bool(sees(self.canonical_peer(peer)))
+        except Exception:
+            return False
+
+    def _handshake_requested(self, peer: str) -> None:
+        """J7: a DAKE1 held. The screen says so in their conversation; the
+        user's reply starts our handshake, and theirs then completes."""
+        _TRACE.record("otr", "handshake_held", "info", jid=peer)
+        self._emit(HandshakeRequested(peer=self.canonical_peer(peer)))
 
     def _capability_enforced(self) -> bool:
         """Whether the transport tracks per-resource OTRv4Plus capability.

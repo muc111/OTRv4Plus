@@ -112,6 +112,56 @@ class ManagerDakeMixin:
             other, session = waiting.pop(0)
             self._give_up_handshake(other, session, "made way for a newer handshake")
 
+    #: J7 (docs/SECURITY_ISSUES.md): a DAKE2 comes from this device's full
+    #: address, so answering a DAKE1 tells the sender we are online. The app
+    #: sets `dake1_gate` (peer -> may they be answered at once?) and
+    #: `on_handshake_request` (told, once in a while, about one that was
+    #: not). Unset -- IRC, tests -- everybody is answered, as before.
+    MAX_HANDSHAKE_REQUESTS = 64
+    #: How long a held request is remembered before the app is told again.
+    HANDSHAKE_REQUEST_SECONDS = 600.0
+
+    def _may_answer_dake1(self, peer: str) -> bool:
+        """Whether a DAKE1 from [peer] is answered at once (J7): from
+        anybody we hold a session with -- we wrote to them, or answered them
+        before, or this is their re-key -- and otherwise as the app's gate
+        says. A gate that fails answers nobody: not answering is the side
+        that tells nobody anything, and the user's reply starts our own
+        handshake anyway."""
+        gate = getattr(self, "dake1_gate", None)
+        if gate is None:
+            return True
+        if peer in self.sessions or peer in self._pending_sessions:
+            return True
+        try:
+            return bool(gate(peer))
+        except Exception:
+            return False
+
+    def _note_handshake_request(self, peer: str) -> None:
+        """A DAKE1 not answered (J7). Nothing is kept of it, no session is
+        made and nothing is sent back; the app is told about [peer] at most
+        once per HANDSHAKE_REQUEST_SECONDS, for at most
+        MAX_HANDSHAKE_REQUESTS peers at a time."""
+        now = time.time()
+        held = self._handshake_requests
+        for other in [p for p, at in held.items()
+                      if now - at > self.HANDSHAKE_REQUEST_SECONDS]:
+            held.pop(other, None)
+        self.tracer.trace(peer, "DAKE", "DAKE1", "HELD",
+                          "not answered until the user writes to them")
+        if peer in held or len(held) >= self.MAX_HANDSHAKE_REQUESTS:
+            return
+        held[peer] = now
+        tell = getattr(self, "on_handshake_request", None)
+        if tell is None:
+            return
+        try:
+            tell(peer)
+        except Exception as exc:
+            self.tracer.trace(peer, "ERROR", "DAKE1", "HELD_NOTICE",
+                              type(exc).__name__)
+
     def _handle_dake1(self, peer: str, dake1_msg: str) -> Optional[bytes]:
         """Answer a DAKE1 -- in every state, which is what makes recovery work.
 
@@ -150,9 +200,13 @@ class ManagerDakeMixin:
         The per-peer DAKE1 rate limit in `process_dake1` still applies in
         every case, so none of this makes a DAKE1 flood any cheaper to send.
         How many answered handshakes may wait at once is
-        `_make_room_for_handshake`'s (J1).
+        `_make_room_for_handshake`'s (J1). Whether a DAKE1 is answered at
+        all is `_may_answer_dake1`'s (J7).
         """
         with self.lock:
+            if not self._may_answer_dake1(peer):
+                self._note_handshake_request(peer)
+                return None
             # Looked at before anything is changed: `get_or_create_session`
             # rewrites the role flag, and a live ENCRYPTED session's role must
             # not move because somebody sent a DAKE1.

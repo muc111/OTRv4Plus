@@ -2923,41 +2923,70 @@ MLS, room and invite tests pass.
 A member of the group can still invite us back into a copy of their own;
 they can already read what the group says, and the change is shown.
 
-## J7 — A stranger can still learn when the user is online, from a handshake
+## J7 — A stranger could learn when the user was online, from a handshake
 
-**Status: OPEN (found 2026-12-30, maintenance round 12). Decided, to be
-implemented in a later round: it needs a new question on three screens and
-changes how a first chat starts, which is device-tested ground.**
+**Status: RESOLVED (found 2026-12-30 in maintenance round 12, fixed the same
+evening). Android, desktop and the terminal XMPP client; IRC unchanged (on
+IRC who is online is public). Not yet tested on devices.**
 
-### What is wrong
+### What was wrong
 
 P4 made presence something the user grants, and J4 and `android_bridge/sync.py`
 answer receipts, read markers and typing notices only to somebody who sees
-our presence already. But every client answers a DAKE1 by itself, from its
-full JID (`_handle_dake1`): anybody can send one and the DAKE2 that comes
-back says the account is online now, from which resource -- five times a
-minute per address (the DAKE1 rate limit), from as many addresses as they
-like. The handshake is what OTR is for, so this is not a bug in it; it is
-the last automatic answer to a stranger.
+our presence already. But every client answered a DAKE1 by itself, from its
+full JID (`_handle_dake1`): anybody could send one, and the DAKE2 that came
+back said the account was online now, from which resource -- five times a
+minute per address, from as many addresses as they liked. The terminal
+client also started a recovery handshake (a DAKE1) for anybody who sent it a
+frame of junk it could not decrypt (`_recover_if_orphaned`).
 
-### What will be done (the most secure option, as the owner delegated)
+### The fix
 
-A DAKE1 is answered at once only from somebody who may see our presence
-(roster subscription "from" or "both", read without adding anyone) or whom
-the user has written to. From anybody else nothing goes back: the app says
-"<address> wants to start an encrypted chat", and Allow starts OUR handshake
-with them (we send DAKE1), so the answer is the user's act, not the
-client's. Nothing of theirs is kept but that one line (bounded, as J1 and J2
-bound the rest). The terminal client gets the same question as a line and
-an /otr command. Tests, a CHANGELOG device-test note (a first encrypted chat
-with somebody not yet a contact, from each side), and the same gate in all
-three clients.
+* The engine asks the app before answering (`dake1_gate`,
+  `ManagerDakeMixin._may_answer_dake1`): a DAKE1 is answered at once from
+  anybody we hold a session with -- we wrote to them, answered them before,
+  or it is their re-key -- and otherwise only if the gate says so. Anybody
+  else gets nothing back and no session is made; the app is told
+  (`on_handshake_request`) at most once per peer in ten minutes, for at most
+  64 peers at a time. A gate that fails answers nobody. Without a gate (IRC,
+  tests) everybody is answered, as before.
+* Android and desktop: the gate is `XmppTransport.sees_our_presence` --
+  roster "from" or "both", read without adding anyone. A held DAKE1 becomes
+  `HandshakeRequested`, and the chat puts one line in that person's
+  conversation ("Wants to start an encrypted chat. It starts when you
+  reply."), within the stranger limits (J2); the device alerts ("Encrypted
+  chat requested", the kind only) only when that line was kept
+  (`ChatState.attentionFor`). Replying starts our handshake (the outbox),
+  and theirs then completes.
+* Terminal client: the same gate (`_may_see_our_presence`, J4's), a line
+  that says how to start it (`/otr <address>`), and a recovery handshake
+  only for somebody we hold a session with or who sees our presence.
 
-### Meanwhile
+### Regression gate
 
-The DAKE1 rate limit (five a minute per address, 512 addresses tracked)
-bounds the probing, and since J1 a crowd of half-finished handshakes no
-longer costs anything lasting.
+`tests/test_j7_handshake_from_strangers.py` (14 tests): a stranger's DAKE1
+gets nothing back, makes no session and is told once; a contact who sees
+our presence is answered at once; no gate answers everybody; a failing gate
+nobody; one notice per window and at most 64 at a time, again after the
+window; writing to them starts a handshake that completes on both sides; a
+session we hold is answered whatever the gate says; the bridge holds a
+stranger's and says so, answers a contact, and a transport that cannot say
+answers everybody; `sees_our_presence` answers for each relationship and
+adds nobody; the terminal client, through its real engine setup, holds a
+stranger's handshake with the /otr hint, answers a contact, and starts no
+recovery handshake for a stranger's junk. Without the engine's gate 4
+fail; without the terminal's wiring or its recovery gate, 1 each.
+`HandshakeRequestTest.kt` (5): one line, one alert; asking again adds
+nothing; past the stranger limits nothing is kept or alerted (an alert that
+ignored the line fails 3); the event alone never alerts. The 535 chat tests
+and the full suite pass.
+
+### Residual
+
+* A first chat with somebody who is not a contact now waits for the user to
+  reply; their client shows its message as waiting until then.
+* A contact we see but who does not see us ("to") is treated like a
+  stranger until the user writes to them.
 
 ## J8 — A flood of typing notices could push a message out before it was read
 

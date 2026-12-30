@@ -28,6 +28,7 @@ object Attention {
         GROUP_VERIFY("Group verification started"),
         PASSWORD_NEEDED("A group needs its password"),
         ENTRY_REQUEST("Someone asks to join a group"),
+        HANDSHAKE("Encrypted chat requested"),
     }
 
     /** The kind [event] calls for, or null: most events need nobody. */

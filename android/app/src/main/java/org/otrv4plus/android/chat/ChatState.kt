@@ -532,6 +532,11 @@ class ChatState(
                 noteSubscription(event)
                 false
             }
+            // J7. Not a message: the alert, if any, is [attentionFor]'s.
+            is OtrEvent.HandshakeRequested -> {
+                noteHandshakeRequest(event)
+                false
+            }
             // Verification moved: recorded now rather than on the next roster
             // poll, so an incoming request shows at once. Returns false -- not
             // a message, and a peer must not be able to make the phone buzz
@@ -1193,6 +1198,45 @@ class ChatState(
      *  message was not kept. Said once, not once per message. */
     private var strangerLimitNoted = false
 
+    /** Whose handshake request [handle] last put in a conversation (J7). */
+    private var handshakeNoted: String? = null
+
+    /**
+     * J7: somebody tried to start an encrypted chat and the engine held it
+     * (they do not see our presence; an answer would tell them we are
+     * online). Said in their conversation -- once in a row, and within the
+     * stranger limits (J2) -- so the user knows a reply starts it.
+     */
+    private fun noteHandshakeRequest(event: OtrEvent.HandshakeRequested) {
+        handshakeNoted = null
+        val jid = bare(event.peer)
+        if (jid.isEmpty() || '@' !in jid || !account.isAuthenticated) return
+        val last = if (jid in store.conversationIds()) store.lastMessage(jid) else null
+        if (last != null && last.security == SecurityLabel.SYSTEM &&
+            last.body == HANDSHAKE_REQUEST_NOTE) return
+        if (!roomForStranger(jid, HANDSHAKE_REQUEST_NOTE)) return
+        val at = now()
+        val added = store.append(Message(
+            id = "handshake:$jid:$at", conversationId = jid,
+            body = HANDSHAKE_REQUEST_NOTE, outgoing = false, at = at,
+            sendState = SendState.NONE, security = SecurityLabel.SYSTEM))
+        if (added) {
+            deleted.restore(jid)
+            handshakeNoted = jid
+        }
+    }
+
+    /**
+     * What [event], just [handle]d, needs from the user: [Attention.of], and
+     * a held handshake only when its note was kept -- so a stranger past the
+     * limits, or one asking again, cannot make the device alert (J7, J2).
+     */
+    fun attentionFor(event: OtrEvent): Attention.Kind? = when (event) {
+        is OtrEvent.HandshakeRequested ->
+            if (handshakeNoted == bare(event.peer)) Attention.Kind.HANDSHAKE else null
+        else -> Attention.of(event)
+    }
+
     /**
      * Somebody the user has not chosen: not on the roster, not saved, not a
      * room, and nobody the user has written to here. Anybody can message an
@@ -1812,6 +1856,10 @@ class ChatState(
 
         /** Most typing states kept at once (J8). */
         const val MAX_CHAT_STATES = 256
+
+        /** J7's line in a conversation. */
+        const val HANDSHAKE_REQUEST_NOTE =
+            "Wants to start an encrypted chat. It starts when you reply."
 
         const val STRANGER_LIMIT_NOTE =
             "Some messages from people not in your contacts were not kept: " +

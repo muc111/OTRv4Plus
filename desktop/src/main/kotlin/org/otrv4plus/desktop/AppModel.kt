@@ -168,7 +168,7 @@ class AppModel(
             // told even with the window in the background (device report,
             // 2026-10-25: an invitation showed neither a notification nor
             // anything in the app).
-            org.otrv4plus.android.chat.Attention.of(event)?.let { notifier.attention(it) }
+            chat.attentionFor(event)?.let { notifier.attention(it) }
             any = true
         }
         // Only a verified peer's call can reach RINGING (CallAlert).

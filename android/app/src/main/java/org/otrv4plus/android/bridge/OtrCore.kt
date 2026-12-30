@@ -1232,6 +1232,14 @@ sealed interface OtrEvent {
         val isQuestion: Boolean get() = policy == SubscriptionPolicy.ASK
     }
 
+    /**
+     * J7 (docs/SECURITY_ISSUES.md): somebody who does not see this account's
+     * presence tried to start an encrypted chat, and the engine did not
+     * answer -- an answer would tell them we are online. It starts when the
+     * user writes to them. At most once per peer in ten minutes.
+     */
+    data class HandshakeRequested(val peer: String) : OtrEvent
+
     /** [code] is stable and machine-readable; there is no engine text here. */
     data class Failed(val peer: String?, val code: String) : OtrEvent
 }

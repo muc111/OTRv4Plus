@@ -1235,7 +1235,7 @@ class OtrConnectionService : Service() {
                             }
                             // A verification request or a group invitation:
                             // the kind only, never who (Attention).
-                            org.otrv4plus.android.chat.Attention.of(event)?.let { needAttention(it) }
+                            chat.attentionFor(event)?.let { needAttention(it) }
                             // A group call starting rings once (SoundPolicy).
                             if (event is org.otrv4plus.android.bridge.OtrEvent.GroupChanged &&
                                 event.change == "call_ringing") announceCall(group = true)

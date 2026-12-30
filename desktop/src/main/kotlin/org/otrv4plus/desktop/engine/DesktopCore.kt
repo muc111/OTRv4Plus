@@ -694,6 +694,7 @@ class DesktopCore(private val engine: Engine) : OtrCore {
                 "SubscriptionRequested" -> OtrEvent.SubscriptionRequested(
                     str("peer"), SubscriptionPolicy.of(str("policy")))
                 "OtrCapabilityChanged" -> OtrEvent.CapabilityChanged(str("peer"), str("state"))
+                "HandshakeRequested" -> OtrEvent.HandshakeRequested(str("peer"))
                 "QueuedSent" -> OtrEvent.QueuedSent(str("peer"), int("count"), flag("encrypted"))
                 "KeysPublished" -> OtrEvent.KeysPublished(
                     str("peer"), e["before_ms"].asLong(), flag("group"), str("by"))

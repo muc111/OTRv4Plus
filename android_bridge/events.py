@@ -41,7 +41,7 @@ __all__ = [
     "GroupInvite", "GroupChanged", "GroupEntryRequested",
     "MessageSentElsewhere", "MessageDisplayed", "ChatStateChanged", "HistorySynced",
     "MessageChanged", "RoomMessageAcked", "KeysPublished", "MessageBlocked",
-    "AccountRestricted",
+    "AccountRestricted", "HandshakeRequested",
 ]
 
 
@@ -486,6 +486,15 @@ class SubscriptionRequested(Event):
     def is_question(self) -> bool:
         """Whether the user still has a decision to make."""
         return self.policy == "ask"
+
+
+@dataclass(frozen=True)
+class HandshakeRequested(Event):
+    """J7 (docs/SECURITY_ISSUES.md): somebody who does not see our presence
+    sent a DAKE1, and it was not answered -- an answer comes from this
+    device's full address and would tell them we are online. The handshake
+    starts when the user writes to them (the outbox starts ours). Emitted at
+    most once per peer in ten minutes, for a few peers at a time."""
 
 
 @dataclass(frozen=True)

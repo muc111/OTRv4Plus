@@ -2294,6 +2294,13 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         return (bool(self._roster_field(entry, "pending_out", False))
                 or subscription in ("to", "both"))
 
+    def sees_our_presence(self, jid: str) -> bool:
+        """Whether *jid* is a contact we approved ("from", "both"): they see
+        when we are online already. J7's test for answering a handshake at
+        once; read without adding anyone to the roster."""
+        bare = str(jid or "").split("/", 1)[0].strip().lower()
+        return bool(bare) and self._sees_our_presence(bare)
+
     def knows(self, jid: str) -> bool:
         """Whether *jid* is somebody the user chose (J8): this account, a
         room we are in, or a roster relationship -- they see us ("from",

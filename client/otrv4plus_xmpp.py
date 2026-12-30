@@ -1068,6 +1068,11 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         # IRC leaves it False deliberately: a front end that cannot prompt
         # must not leave the peer waiting for an answer that never comes.
         self.otr.smp_guided_prompt = True
+        # J7 (docs/SECURITY_ISSUES.md): a DAKE2 says we are online, so a
+        # DAKE1 is answered at once only from somebody who sees our presence
+        # already; anybody else is told about here, and /otr starts it.
+        self.otr.dake1_gate = self._may_see_our_presence
+        self.otr.on_handshake_request = self._handshake_requested
         self.identity_persistent = bool(
             getattr(self.otr, "identity_is_persistent", False))
 
@@ -1879,6 +1884,12 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         a DAKE1, never plaintext -- as the Android app does. Bounded."""
         take = getattr(getattr(self, "otr", None), "take_orphan_data", None)
         if take is None or not take(peer):
+            return
+        # J7: a recovery handshake says we are online too. Only for somebody
+        # we hold a session with or who sees our presence already -- not for
+        # whoever sends a frame of junk.
+        if (peer not in getattr(self.otr, "sessions", {})
+                and not self._may_see_our_presence(peer)):
             return
         now = time.monotonic()
         seen = self.__dict__.setdefault("_orphan_at", {})
