@@ -1525,6 +1525,49 @@ check of the changed code is clean, and the docs say what platform-specific
 code it adds. Dependabot keeps proposing them, as a reminder; its pull
 requests that carry them are not merged.
 
+### Evidence (2026-12-30, maintenance round 8)
+
+The checks above now run against the held releases on every ACVP run
+(`acvp.yml`, "Held releases (D1)"), in a copy of the tree that is thrown
+away; the lockfiles that ship are untouched. Decapsulation is timed
+(`Rust/audit/tests/timing_dudect.rs`: accepted vs rejected ciphertext, zero
+vs random message, and a control with an early-exit ciphertext comparison
+that must show). The first run (95e9883), max |t|:
+
+| Runner | CPU features | ml-kem 0.3.7 (ships) | ml-kem 0.3.8 + keccak 0.2.4 (held) |
+|---|---|---|---|
+| x86-64 | aes avx2 avx512f avx512vl sha_ni vaes | 1.6 and 1.6; control 356.4 | vectors and differential pass; 1.5 and 3.3; control 362.7 |
+| ARM64 | aes pmull sha1 sha2 sha3 sha512 | 2.1 and 1.0; control 555.7 | vectors and differential pass; 1.6 and 1.7; control 625.2 |
+
+keccak 0.2.4 chooses its code at run time, and that x86-64 runner took the
+AVX-512 code. Its AVX2 code (x86-64 without AVX-512, as on many desktops) and
+its portable code were checked locally by forcing them at build time
+(`--cfg keccak_backend="avx2"` and `"soft"`): the vectors and the
+differential tests pass on both.
+
+keccak 0.2.4, reviewed in this round: it unrolls the portable code's rounds
+(#142), after 0.2.3 added the x86-64 code. There, the AVX2 backend's
+single-state permutation is the portable code compiled with BMI1 and BMI2;
+the AVX-512 backend's is new SIMD code, with each word in the low lane of a
+256-bit vector; the four-state code, which ml-kem 0.3.8 uses to sample its
+matrix, loads and stores within each state's 25 words. On ARM64 the
+single-state code no longer runs a zero second state through the two-state
+function: it packs the state into the low lanes and runs the same rounds.
+No security fix.
+
+### Still held (2026-12-30)
+
+The evidence the decision names is in, apart from the docs. Held all the
+same, as the more secure option: neither release fixes anything for
+ML-KEM-1024 (0.3.8's fix is for custom parameter sets; keccak 0.2.3 and
+0.2.4 are for speed), both add new `unsafe` SIMD code on decapsulation's
+secret path, the phones would run ml-kem's new NEON code, and the owner
+can test on devices only from 2027-01-06. They are taken when one of them
+carries a fix that applies here, or after a device test of 1:1 sessions and
+secure groups on the new code, with `docs/DEVELOPMENT.md` saying what
+platform-specific code they add. The CI step keeps the evidence current
+until then.
+
 ## D2 — The release profile's overflow checks reach the constant-time crates
 
 **Status: DECIDED (2026-12-29; the owner delegated the decision on 2026-12-29: 'select most secure options for answers and proceed'): overflow checks stay on everywhere.**
