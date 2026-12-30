@@ -4,6 +4,22 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.238-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.237 (below) with one hardening. Client 10.34.0, Rust core 0.17.0 and
+desktop 0.18.0 as before. Still `-experimental` and `-untested`: rc.218's
+group call fixes are not yet tried on devices, and the last full device
+checklist was run on rc.194. Maintenance round 10.
+
+- **A flood of contact requests stays bounded** (docs/SECURITY_ISSUES.md P5).
+  Anyone can send requests to see your presence, from as many addresses as
+  they like, and since rc.235 each one is a question on screen. The app now
+  shows each address once per connection and at most 64; the rest stay
+  waiting on the server, which offers them again next time you sign in. A
+  contact you added yourself is still approved at once.
+
+Device test note: as rc.236 and rc.235 say; adding a contact works as there.
+
 ## Android 0.7.0-experimental.rc.237-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.236 (below) with one wording fix. Client 10.34.0, Rust core 0.17.0 and
