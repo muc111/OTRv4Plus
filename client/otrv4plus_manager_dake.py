@@ -13,6 +13,7 @@ and when a session becomes ENCRYPTED.
 Moved out of otrv4+.py unchanged (2026-11-11), so a reviewer can read the
 handshake on its own.
 """
+import time
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:  # the session class lives in the engine, which imports this module
@@ -43,11 +44,73 @@ class ManagerDakeMixin:
             except Exception:
                 pass
         self._answering_dake1.pop(peer, None)
+        self._answered_at.pop(peer, None)
         session.session_state = SessionState.PLAINTEXT
         if hasattr(session, "dake_state"):
             session.dake_state = DAKEState.IDLE
         session.dake_engine = None
         self._sent_dake1.pop(peer, None)
+
+    #: J1 (docs/SECURITY_ISSUES.md, 2026-12-30): at most this many answered
+    #: handshakes wait for their DAKE3 at once. Each holds a responder state,
+    #: and anyone who can get a stanza to us can start one: fifty addresses,
+    #: one DAKE1 each, filled the old whole-table cap (MAX_SESSIONS, 50,
+    #: counting established and ended sessions too, and never emptied) and
+    #: shut every new contact out for good.
+    MAX_PENDING_HANDSHAKES = 32
+    #: How long an answered handshake may wait for its DAKE3 before it gives
+    #: way: the DAKE timeout. A real one finishes in a round trip.
+    PENDING_HANDSHAKE_SECONDS = UIConstants.DAKE_TIMEOUT
+
+    def _pending_handshakes(self):
+        """(answered_at, peer, session) for each answered handshake still
+        waiting for its DAKE3, oldest first.
+
+        Waiting means still in `_answering_dake1`: a verified DAKE3 and every
+        reset take a peer out of it. (The responder's session stays PLAINTEXT
+        until DAKE3, so its state says nothing here.)"""
+        waiting = []
+        for peer, when in list(self._answered_at.items()):
+            session = self.sessions.get(peer)
+            if (peer not in self._answering_dake1 or session is None
+                    or session.is_encrypted()):
+                self._answered_at.pop(peer, None)      # finished or gone
+                continue
+            waiting.append((when, peer, session))
+        waiting.sort(key=lambda item: item[0])
+        return waiting
+
+    def _give_up_handshake(self, peer: str, session, why: str) -> None:
+        """Forget an answered handshake that never finished, and its session:
+        it was never established, so it holds no keys a peer could be owed,
+        and the apps keep their own outboxes."""
+        self._reset_handshake(peer, session)
+        if self.sessions.get(peer) is session:
+            del self.sessions[peer]
+        try:
+            session._cleanup_resources()
+        except Exception:
+            pass
+        self.tracer.trace(peer, "DAKE", "PENDING", "GIVEN_UP", why)
+
+    def _make_room_for_handshake(self, peer: str) -> None:
+        """Before a DAKE1 from [peer] is answered: answered handshakes past
+        PENDING_HANDSHAKE_SECONDS give way, and if MAX_PENDING_HANDSHAKES are
+        still waiting the oldest does, so a flood of throwaway handshakes can
+        never shut a new contact out (J1). Established sessions do not count:
+        a contact list of any length leaves room for one more."""
+        now = time.time()
+        waiting = []
+        for when, other, session in self._pending_handshakes():
+            if other == peer:
+                continue
+            if now - when > self.PENDING_HANDSHAKE_SECONDS:
+                self._give_up_handshake(other, session, "timed out")
+            else:
+                waiting.append((other, session))
+        while len(waiting) >= self.MAX_PENDING_HANDSHAKES:
+            other, session = waiting.pop(0)
+            self._give_up_handshake(other, session, "made way for a newer handshake")
 
     def _handle_dake1(self, peer: str, dake1_msg: str) -> Optional[bytes]:
         """Answer a DAKE1 -- in every state, which is what makes recovery work.
@@ -86,10 +149,9 @@ class ManagerDakeMixin:
 
         The per-peer DAKE1 rate limit in `process_dake1` still applies in
         every case, so none of this makes a DAKE1 flood any cheaper to send.
+        How many answered handshakes may wait at once is
+        `_make_room_for_handshake`'s (J1).
         """
-        if len(self.sessions) >= getattr(self, "MAX_SESSIONS", 50) and peer not in self.sessions:
-            self.debug("session limit reached - dropping DAKE1")
-            return None
         with self.lock:
             # Looked at before anything is changed: `get_or_create_session`
             # rewrites the role flag, and a live ENCRYPTED session's role must
@@ -135,7 +197,9 @@ class ManagerDakeMixin:
                 or session.dake_engine is not None
             ):
                 self._reset_handshake(peer, session)
+            self._make_room_for_handshake(peer)
             self._answering_dake1[peer] = self._dake1_key(dake1_msg)
+            self._answered_at[peer] = time.time()
             dake_engine = session.initialize_dake(self.client_profile, explicit_initiator=False)
             self.dake_engines[peer] = dake_engine
 
@@ -304,6 +368,7 @@ class ManagerDakeMixin:
 
                 self._establish_session(session, peer, "DAKE3 responder")
                 self._answering_dake1.pop(peer, None)
+                self._answered_at.pop(peer, None)
 
                 if pending is not None:
                     # The new handshake is complete and authenticated: only

@@ -4380,6 +4380,8 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
         # The DAKE1 each in-flight responder run is answering: a duplicate of
         # it (a glare resend, a re-delivered stanza) is not a new handshake.
         self._answering_dake1: Dict[str, bytes] = {}
+        # When each of those was answered (J1): how long it has waited.
+        self._answered_at: Dict[str, float] = {}
 
         self.lock = threading.RLock()
 
@@ -4954,6 +4956,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             pending = self._pending_sessions.pop(peer, None)
             self._sent_dake1.pop(peer, None)
             self._answering_dake1.pop(peer, None)
+            self._answered_at.pop(peer, None)
             if pending is not None:
                 try:
                     pending.terminate(reason)
@@ -5059,6 +5062,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             self._pending_sessions.clear()
             self._sent_dake1.clear()
             self._answering_dake1.clear()
+            self._answered_at.clear()
             self._orphan_data.clear()
             old = self.client_profile
             self.client_profile = build()
@@ -5145,6 +5149,7 @@ class EnhancedSessionManager(ManagerDakeMixin, ManagerSmpMixin):
             self._sent_dake1.clear()
             self._orphan_data.clear()
             self._answering_dake1.clear()
+            self._answered_at.clear()
 
             profile = getattr(self, "client_profile", None)
             for name in ("identity_key", "prekey"):

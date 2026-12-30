@@ -2642,3 +2642,61 @@ fails.
 Open the app from the launcher, from Recents and from a message
 notification: each returns to the one app, never a second copy of it.
 
+## J1 — Fifty abandoned handshakes locked every new contact out
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12,
+auditing what strangers' stanzas can make the engine do). Not yet tested on
+devices.**
+
+### What was wrong
+
+Anyone who can get a stanza to the account can send a DAKE1, and the engine
+answers it (the per-peer rate limit allows five a minute per address). Each
+answered DAKE1 leaves a session behind, and `_handle_dake1` refused any
+peer it did not already hold once `MAX_SESSIONS` (50) sessions existed. That
+count included established and ended sessions, and nothing in production
+ever removed one (`cleanup_expired_sessions` had no caller). So fifty
+throwaway addresses, one DAKE1 each and never a DAKE3, filled the table for
+good: from then on a real contact's DAKE1 was dropped without a word, and the
+user could reach a new contact only by starting the chat themselves. Ordinary
+use reached the same state after fifty contacts in one run of the app.
+Reproduced through the engine before the fix: after sixty abandoned
+handshakes Alice's DAKE1 got no answer, and with fifty-five established
+sessions the fifty-first newcomer's handshake failed.
+
+### The fix
+
+`ManagerDakeMixin._make_room_for_handshake` (client/otrv4plus_manager_dake.py),
+run just before a new responder handshake starts: only answered handshakes
+still waiting for their DAKE3 count (`_answering_dake1`; the responder's
+session stays PLAINTEXT until DAKE3, so its state cannot say); one that has
+waited longer than the DAKE timeout (120 s) gives way, and if
+`MAX_PENDING_HANDSHAKES` (32) are still waiting the oldest does. Giving way
+zeroizes the handshake and removes its session, which was never established
+(it holds no keys anyone is owed, and the apps keep their own outboxes).
+Established sessions never count, so a contact list of any length leaves
+room for one more. When each was answered is kept beside it (`_answered_at`)
+and cleared wherever the handshake is: a verified DAKE3, a reset,
+`end_session`, wipe and sign-out.
+
+### Regression gate
+
+`tests/test_j1_handshake_slots.py`: after sixty abandoned handshakes a real
+contact's DAKE1 is answered; fifty-five established sessions do not stop a
+fifty-sixth handshake; a flood leaves exactly 32 waiting, the newest kept and
+the oldest gone, with no session left behind for those; ten stale handshakes
+are forgotten once the timeout has passed; a genuine handshake completes and
+leaves nothing waiting. Checked by mutation: without the eviction, without
+the expiry, and (before the fix) with the old cap, a test fails. The 840
+handshake, session, manager and SMP tests pass.
+
+### Residual
+
+- A sustained flood (more than 32 new handshakes within one round trip of a
+  real one) can still make a newcomer's handshake give way before its DAKE3;
+  the attacker must keep sending, from fresh addresses, for as long as it
+  wants the effect, instead of 50 messages once. A contact whose key is
+  pinned is not told apart: any peer that finishes one handshake is pinned.
+- Established sessions are not capped: each costs its sender a whole
+  handshake, and a crowd of them is a spam problem the user sees.
+
