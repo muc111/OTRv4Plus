@@ -2526,7 +2526,12 @@ known vulnerability in this build, except as noted.
   as a directory rather than a Provider, and the screenshot sources are added
   as a Kotlin directory. Gradle 9.9.4 is pinned to the SHA-256 Gradle
   publishes. 178 components were added to the checksum list, all "Generated
-  by Gradle", and no existing checksum changed. Nothing in the app's code
+  by Gradle", and no existing checksum changed; strict verification then
+  also read `groovy-bom-4.0.29.pom` (lint's tool classpath), which the
+  writing runs had not recorded, so its SHA-256 was added by hand, from
+  Maven Central and checked against Maven Central's published SHA-1 and MD5
+  (the module beside it hashed to the value CI recorded), as in round 5.
+  Nothing in the app's code
   changed; R8, the Kotlin compiler and the standard library did, so the
   device test is what shows it behaves as rc.235 did.
 - **#29 and #32, the desktop's Kotlin and Compose: held.** Kotlin 2.4 and

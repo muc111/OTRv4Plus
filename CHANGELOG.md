@@ -15,8 +15,9 @@ newer build tools: the owner approved the toolchain upgrades on 2026-12-30
 - **The Android build moves to AGP 9.5.3, Gradle 9.9.4 and Kotlin 2.5.0.**
   No line of the app's own code changed; the compiler, the Kotlin standard
   library and R8 (which shrinks the release APK) did. Every new build
-  dependency's checksum was recorded by CI and is verified from now on, and
-  Gradle itself is pinned to the checksum Gradle publishes.
+  dependency's checksum was recorded by CI (one, a BOM file, fetched by hand
+  and checked against Maven Central's published checksums) and is verified
+  from now on, and Gradle itself is pinned to the checksum Gradle publishes.
 - **Only a verified build is published** (docs/SECURITY_ISSUES.md C7). An APK
   now reaches the Releases page only from a build that checked every
   dependency it downloaded and the Gradle it ran; the runs that recorded this
