@@ -27,9 +27,19 @@ arbitrary = { version = "1", features = ["derive"] }
 path = ".."
 # Default features = the shipped crypto (pq-rust), without extension-module.
 
+# The MLS crate, for fuzz_targets/mls_process.rs (2026-12-30), on its own:
+# the core keeps its default features here.
+[dependencies.otrv4-mls]
+path = "../mls"
+
 # Its own workspace, so it never joins the core crate's build or lockfile.
 [workspace]
 members = ["."]
+
+# As Rust/Cargo.toml and Rust/mls/Cargo.toml: the vendored openmls_traits
+# (vendor/VENDORED.md), without which the hybrid ciphersuite does not exist.
+[patch.crates-io]
+openmls_traits = { path = "../vendor/openmls_traits" }
 
 [profile.release]
 debug = 1
@@ -79,5 +89,11 @@ doc = false
 [[bin]]
 name = "container_header"
 path = "fuzz_targets/container_header.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "mls_process"
+path = "fuzz_targets/mls_process.rs"
 test = false
 doc = false
