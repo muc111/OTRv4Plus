@@ -3235,3 +3235,11 @@ most 256 buffers and the newest keeps its own; idle buffers go before one
 still rebuilding a frame. Without the bound the first fails. The IRC and
 fragment tests pass.
 
+### Residual
+
+On IRC any nick can also complete a handshake (the IRC client answers every
+DAKE1, J7), so established sessions and their tabs grow with the number of
+nicks that bother; each costs the sender a whole handshake. Evicting idle
+sessions would change when session keys are destroyed, which the owner's
+rules leave to the owner; it stays open.
+
