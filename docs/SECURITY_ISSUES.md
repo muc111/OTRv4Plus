@@ -2700,3 +2700,70 @@ handshake, session, manager and SMP tests pass.
 - Established sessions are not capped: each costs its sender a whole
   handshake, and a crowd of them is a spam problem the user sees.
 
+## J2 — One stranger's messages could stop the app from starting
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12).
+Android and desktop (the shared chat code). Not yet tested on devices.**
+
+### What was wrong
+
+A message from anybody, contact or not, was kept: up to 500 per
+conversation, each as large as the transport accepts (64 Ki characters), and
+anybody could start a conversation, from as many addresses as they liked.
+`PersistentMessageStore` rewrites a conversation whole on every message and
+reads every conversation back at sign-in. Measured on the JVM with the
+shipped store code and a phone-sized heap (256 MB), messages of 64 Ki
+characters from ONE sender:
+
+| messages | before | after |
+|---|---|---|
+| 200 | stored; restart loads them | stored; restart loads the newest 15 |
+| 300 | stored; **restart runs out of memory** | stored; restart loads the newest 15 |
+| 368 | **out of memory as they arrive** | stored; restart loads the newest 15 |
+| 500 | (never reached) | stored in 4.0 s, heap 43 MB; restart loads the newest 15 |
+
+(The "after" column is the store's own bound alone, as for a contact; from a
+stranger only the first 64 Ki characters are kept at all.)
+
+Out of memory at restart is out of memory at EVERY restart: the app could
+not start again until its data was cleared, which also deletes its keys. Each
+message also cost a rewrite of the whole conversation (over 200 ms each on
+this machine at 300 messages, more on a phone), and the number of
+conversations had no bound at all.
+
+### The fix
+
+* `InMemoryMessageStore` (and so `PersistentMessageStore`, which keeps its
+  history there) holds at most `MAX_CONVERSATION_CHARS` (1 Mi) characters
+  per conversation, counting every stored field, oldest going first: the
+  rule the 500-message count already had. Edits are counted too. One
+  conversation's sender can push out only that conversation's history;
+  ordinary chat never reaches it (500 messages of 2 Ki characters each).
+* `ChatState.receive` keeps a message from somebody the user has not chosen
+  -- not on the roster, not saved, not a room, never written to here -- only
+  while their conversation holds fewer than 100 messages and at most 64 Ki
+  characters, and starts a new one only while fewer than 64 such
+  conversations exist. Past that the message is not kept and the banner says
+  so once; nothing already kept is removed. Saving them, adding them or
+  replying lifts the limit.
+
+### Regression gate
+
+`android/app/src/test/java/org/otrv4plus/android/chat/StrangerLimitsTest.kt`
+(14 tests): the message, character and conversation limits; a largest-size
+message still arrives; nothing kept is removed; one banner; contacts are not
+limited; replying, adding and saving lift it; the store's bound, edits
+included, touches no other conversation; a flood of the largest messages
+leaves history that loads again. Mutation-checked: without the stranger
+limits 9 fail, without the store's bound 3. The 511 other chat tests pass.
+
+### Residual
+
+* A contact can still make the app rewrite up to 1 Mi characters per
+  message they send: bounded, and the user chose them.
+* A conversation stored before this change is read back whole once, before
+  the bound trims it; only one already past the old crash size cannot load.
+* A stranger who completes a handshake and ends it adds one note to a
+  conversation (`keysPublished`); that path deletes history by design and
+  is left as it is.
+

@@ -81,6 +81,7 @@ class ChatState(
         link = Link.UNKNOWN
         readFailure = null
         notice = null
+        strangerLimitNoted = false
         droppedEvents = 0
         outgoingSequence = 0L
         // Who asked to watch BOB is not Dave's business, and a banner left
@@ -1149,6 +1150,7 @@ class ChatState(
         // An old message (from the archive) that predates a deletion stays
         // deleted, as a room's replayed history does.
         if (!live && deleted.predatesDeletion(jid, at)) return false
+        if (!roomForStranger(jid, event.body)) return false
         val added = store.append(
             Message(
                 id = if (event.messageId.isNotEmpty())
@@ -1185,6 +1187,51 @@ class ChatState(
         // Something from while this device was away is history, not news:
         // stored, counted unread, but no sound or notification.
         return added && event.source != "archive"
+    }
+
+    /** Whether the banner has said, for this account, that a stranger's
+     *  message was not kept. Said once, not once per message. */
+    private var strangerLimitNoted = false
+
+    /**
+     * Somebody the user has not chosen: not on the roster, not saved, not a
+     * room, and nobody the user has written to here. Anybody can message an
+     * address, from as many addresses as they like.
+     */
+    private fun isStranger(jid: String): Boolean =
+        jid !in contacts && !savedContacts.isSaved(jid) && !isRoom(jid) &&
+            store.messages(jid).none { it.outgoing }
+
+    /**
+     * Whether a message from [jid] may be kept (J2, docs/SECURITY_ISSUES.md).
+     *
+     * From anyone the user has chosen: always (the store's own bounds apply).
+     * From a stranger: while their conversation holds fewer than
+     * [MAX_STRANGER_MESSAGES] messages and at most [MAX_STRANGER_CHARS]
+     * characters with this one, and -- for a new conversation -- while fewer
+     * than [MAX_STRANGER_CONVERSATIONS] strangers have one. Past that a
+     * stranger's message is not kept, and the banner says so once; nothing
+     * already here is removed. Saving them or replying lifts the limit.
+     *
+     * WHY: with no limit, strangers could store without end, and a store
+     * that grows without end takes the app down at every start (measured,
+     * the J2 entry).
+     */
+    private fun roomForStranger(jid: String, body: String): Boolean {
+        if (!isStranger(jid)) return true
+        val held = store.messages(jid)
+        val room = if (held.isEmpty()) {
+            store.conversationIds().count { it != jid && isStranger(it) } <
+                MAX_STRANGER_CONVERSATIONS
+        } else {
+            held.size < MAX_STRANGER_MESSAGES &&
+                held.sumOf { it.body.length.toLong() } + body.length <= MAX_STRANGER_CHARS
+        }
+        if (!room && !strangerLimitNoted) {
+            strangerLimitNoted = true
+            note(STRANGER_LIMIT_NOTE)
+        }
+        return room
     }
 
     // -- what the UI reads ---------------------------------------------------
@@ -1730,6 +1777,21 @@ class ChatState(
         /** Most presence requests held at once, as the engine's own
          *  per-connection limit (SUBSCRIPTION_REPORT_LIMIT, P5). */
         const val MAX_PENDING_SUBSCRIPTIONS = 64
+
+        /** Most conversations kept from people the user has not chosen
+         *  (J2), as many as presence requests held. */
+        const val MAX_STRANGER_CONVERSATIONS = 64
+
+        /** Most messages, and characters, kept from one such person until
+         *  the user saves them or replies (J2). One message of the largest
+         *  size the transport accepts (64 Ki) fits. */
+        const val MAX_STRANGER_MESSAGES = 100
+        const val MAX_STRANGER_CHARS = 64 * 1024
+
+        const val STRANGER_LIMIT_NOTE =
+            "Some messages from people not in your contacts were not kept: " +
+                "there were too many. Save someone, or reply, to keep " +
+                "everything they send."
 
         /** How much of a server announcement the banner shows; the whole of it
          *  is in the server's conversation. */

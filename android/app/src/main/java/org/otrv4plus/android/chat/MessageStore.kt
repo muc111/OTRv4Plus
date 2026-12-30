@@ -91,18 +91,32 @@ interface MessageStore {
  * process, taking the conversation with it. When the cap is reached the oldest
  * messages go, because the recent end is what the user is reading.
  *
+ * BOUNDED IN SIZE AS WELL AS IN COUNT (J2, docs/SECURITY_ISSUES.md). A count
+ * alone let one conversation hold 500 messages of 64 Ki characters each, and
+ * the persistent store rewrites and reloads a conversation whole: measured
+ * with a phone-sized heap (256 MB), 300 such messages from one sender left
+ * the app unable to load its history at all -- out of memory at every start
+ * -- and 368 ran it out of memory as they arrived. So a conversation also
+ * keeps at most [MAX_CONVERSATION_CHARS] characters, oldest going first, the
+ * same rule as the count; ordinary chat never comes near it (500 messages of
+ * 2 Ki characters each). One conversation's sender can only push out that
+ * conversation's history, never another's.
+ *
  * Not thread-safe by accident -- every method synchronises. Inbound messages
  * arrive on the transport's poll and outbound ones on a ViewModel coroutine,
  * and those are different threads.
  */
 class InMemoryMessageStore(
     private val perConversationLimit: Int = DEFAULT_LIMIT,
+    private val perConversationChars: Int = MAX_CONVERSATION_CHARS,
 ) : MessageStore {
 
     private val lock = Any()
     private val byConversation = linkedMapOf<String, MutableList<Message>>()
     private val ids = linkedMapOf<String, MutableSet<String>>()
     private val unreadCounts = linkedMapOf<String, Int>()
+    /** [weight] of everything each conversation holds. */
+    private val sizes = HashMap<String, Long>()
 
     override fun messages(conversationId: String): List<Message> =
         synchronized(lock) {
@@ -114,10 +128,9 @@ class InMemoryMessageStore(
         if (!seen.add(message.id)) return false
         val list = byConversation.getOrPut(message.conversationId) { mutableListOf() }
         list.add(message)
-        while (list.size > perConversationLimit) {
-            val dropped = list.removeAt(0)
-            seen.remove(dropped.id)
-        }
+        sizes[message.conversationId] =
+            (sizes[message.conversationId] ?: 0L) + weight(message)
+        trim(message.conversationId, list, seen)
         if (!message.outgoing && message.security != SecurityLabel.SYSTEM) {
             unreadCounts[message.conversationId] =
                 (unreadCounts[message.conversationId] ?: 0) + 1
@@ -129,8 +142,27 @@ class InMemoryMessageStore(
         val list = byConversation[message.conversationId] ?: return false
         val index = list.indexOfFirst { it.id == message.id }
         if (index < 0) return false
+        val before = list[index]
         list[index] = message
+        // An edit can make a conversation larger too: the same bound.
+        sizes[message.conversationId] = (sizes[message.conversationId] ?: 0L) -
+            weight(before) + weight(message)
+        ids[message.conversationId]?.let { trim(message.conversationId, list, it) }
         true
+    }
+
+    /** Oldest first, until [conversationId] is within both bounds. The newest
+     *  message always stays, however large: it is what just arrived. */
+    private fun trim(conversationId: String, list: MutableList<Message>,
+                     seen: MutableSet<String>) {
+        var size = sizes[conversationId] ?: 0L
+        while (list.size > perConversationLimit ||
+               (size > perConversationChars && list.size > 1)) {
+            val dropped = list.removeAt(0)
+            seen.remove(dropped.id)
+            size -= weight(dropped)
+        }
+        sizes[conversationId] = size
     }
 
     override fun lastMessage(conversationId: String): Message? =
@@ -151,12 +183,14 @@ class InMemoryMessageStore(
             byConversation.clear()
             ids.clear()
             unreadCounts.clear()
+            sizes.clear()
         }
     }
 
     override fun delete(conversationId: String): Boolean = synchronized(lock) {
         ids.remove(conversationId)
         unreadCounts.remove(conversationId)
+        sizes.remove(conversationId)
         byConversation.remove(conversationId) != null
     }
 
@@ -186,5 +220,26 @@ class InMemoryMessageStore(
          * small enough that a hundred conversations cannot exhaust a phone.
          */
         const val DEFAULT_LIMIT = 500
+
+        /**
+         * Characters kept per conversation, every stored field counted (see
+         * [weight]): 1 Mi, at most a few MB in memory and on disk. J2.
+         */
+        const val MAX_CONVERSATION_CHARS = 1 shl 20
+
+        /** What [message] costs to hold: the characters of every text field
+         *  the codec writes, in UTF-16 units. */
+        fun weight(message: Message): Long {
+            var n = message.id.length + message.conversationId.length +
+                message.body.length + message.sender.length +
+                message.wireId.length + message.replyTo.length +
+                message.replyPreview.length + message.author.length +
+                message.voicePath.length + message.filePath.length
+            for ((who, emojis) in message.reactions) {
+                n += who.length
+                for (e in emojis) n += e.length
+            }
+            return n.toLong()
+        }
     }
 }
