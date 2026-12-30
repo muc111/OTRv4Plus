@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.237-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.236 (below) with one wording fix. Client 10.34.0, Rust core 0.17.0 and
+desktop 0.18.0 as before. Still `-experimental` and `-untested`: rc.218's
+group call fixes are not yet tried on devices, and the last full device
+checklist was run on rc.194. Maintenance round 10.
+
+- **The old-protocol refusal is described correctly**: since K1 it also
+  refuses a contact on rc.234 or earlier, which runs protocol v3 but not
+  the fixed handshake. The diagnostic report and the XMPP terminal client
+  said "does not run protocol v3"; they now say "an older protocol". The
+  app's own sentence was already right.
+- **The AndroidX library upgrade waits for your device test of this build**
+  (docs/SECURITY_ISSUES.md D6): it would change how the screens behave and,
+  published, would replace this APK on the Releases page.
+
+Device test note: test this build as rc.236's and rc.235's notes say;
+nothing a phone shows changes.
+
 ## Android 0.7.0-experimental.rc.236-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0, as rc.235 (below). Still
