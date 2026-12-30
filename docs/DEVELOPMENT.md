@@ -390,6 +390,16 @@ retain sensitive data in the small-object arenas.
 (`.github/workflows/rust-audit.yml`: on every manifest or lockfile change and
 weekly). Run it locally with `cargo install cargo-audit`.
 
+The Python packages get the same check: `.github/workflows/python-audit.yml`
+runs pip-audit against the advisories PyPI publishes, on the APK's lock
+(`android/app/python-lock.txt`, by hash) and every version the Qubes fetcher
+pins, on every change to a pin and weekly (docs/SECURITY_ISSUES.md C4). The
+places that pin a Python package (that lock, `qubes/packaging/fetch-sources.sh`
+and its two locks, `Rust/build.sh`, `android.yml` and `python.yml`) name the
+same version, held by `tests/test_python_pins_agree.py`, maturin included: a
+version moves in all of them at once, and is at least two weeks old unless a
+newer one fixes an advisory.
+
 The Gradle builds verify every dependency they download against a committed
 checksum list: `desktop/gradle/verification-metadata.xml` for the desktop and
 `android/gradle/verification-metadata.xml` for the APK (strict, added by
@@ -400,6 +410,13 @@ it saw, and the `checksums` job prints the merged file in its log; review it
 and commit it, and the next run verifies against it. An entry added by hand
 must be checked against the checksum its repository publishes, and say so in
 its `origin`.
+
+Gradle itself is pinned too: `android/gradle/wrapper/gradle-wrapper.properties`
+carries the distribution's `distributionSha256Sum`, the value Gradle publishes
+beside the release, and `.github/workflows/gradle-wrapper.yml` fails unless
+the two agree (C6). Moving to another Gradle means changing both lines in one
+commit, the checksum copied from that workflow's output or from Gradle's
+published `.sha256`, never computed from a download alone.
 
 ### Upgrading PyO3
 
