@@ -86,7 +86,7 @@ fn group() -> (MlsClient, MlsClient, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
     let mut bob = MlsClient::new(b"bob@example.i2p");
     alice.create_group(GROUP).unwrap();
     let kp = bob.key_package().unwrap();
-    let commit = alice.add_members(GROUP, &[kp.clone()]).unwrap();
+    let commit = alice.add_members(GROUP, std::slice::from_ref(&kp)).unwrap();
     let welcome = match alice.process(GROUP, &commit).unwrap() {
         Event::Commit { ours: true, welcome: Some(w), .. } => w,
         other => panic!("{other:?}"),

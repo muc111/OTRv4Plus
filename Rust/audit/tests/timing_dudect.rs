@@ -255,7 +255,7 @@ fn mlkem_decaps_accepted_vs_rejected_ciphertext() {
     use ml_kem::Decapsulate;
     let (dk, valid) = mlkem_key_and_valid_ciphertext();
     let t = measure(
-        |c| if c { valid.clone() } else { random_ciphertext() },
+        |c| if c { valid } else { random_ciphertext() },
         |c| { black_box(dk.decapsulate(black_box(c))); },
         N_DECAPS);
     println!("ML-KEM-1024 decapsulate (accepted vs rejected ciphertext): max|t| = {t:.1}");
@@ -274,7 +274,7 @@ fn mlkem_decaps_fixed_vs_random_message() {
     let ek = dk.encapsulation_key();
     let fixed = ek.encapsulate_deterministic(&Array::from([0u8; 32])).0;
     let t = measure(
-        |c| if c { fixed.clone() } else {
+        |c| if c { fixed } else {
             let mut m = [0u8; 32];
             rand::rng().fill_bytes(&mut m);
             ek.encapsulate_deterministic(&Array::from(m)).0
@@ -291,7 +291,7 @@ fn control_a_variable_time_decaps_rejection_is_detected() {
     use ml_kem::Decapsulate;
     let (dk, valid) = mlkem_key_and_valid_ciphertext();
     let t = measure(
-        |c| if c { valid.clone() } else { random_ciphertext() },
+        |c| if c { valid } else { random_ciphertext() },
         |c| {
             black_box(dk.decapsulate(black_box(c)));
             // The leak: the ciphertext compared byte by byte, stopping at
