@@ -4,6 +4,41 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.244-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.243 (below) with one more hardening, found in the same audit. Client
+10.34.4 and desktop 0.18.5 (below); Rust core 0.17.0 as before, and nothing
+on the wire changes. Still `-experimental` and `-untested`: rc.218's group
+call fixes are not yet tried on devices, and the last full device checklist
+was run on rc.194. Maintenance round 13.
+
+- **A stranger can no longer find out you are online by sending you their
+  presence** (docs/SECURITY_ISSUES.md J10). Anybody can send presence to an
+  address without asking. The app answered by asking their device what it
+  supports -- from your device, which told them you were online right then
+  and how to reach this device directly. Now presence counts only from
+  people you asked to see; anybody else's is ignored, and nothing goes
+  back. Also in the desktop and terminal apps; the terminal app no longer
+  starts an encrypted chat with a stranger because of their presence.
+- **At sign-in your contact list is asked for before the app announces
+  itself**, as the XMPP standard advises, so your contacts' presence and the
+  messages waiting for you are always read with your contacts known. It
+  costs no time: the request goes first, the announcement straight after.
+- The terminal IRC client keeps half-received messages from at most 256
+  senders at once (I4).
+
+Device test note: after signing in, a contact who is online shows online
+straight away and an encrypted chat with them starts as before; a contact
+who wrote while you were offline sees those messages marked delivered.
+Otherwise as rc.243 and rc.242 say.
+
+## Desktop 0.18.5 — 2026-12-30 — pre-release
+
+With Android rc.244 and client 10.34.4 (above): presence and capability
+queries only for people you asked to see (J10), and the contact list asked
+for before the first presence, in the engine host. Still pre-release; the
+last full device checklist was run on rc.194.
+
 ## Android 0.7.0-experimental.rc.243-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.242 (below) with two more hardenings. Client 10.34.3 and desktop 0.18.4
