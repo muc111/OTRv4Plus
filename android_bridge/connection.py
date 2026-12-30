@@ -291,13 +291,28 @@ class ConnectionController(RoomsControlMixin, GroupsControlMixin, ProfileControl
         # in the same breath as session_start, and an event emitted before the
         # sink exists is an event nobody ever sees.
         from .eventlog import EventQueue
-        self._events = EventQueue()
+        # `known` (J8): under pressure, what strangers caused goes before
+        # anything from somebody the user chose.
+        self._events = EventQueue(known=self._chose)
         try:
             self._app.set_event_sink(self._events)
         except Exception:
             # A facade that cannot take a sink still connects; the UI polls
             # the typed getters instead and loses live updates, not function.
             pass
+
+    def _chose(self, peer: str) -> bool:
+        """For the event queue (J8): whether [peer] is somebody the user
+        chose, as the live transport knows it. With no transport, or one
+        that cannot say, everybody counts as chosen: nothing is made
+        cheaper by an error."""
+        knows = getattr(self._transport, "knows", None)
+        if not callable(knows):
+            return True
+        try:
+            return bool(knows(peer))
+        except Exception:
+            return True
 
     @property
     def stage(self) -> str:

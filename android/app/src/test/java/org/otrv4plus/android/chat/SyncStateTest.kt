@@ -115,6 +115,13 @@ class SyncStateTest {
     @Test
     fun `typing shows until a message, a pause, or thirty seconds`() {
         val s = state()
+        // Typing is kept for a contact or a conversation here (J8).
+        s.applyRoster(listOf(org.otrv4plus.android.bridge.Contact(
+            jid = bob, displayName = "bob",
+            presence = org.otrv4plus.android.bridge.PeerPresence.ONLINE,
+            security = SecurityState.PLAINTEXT,
+            smp = org.otrv4plus.android.bridge.SmpState.NOT_VERIFIED,
+            callAvailable = false)))
         var t = 1_600_000_000_000L
         s.now = { t }
         s.handle(OtrEvent.ChatStateChanged(bob, "composing"))

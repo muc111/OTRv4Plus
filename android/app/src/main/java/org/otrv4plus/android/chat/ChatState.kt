@@ -487,7 +487,7 @@ class ChatState(
             // Written by us elsewhere: stored, never announced.
             is OtrEvent.MessageSentElsewhere -> receiveElsewhere(event)
             is OtrEvent.ChatStateChanged -> {
-                chatStates[bare(event.peer)] = event.state to now()
+                noteChatState(event)
                 false
             }
             is OtrEvent.HistorySynced -> false
@@ -1198,9 +1198,15 @@ class ChatState(
      * room, and nobody the user has written to here. Anybody can message an
      * address, from as many addresses as they like.
      */
-    private fun isStranger(jid: String): Boolean =
-        jid !in contacts && !savedContacts.isSaved(jid) && !isRoom(jid) &&
-            store.messages(jid).none { it.outgoing }
+    private fun isStranger(jid: String, held: Set<String> = store.conversationIds()): Boolean {
+        if (jid in contacts || savedContacts.isSaved(jid) || jid in rooms) return false
+        // No conversation here: nobody written to, no room history -- and
+        // nothing read for them either, so an address with nothing here
+        // costs the store nothing (J8: the persistent store remembers every
+        // conversation it was asked to read).
+        if (jid !in held) return true
+        return !storedAsRoom(jid) && store.messages(jid).none { it.outgoing }
+    }
 
     /**
      * Whether a message from [jid] may be kept (J2, docs/SECURITY_ISSUES.md).
@@ -1218,14 +1224,14 @@ class ChatState(
      * the J2 entry).
      */
     private fun roomForStranger(jid: String, body: String): Boolean {
-        if (!isStranger(jid)) return true
-        val held = store.messages(jid)
-        val room = if (held.isEmpty()) {
-            store.conversationIds().count { it != jid && isStranger(it) } <
-                MAX_STRANGER_CONVERSATIONS
+        val held = store.conversationIds()
+        if (!isStranger(jid, held)) return true
+        val room = if (jid !in held) {
+            held.count { isStranger(it, held) } < MAX_STRANGER_CONVERSATIONS
         } else {
-            held.size < MAX_STRANGER_MESSAGES &&
-                held.sumOf { it.body.length.toLong() } + body.length <= MAX_STRANGER_CHARS
+            val theirs = store.messages(jid)
+            theirs.size < MAX_STRANGER_MESSAGES &&
+                theirs.sumOf { it.body.length.toLong() } + body.length <= MAX_STRANGER_CHARS
         }
         if (!room && !strangerLimitNoted) {
             strangerLimitNoted = true
@@ -1706,6 +1712,22 @@ class ChatState(
     /** jid -> (chat state, when) from XEP-0085. */
     private val chatStates = mutableMapOf<String, Pair<String, Long>>()
 
+    /**
+     * J8 (docs/SECURITY_ISSUES.md): typing is shown only in a conversation,
+     * so it is kept only for somebody who has one here or is a contact, and
+     * for at most [MAX_CHAT_STATES] of them, the stalest going first.
+     * Anybody can send typing notices from any number of addresses, and
+     * each address was one more entry here, kept until a message came.
+     */
+    private fun noteChatState(event: OtrEvent.ChatStateChanged) {
+        val jid = bare(event.peer)
+        if (jid !in contacts && jid !in store.conversationIds()) return
+        chatStates[jid] = event.state to now()
+        if (chatStates.size > MAX_CHAT_STATES) {
+            chatStates.minByOrNull { it.value.second }?.key?.let { chatStates.remove(it) }
+        }
+    }
+
     /** Whether [jid] is typing now. A "composing" with no follow-up for 30 s
      *  is taken as stopped (XEP-0085 asks senders to send "paused" anyway). */
     fun isTyping(jid: String): Boolean {
@@ -1787,6 +1809,9 @@ class ChatState(
          *  size the transport accepts (64 Ki) fits. */
         const val MAX_STRANGER_MESSAGES = 100
         const val MAX_STRANGER_CHARS = 64 * 1024
+
+        /** Most typing states kept at once (J8). */
+        const val MAX_CHAT_STATES = 256
 
         const val STRANGER_LIMIT_NOTE =
             "Some messages from people not in your contacts were not kept: " +

@@ -2294,6 +2294,19 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         return (bool(self._roster_field(entry, "pending_out", False))
                 or subscription in ("to", "both"))
 
+    def knows(self, jid: str) -> bool:
+        """Whether *jid* is somebody the user chose (J8): this account, a
+        room we are in, or a roster relationship -- they see us ("from",
+        "both"), we see them ("to"), or our request is pending. Read like
+        `_asked_to_see`, never adding anyone to the roster. On the loop
+        thread, where the event queue asks it."""
+        bare = str(jid or "").split("/", 1)[0].strip().lower()
+        if not bare:
+            return True
+        if bare == self._own_bare_jid() or bare in self._room_nicks:
+            return True
+        return self._asked_to_see(bare) or self._sees_our_presence(bare)
+
     @property
     def subscription_policy(self) -> str:
         return self._subscription_policy

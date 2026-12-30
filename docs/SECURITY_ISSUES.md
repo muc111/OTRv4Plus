@@ -2959,3 +2959,62 @@ The DAKE1 rate limit (five a minute per address, 512 addresses tracked)
 bounds the probing, and since J1 a crowd of half-finished handshakes no
 longer costs anything lasting.
 
+## J8 — A flood of typing notices could push a message out before it was read
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12).
+Android and desktop. Not yet tested on devices.**
+
+### What was wrong
+
+Events cross from the engine to the app through `EventQueue`, which held 512
+and, when full, let the OLDEST go. In the background Android drains it every
+2 s (`DrainPace.BACKGROUND_MS`). Anybody can send the stanzas behind most
+events -- a typing notice, a receipt or a read marker needs no body, no
+session and nobody's consent -- from any number of addresses, as fast as
+their server lets them. A few hundred a second (about 35 KB/s) filled the
+queue between two drains, and what went first was whatever came before the
+flood: a contact's message, already decrypted, its OTR keys already gone --
+lost for good, shown only as a gap. The same flood also grew two tables
+without end in the shared chat code: a typing state per address, kept until
+that address sent a message, and (through the J2 check) a "conversation
+read" mark per address in `PersistentMessageStore`.
+
+### The fix
+
+* `EventQueue` ranks what it holds and, when full, lets go the oldest event
+  of the LOWEST rank: typing, delivered and read states first (rank 0, at
+  most 64 held at all, and losing one is no gap), then anything about
+  somebody the user never chose (rank 1), and only then the oldest of the
+  rest. A new event below everything queued is the one refused. "Chose" is
+  `XmppTransport.knows`: this account, a room we are in, or a roster
+  relationship ("to", "from", "both", or our request pending), read without
+  adding anyone to the roster; with no transport, or an error, everybody
+  counts as chosen, so nothing is made cheaper by mistake.
+* `ChatState` keeps a typing state only for a contact or a conversation
+  here, at most 256, the stalest going first; and the J2 check decides that
+  an address with no conversation is a stranger without reading anything
+  for it.
+
+### Regression gate
+
+`tests/test_j8_event_queue_under_flood.py` (10 tests): 10 000 typing
+notices from 700 addresses leave a contact's message in place, with at most
+64 states held and no gap counted; receipts and read markers likewise; 2000
+messages from strangers leave the contact's (and count the strangers' as
+lost); a stranger's event is refused rather than a contact's evicted; equal
+ranks still lose the oldest; with nobody to ask, or a failing check, it is
+the old FIFO; nothing of the rank reaches Kotlin; the controller asks the
+live transport; `knows` answers for each relationship and adds nobody.
+Giving every event one rank fails 4. `TypingAndStrangersTest.kt` (5 tests):
+contacts and conversations show typing, others do not, at most 256 are
+kept (unbounded fails 2), and 500 refused strangers cost the store no reads
+(the old check read 500). 2272 bridge, transport and app tests and the 530
+chat tests pass.
+
+### Residual
+
+Messages from strangers still pass through the queue before J2 decides; a
+flood of them can still push out OTHER strangers' events (a stranger's
+event is a stranger's to lose) and, past 512 between two drains, is counted
+as a gap. Contacts' events are not touched by it.
+
