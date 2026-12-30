@@ -4,6 +4,30 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.227-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+The app is rc.226's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
+unchanged, and nothing a device does is different. Still `-experimental` and
+`-untested`: rc.218's group call fixes are not yet tried on devices, and the
+last full device checklist was run on rc.194. Released because this round
+changes the Android workflow, which publishes, and the rc number rises with
+every published APK. Maintenance round 8, the first after the owner
+delegated the open decisions (2026-12-29: "select most secure options for
+answers and proceed").
+
+- **D1 to D5 decided**, each the most secure option (docs/SECURITY_ISSUES.md):
+  ml-kem and keccak held; overflow checks kept on; the MLS key derivation
+  kept; gradle/actions 6 refused (Dependabot ignores it); openmls 0.9.2 kept
+  until 0.10's changes are reviewed.
+- **D2 measured**: SMP's secret-exponent exponentiation, timed with the
+  dudect harness as the core is built, shows no dependence on the exponent
+  (max |t| 2.1 and 1.3 on x86-64; 0.6 with overflow checks off; a
+  variable-time control 103.5 and 185.8). The ACVP job now runs it on ARM64
+  as well. The harness's own crash on a complete separation of the two
+  classes is fixed.
+- **The Android build no longer runs for the audit and fuzz crates**, which
+  the APK never builds.
+
 ## Android 0.7.0-experimental.rc.226-untested — 2026-12-29 — release candidate: production, not yet independently audited
 
 The app is rc.225's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
