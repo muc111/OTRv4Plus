@@ -1267,9 +1267,10 @@ class OtrConnectionService : Service() {
             routerState = RouterChoice.State.NOT_USED
             return 0
         }
-        // Automatic, always: an I2P app already running on the phone whose
-        // SAM bridge answers a HELLO is used, otherwise ours starts
-        // (RouterChoice.decide). Asked first, on every attempt.
+        // Automatic, always: ours (RouterChoice.decide). Any app can answer
+        // a HELLO on the default port, so a router already on the phone is
+        // never used while this APK carries one (docs/SECURITY_ISSUES.md N2);
+        // the port is still asked, on every attempt, for the trace.
         val probe = RouterChoice.findExternalSam()
         when (probe) {
             RouterChoice.Probe.SAM -> externalSamSeen = true

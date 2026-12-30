@@ -12,9 +12,11 @@ import org.otrv4plus.android.connection.RouterChoice.Use
 
 class RouterChoiceTest {
 
+    // N2 (2026-12-30): any app can answer on the default port; a router
+    // already on the phone never displaces ours.
     @Test
-    fun `the router already on the phone is used when it answers`() {
-        assertEquals(Use.EXTERNAL, RouterChoice.decide(true, true))
+    fun `a router already on the phone is not used when ours is there`() {
+        assertEquals(Use.BUILT_IN, RouterChoice.decide(true, true))
     }
 
     @Test
@@ -242,10 +244,10 @@ class RouterChoiceTest {
     }
 
     @Test
-    fun `only SAM keeps the built-in router from starting`() {
+    fun `nothing on the default port keeps the built-in router from starting`() {
         for (p in RouterChoice.Probe.values()) {
             val use = RouterChoice.decide(p == RouterChoice.Probe.SAM, bundled = true)
-            assertEquals(if (p == RouterChoice.Probe.SAM) Use.EXTERNAL else Use.BUILT_IN, use, p.name)
+            assertEquals(Use.BUILT_IN, use, p.name)
         }
     }
 
@@ -278,8 +280,8 @@ class RouterChoiceTest {
     // still running. Create account, Log in and the sign-in after a new account
     // make the same choice.
     @Test
-    fun `the phone's router that answered before is kept while it is merely slow`() {
-        assertEquals(Use.EXTERNAL, RouterChoice.decide(RouterChoice.Probe.SLOW, bundled = true, externalSeen = true))
+    fun `a router on the phone that answered before does not displace ours`() {
+        assertEquals(Use.BUILT_IN, RouterChoice.decide(RouterChoice.Probe.SLOW, bundled = true, externalSeen = true))
     }
 
     @Test
@@ -294,9 +296,9 @@ class RouterChoiceTest {
     }
 
     @Test
-    fun `SAM always wins, and no built-in router means the phone's`() {
+    fun `ours always wins, and no built-in router means the phone's`() {
         for (seen in listOf(true, false)) {
-            assertEquals(Use.EXTERNAL, RouterChoice.decide(RouterChoice.Probe.SAM, bundled = true, externalSeen = seen))
+            assertEquals(Use.BUILT_IN, RouterChoice.decide(RouterChoice.Probe.SAM, bundled = true, externalSeen = seen))
             for (p in RouterChoice.Probe.values())
                 assertEquals(Use.EXTERNAL, RouterChoice.decide(p, bundled = false, externalSeen = seen))
         }

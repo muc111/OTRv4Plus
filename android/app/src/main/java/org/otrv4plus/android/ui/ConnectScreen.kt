@@ -322,8 +322,8 @@ private fun ServerChoice(
     // server is compiled into android_bridge/settings.py and applied by
     // the bridge; nobody has to know it exists.
     //
-    // NO ROUTER CHOICE. An I2P app already running on the phone is used;
-    // otherwise the router built into the app starts (RouterChoice.decide).
+    // NO ROUTER CHOICE. The router built into the app, always
+    // (RouterChoice.decide; docs/SECURITY_ISSUES.md N2).
     var serverMenuOpen by remember { mutableStateOf(false) }
     ExposedDropdownMenuBox(
         expanded = serverMenuOpen,

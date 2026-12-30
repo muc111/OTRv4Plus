@@ -176,7 +176,6 @@ since rc.90 are confirmed in the table after this one.
 | Open a received picture | Receive a photo, close and reopen the app, open the chat: the "File received" line has Open. Open shows the picture and, under it, a Metadata line ("none" for a stripped photo) (rc.144; the viewer has used tabs since rc.166) |
 | Failures say something | Call a contact whose phone is offline or not verified, send to a group while signed out: each says what went wrong instead of nothing (rc.145) |
 | Failure codes in the report | Make a call fail (contact offline), then Profile → Diagnostics → export: the report starts with "Failures seen" listing the code (for example call_tunnel), how often and when (rc.146) |
-| Your own I2P router first | With i2pd or the I2P app running (SAM on), sign in: the connection screen says it is using the I2P router already on this phone. Stop it and sign in again: the built-in router starts (rc.147) |
 | PDFs in a sealed box | Receive a PDF and open it: the pages show as before. A PDF with links or scripts lists them under the page and in the "Open with another app" warning (rc.148; the viewer has used tabs since rc.166) |
 | Code split, step 5 | Nothing to see on the phone: the terminal clients' longest functions are split up. Sign in, chat, verify and call as on the previous build (rc.149) |
 | Code split, step 6 | Nothing to see: sign-in code is split into named steps. Sign in over I2P, then with a wrong password, and check each says what happened as on the previous build (rc.150) |
@@ -272,6 +271,7 @@ except the one row in the next table.
 
 | Area | What to test | Since |
 |---|---|---|
+| The built-in router, always | With i2pd or the I2P app running (SAM on), sign in: the app starts and uses its own router, not the other app's, because any app can answer on that port pretending to be a router. The first sign-in after updating waits while the built-in router joins I2P | rc.233 |
 | Five-person group call | A secure group of five verified members (the maximum): one starts a call, the other four join; everyone hears everyone, and each phone's report shows four participants (\`peers=4\`) | rc.84 |
 | Sign-up and sign-in on a just-started built-in router | Force-stop the app, open it and create an account (or sign in) at once: the Connect screen counts down ("still joining the I2P network ... for up to 2:30 more") while the router finds the server (*router_too_new* in the report), instead of failing in a second, with no need to tap again | rc.197 |
 | Router log after a drop | When the connection drops on the built-in router, the report shows *log_after_drop* and the router's last warnings (no addresses), and *i2p_stream_ended* carries \`age_s\` and \`quiet_s\` | rc.195 |

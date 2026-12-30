@@ -42,12 +42,22 @@ object RouterChoice {
 
     /**
      * The rule, and there is no setting (owner, 2026-10-14: "it should just
-     * be automatically handled"). An I2P app already running on the phone
-     * whose SAM bridge answers is used; otherwise ours starts. A choice the
-     * user had to make was a choice they could get wrong -- "My I2P app" with
-     * none running failed every connection -- and nobody needs to know which
-     * router carried their traffic. [bundled] is whether this APK carries a
-     * router at all.
+     * be automatically handled"): this APK's own router, always, when it
+     * carries one ([bundled]); a router already on the phone only when it
+     * does not. A choice the user had to make was a choice they could get
+     * wrong -- "My I2P app" with none running failed every connection -- and
+     * nobody needs to know which router carried their traffic.
+     *
+     * Until rc.233 an I2P app already running on the phone was used first,
+     * whenever its SAM bridge answered a HELLO on 127.0.0.1:7656. Android
+     * gives apps no loopback of their own: ANY app with the network
+     * permission can listen there and answer HELLO, and would then carry the
+     * whole connection -- every stanza's metadata, and, with no TLS checks on
+     * .i2p, the stream itself, a first contact's handshake included
+     * (docs/SECURITY_ISSUES.md N2). Ours listens on a random port chosen when
+     * it starts, and is used only while its own process is alive
+     * ([BundledRouter.running]). The default port is still probed, for the
+     * trace only.
      */
     /** What a router that cannot find its way round I2P makes a connection fail with. */
     private val UNREACHABLE = setOf(
@@ -78,12 +88,15 @@ object RouterChoice {
             failuresInARow >= RESTART_AFTER_FAILURES &&
             sinceLastRestartMs >= RESTART_COOLDOWN_MS
 
+    @Suppress("UNUSED_PARAMETER")
     fun decide(externalAnswers: Boolean, bundled: Boolean): Use =
-        if (externalAnswers || !bundled) Use.EXTERNAL else Use.BUILT_IN
+        if (bundled) Use.BUILT_IN else Use.EXTERNAL
 
     /**
-     * [decide] from the probe, remembering whether the phone's router has
-     * answered SAM before in this run ([externalSeen]).
+     * [decide] from the probe. Since rc.233 (N2) neither the probe nor
+     * [externalSeen] can make a router on the phone displace ours; they are
+     * kept for the trace and for an APK that carries no router. What follows
+     * is why they once could:
      *
      * Owner report (2026-10-25): the account was created through i2pd running
      * on the phone, then the sign-in that followed started the built-in router
@@ -95,12 +108,9 @@ object RouterChoice {
      * and then fails every sign-in, and the built-in router must get its turn),
      * and a closed port ([Probe.NO_ANSWER]) is never sticky.
      */
-    fun decide(probe: Probe, bundled: Boolean, externalSeen: Boolean): Use = when {
-        probe == Probe.SAM -> Use.EXTERNAL
-        !bundled -> Use.EXTERNAL
-        probe == Probe.SLOW && externalSeen -> Use.EXTERNAL
-        else -> Use.BUILT_IN
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun decide(probe: Probe, bundled: Boolean, externalSeen: Boolean): Use =
+        if (bundled) Use.BUILT_IN else Use.EXTERNAL
 
     /**
      * What is on [EXTERNAL_SAM_PORT]. Only [SAM] counts as a router on the

@@ -587,10 +587,10 @@ so no authentication or registration byte goes out before it; sign-out leaves
 it. The terminal client enters it before opening any tunnel, and refuses
 `--no-i2p` for an `.i2p` server rather than sending the name to a resolver.
 
-**Router choice stays localhost-only.** A local I2P app's SAM bridge on
-127.0.0.1:7656 is preferred (SAM HELLO probe, loopback only); otherwise the
-bundled router, whose SAM listens on 127.0.0.1 only. No LAN address, scan or
-discovery is tried. A SAM bridge elsewhere is used only when typed into the
+**Router choice stays localhost-only.** The bundled router, whose SAM
+listens on 127.0.0.1 only, on a random port; since rc.233 always, when the APK
+carries one (N2). Until then a local I2P app's SAM bridge on 127.0.0.1:7656
+was preferred. No LAN address, scan or discovery is tried. A SAM bridge elsewhere is used only when typed into the
 desktop's connection settings, must be an IP address (a name would need DNS),
 and the screen warns that SAM has no authentication.
 
@@ -2173,3 +2173,51 @@ unless the pin is the value Gradle publishes for the named release.
 malformed, if the distribution is not Gradle's own over HTTPS, or if that
 workflow goes. Checked by mutation: the properties file without the pin
 fails it.
+
+## N2 — Any app on the phone could pose as the I2P router
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 8;
+rc.233). Not yet tested on devices.**
+
+### What was wrong
+
+The app chose its I2P router automatically (owner, 2026-10-14: "it should
+just be automatically handled"): an I2P app already running on the phone was
+used first, whenever something answered a SAM HELLO on 127.0.0.1:7656, and
+the bundled router was then stopped. Android gives apps no loopback of their
+own: any app holding the network permission, which needs no prompt, can
+listen on that port and answer HELLO. Such an app would have carried the
+whole connection: every stanza's metadata (who, when, how much), and, since
+certificate checks are off for `.i2p`, the XMPP stream itself, so it could
+have stood in the middle of a first contact's handshake (TOFU) and relayed
+the SCRAM sign-in to use the account. 1:1 and group messages stay end-to-end
+encrypted either way, and an existing contact's pinned key still catches a
+substituted one.
+
+### The fix
+
+`RouterChoice.decide` returns the bundled router whenever the APK carries
+one, whatever answers on 7656, and an outside router only for an APK that
+carries none. The rule still has no setting, as the owner asked. The bundled
+router listens on a random port from a CSPRNG, chosen each time it starts,
+and is used only while its own process is alive (`BundledRouter.running`).
+The default port is still probed, for the trace only.
+
+### Regression gate
+
+`RouterChoiceTest`: a router answering on the phone, slow or not, seen
+before or not, never displaces ours (`a router already on the phone is not
+used when ours is there`, `nothing on the default port keeps the built-in
+router from starting`, `ours always wins, and no built-in router means the
+phone's`); with no bundled router, the phone's is used.
+
+### Residuals
+
+- Someone who runs i2pd or the I2P app on the phone now also runs the
+  built-in router, which costs its first-start warm-up and some battery.
+- The bundled router's port is random but on the shared loopback: an app
+  that took that exact port before i2pd bound it would answer in its place.
+  It would have to guess one port in 40,000, chosen at that start, or hold
+  most of them open at once.
+- An APK built without a router still uses whatever answers on 7656, as
+  before.
