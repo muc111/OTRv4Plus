@@ -293,9 +293,21 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
             _emit_line(f"{ts } {tag } {message }")
 
 
+    #: Most senders with a fragment buffer at once (I4, docs/SECURITY_ISSUES.md).
+    MAX_FRAGMENT_SENDERS = 256
+
     def _dispatch_otr_fragment(self, sender: str, fragment: str):
         """Accumulate OTR fragments; process when complete."""
         if sender not in self.fragment_buffers:
+            if len(self.fragment_buffers) >= self.MAX_FRAGMENT_SENDERS:
+                # I4: one buffer per nick, kept until reconnect, was one more
+                # entry for every nick that ever sent a fragment. Buffers with
+                # nothing pending go first; then the oldest made.
+                for nick in [n for n, b in self.fragment_buffers.items()
+                             if b.get_pending_count() == 0]:
+                    del self.fragment_buffers[nick]
+                while len(self.fragment_buffers) >= self.MAX_FRAGMENT_SENDERS:
+                    del self.fragment_buffers[next(iter(self.fragment_buffers))]
             buf = OTRFragmentBuffer(timeout=self.config.fragment_timeout)
 
             def _on_first_fragment(s: str, n: int, chunk: str = "") -> None:

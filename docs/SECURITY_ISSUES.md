@@ -3209,3 +3209,29 @@ layer's check removed, its test fails.
 budget is refused. 1208 fragment, transport, bridge and terminal tests and
 the 538 chat tests pass.
 
+## I4 — The IRC client kept a fragment buffer for every nick that sent one
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 13).
+The terminal IRC client only.**
+
+### What was wrong
+
+`_dispatch_otr_fragment` made one reassembly buffer per sender nick and
+kept it until the client reconnected. On IRC anybody can send, and one
+connection can cycle through nicks: each nick that sent a single fragment
+was one more entry, for as long as the client stayed up. (Each buffer is
+itself bounded; the table of them was not.)
+
+### The fix
+
+At most `MAX_FRAGMENT_SENDERS` (256) buffers. When a new sender would pass
+it, buffers with nothing pending go first, then the oldest made; a sender
+mid-way through a frame keeps theirs while idle ones are dropped.
+
+### Regression gate
+
+`tests/test_i4_irc_fragment_buffers_bounded.py`: a thousand nicks leave at
+most 256 buffers and the newest keeps its own; idle buffers go before one
+still rebuilding a frame. Without the bound the first fails. The IRC and
+fragment tests pass.
+
