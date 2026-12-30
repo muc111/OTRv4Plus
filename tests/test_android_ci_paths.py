@@ -125,6 +125,18 @@ class TestTheTwoListsAgree:
                          ".github/workflows/android.yml"):
             assert required in watched, "%s is no longer watched" % required
 
+    def test_only_what_the_apk_never_builds_is_excluded(self, watched):
+        """An exclusion is a path whose change runs no Android build. Only
+        the audit and fuzz crates and the MLS crate's integration tests are
+        allowed one: a wider or mistyped exclusion (Rust/src, Rust/mls/src,
+        Rust/vendor) would let a change to shipped code skip the build."""
+        allowed = {"!Rust/audit/**", "!Rust/fuzz/**", "!Rust/mls/tests/**"}
+        excluded = {w for w in watched if w.startswith("!")}
+        assert excluded <= allowed, sorted(excluded - allowed)
+        for exclusion in excluded:
+            folder = os.path.join(ROOT, exclusion[1:-len("/**")])
+            assert os.path.isdir(folder), "%s names no folder" % exclusion
+
     def test_the_release_scripts_are_watched(self, watched):
         """The publish script writes the release page and inspect_apk gates
         what ships. A notes correction that runs no build never reaches the
