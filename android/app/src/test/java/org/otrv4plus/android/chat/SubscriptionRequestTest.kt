@@ -43,6 +43,24 @@ class SubscriptionRequestTest {
     private fun accepted(jid: String) =
         OtrEvent.SubscriptionRequested(jid, SubscriptionPolicy.ACCEPT)
 
+    // ── a flood stays bounded (P5, 2026-12-30) ──────────────────────────────
+
+    @Test
+    fun `a flood of askers is held bounded`() {
+        val s = signedIn()
+        repeat(1000) { s.noteSubscription(ask("spam$it@evil.example")) }
+        assertEquals(ChatState.MAX_PENDING_SUBSCRIPTIONS, s.pendingSubscriptions.size)
+        assertFalse(s.noteSubscription(ask(bob)), "past the cap a new asker is not held")
+        s.clearSubscription("spam0@evil.example")
+        assertTrue(s.noteSubscription(ask(bob)), "answering one makes room")
+        assertEquals(ChatState.MAX_PENDING_SUBSCRIPTIONS, s.pendingSubscriptions.size)
+    }
+
+    @Test
+    fun `the cap matches the engine's per-connection limit`() {
+        assertEquals(64, ChatState.MAX_PENDING_SUBSCRIPTIONS)
+    }
+
     // ── it arrives at all ────────────────────────────────────────────────────
 
     @Test

@@ -210,12 +210,19 @@ class ChatState(
      * Not recorded at all when nothing is signed in: a request arriving in the
      * window between the process starting and an identity being established
      * belongs to no account, and the only safe thing to do with it is nothing.
+     *
+     * BOUNDED (docs/SECURITY_ISSUES.md P5, 2026-12-30): at most
+     * [MAX_PENDING_SUBSCRIPTIONS] askers are held. The engine already reports
+     * at most that many per connection; this holds across reconnections too.
+     * A request past the cap is not recorded: it stays pending on the server,
+     * which offers it again at the next sign-in, and answering one makes room.
      */
     fun noteSubscription(event: OtrEvent.SubscriptionRequested): Boolean {
         if (!account.isAuthenticated) return false
         val jid = bare(event.peer)
         if (jid.isEmpty()) return false
         if (subscriptionRequests.any { bare(it.peer) == jid }) return false
+        if (subscriptionRequests.size >= MAX_PENDING_SUBSCRIPTIONS) return false
         subscriptionRequests.add(event)
         return true
     }
@@ -1719,6 +1726,10 @@ class ChatState(
     companion object {
         /** Most "asks to join" banners held at once. */
         const val MAX_ENTRY_REQUESTS = 20
+
+        /** Most presence requests held at once, as the engine's own
+         *  per-connection limit (SUBSCRIPTION_REPORT_LIMIT, P5). */
+        const val MAX_PENDING_SUBSCRIPTIONS = 64
 
         /** How much of a server announcement the banner shows; the whole of it
          *  is in the server's conversation. */

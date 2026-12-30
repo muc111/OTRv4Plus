@@ -2595,10 +2595,15 @@ as 64, with nothing approved; one report per address; a contact we asked is
 approved in a flood; a new connection starts afresh; one trace entry.
 Checked by mutation: without the limit, four of the five fail.
 
-### Residual
+### Across reconnections (round 11)
 
-Across reconnections a sender can bring 64 new addresses each time; the
-chat state still de-duplicates per address. A cap in the chat state itself
-(shared with the desktop) would bound that too, and is the next step if it
-is ever seen in practice.
+A sender could bring 64 new addresses with each reconnection, and the chat
+state held every distinct one. It now holds at most
+`ChatState.MAX_PENDING_SUBSCRIPTIONS` (64, the engine's own limit; shared by
+the Android app and the desktop): past it a request is not recorded, stays
+pending on the server, and answering one makes room.
+`SubscriptionRequestTest`'s `a flood of askers is held bounded` (Android
+unit tests in CI); checked here against the shared sources compiled with
+the bundled Kotlin compiler: 1,000 askers held as 64, the 65th refused, room
+after an answer, and 1,000 held with the cap taken out.
 
