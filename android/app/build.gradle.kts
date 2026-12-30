@@ -249,8 +249,14 @@ android {
         // The release page's screenshots (src/screens): compiled only with
         // -Pscreens, by the `screens` CI job. Without the switch neither the
         // unit tests nor either APK changes.
+        // As a Kotlin directory too: AGP 9 compiles Kotlin itself, and a
+        // directory added only as `java` is not compiled as Kotlin there
+        // ("No tests found" for the screens, 2026-12-30).
         if (renderScreens) {
-            getByName("test") { java.srcDir("src/screens/java") }
+            getByName("test") {
+                java.srcDir("src/screens/java")
+                kotlin.srcDir("src/screens/java")
+            }
         }
     }
 
