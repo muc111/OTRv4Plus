@@ -3318,3 +3318,56 @@ came from somebody not on the roster now make them a contact.
   presence is then ignored from everybody -- the safe direction -- until a
   roster arrives.
 
+## J11 — The terminal client refused a stranger's subscription request at once, from its full address
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 13).
+The terminal XMPP client only; the apps were not affected.**
+
+### What was wrong
+
+The client set slixmpp's `auto_authorize = False`, meaning "never approve a
+subscription by itself" -- its own header comment says requests queue for
+`/accept` or `/deny`. In slixmpp False means REFUSE AT ONCE
+(`RosterItem.unauthorize`): "unsubscribed", and then a directed
+"unavailable" presence, which goes from our FULL address. Anybody could send
+one subscription request and learn that the user was online -- or, if the
+user was offline, the moment they signed in, when the server delivered the
+stored request -- and which resource to send pings and disco queries to:
+what P4, J4, J7 and J10 keep from them. The apps hand requests to the user
+(`None`, SubscriptionPolicy.ASK), which slixmpp leaves alone; a probe of the
+apps' transport on a real slixmpp client answered none of the same stanzas.
+
+The client also answered an approval it had never asked for
+(`_on_subscribed`) with our presence, from our full address. A server
+should drop such an approval (RFC 6121 3.1.5); a hostile or broken one need
+not.
+
+### The fix
+
+`auto_authorize = None`: slixmpp answers nothing, and the request waits in
+`_pending_subscriptions` (J5's 64 at most) for `/accept` -- which approves
+and asks back, as before -- or `/deny`, which sends the refusal and nothing
+else. `_on_subscribed` answers only an approval of our own request: one the
+roster shows as pending, or as "to" once the server's push has come (either
+order works; slixmpp itself changes no roster state for an approval).
+
+### Regression gate
+
+`tests/test_j11_terminal_never_answers_subscriptions_itself.py` (7), through
+slixmpp's own dispatch with everything the client sends captured: slixmpp
+is told to leave requests alone; a stranger's request gets no answer and is
+queued for the user; `/deny` sends only "unsubscribed"; `/accept` sends
+"subscribed", "subscribe" and our presence; an approval we never asked for
+gets nothing; an approval of our own request gets our presence, whether it
+comes before or after the roster push. With False back, four fail; without
+the approval check, one.
+
+### How it was found
+
+By probing both clients' real slixmpp stacks with a stranger's stanzas --
+subscription presences, malformed MUC, pubsub, forms, receipts, markers,
+carbons and archive results, OTR frames and fragments -- and capturing
+everything sent back. slixmpp's own parsing raised on none of them (which
+would have sent its "got into trouble" error from our full address); the
+apps answered none.
+

@@ -163,6 +163,12 @@ class PresenceMixin:
 
     def _on_subscribed(self, presence):
         peer = presence["from"].bare
+        if not self._asked_to_see(peer):
+            # J11: an approval we never asked for (a server should drop it,
+            # RFC 6121 3.1.5). Answered, our presence would go from our full
+            # address to whoever sent it. Our own request shows on the roster
+            # as pending, or as "to" once the server's push has come.
+            return
         print(f"[sub] {_sanitise(peer, 128)} approved our subscription")
         self.send_presence(pto=peer)
 

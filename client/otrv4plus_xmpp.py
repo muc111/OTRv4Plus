@@ -118,9 +118,11 @@ COMMANDS:
 #      authenticated) but warned against on clearnet.
 #    * Fingerprints are pinned on first use (TOFU); the trust prompt gates the
 #      transition to a VERIFIED session.
-#    * Subscription requests are NEVER auto-approved. auto_authorize and
-#      auto_subscribe are both set to False. All subscription requests queue in
-#      _pending_subscriptions and require explicit /accept or /deny.
+#    * Subscription requests are NEVER answered automatically: auto_authorize
+#      is None and auto_subscribe False. All subscription requests queue in
+#      _pending_subscriptions and require explicit /accept or /deny. (False
+#      is not "do not approve" in slixmpp: it REFUSES at once, with a directed
+#      unavailable presence -- J11, docs/SECURITY_ISSUES.md.)
 #    * Inbound messages are rate-limited per peer (20 msgs / 5 s) to prevent
 #      event-loop flooding from a hostile or misbehaving peer.
 #    * SMP secrets are validated for minimum length (8 chars) and maximum
@@ -1107,8 +1109,12 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
 
     def _init_xmpp(self):
         """Subscription policy, event handlers, XEP plugins, secure groups."""
-        # Security: never auto-approve subscription requests.
-        self.auto_authorize = False
+        # Security: never answer a subscription request automatically. None,
+        # not False: slixmpp's False REFUSES at once, and its refusal ends
+        # with a directed "unavailable" presence -- from our full address,
+        # to anybody who asks: they learned we were online and which resource
+        # to probe (J11). The request waits for /accept or /deny.
+        self.auto_authorize = None
         self.auto_subscribe = False
 
         # --- Event handlers ---
