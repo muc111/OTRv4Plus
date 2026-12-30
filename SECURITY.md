@@ -92,6 +92,8 @@ AI-assisted analysis, but not independently audited.**
 | A remote peer making your next typed line a secret | An inbound SMP request can only ask; it moves the flow to AWAITING_LOCAL_CONSENT and no further. Only a local `y` opens the hidden passphrase read, and an ordinary message typed at the request is sent as an ordinary message (`otrv4plus_smpflow.py`) |
 | Forged, replayed or rolled-back voice endpoint address | `MEDIAPATH` announcements carry a tag derived from the committed epoch root over call_id, epoch, sequence, destination and role; sequence must strictly increase, and no state moves before the tag verifies |
 | Reflection of a voice frame back at its sender | The direction byte is in the AAD but not on the wire, so a reflected frame fails authentication |
+| A stranger learning when you are online | Presence only to people you approve (P4); receipts, read markers and typing notices only to them (J4); an encrypted chat a stranger starts is not answered -- an answer would say you are online -- until you reply (J7). See docs/SECURITY_ISSUES.md |
+| A stranger filling the device or pushing your messages out | Handshakes from strangers expire and are capped (J1); what strangers can store is capped, and no conversation or single message can grow past what the app can load (J2, J9); typing, receipts and strangers' events give way before a contact's message in the app's inbox (J8); avatars only from people you asked to see (J3) |
 | Speech-dependent traffic analysis on voice | Constant 279-byte packet every 60 ms for the whole call; mute sends digital silence; DTX and variable packet sizing are off in the privacy profile |
 
 ## What OTRv4+ does not defend against
