@@ -1,5 +1,10 @@
 plugins {
-    id("com.android.application") version "8.7.3" apply false
+    id("com.android.application") version "9.5.3" apply false
+    // AGP 9 compiles Kotlin itself ("built-in Kotlin"): no module applies
+    // this plugin any more. Declared here, not applied, only to put the
+    // Kotlin Gradle plugin 2.5.0 on the build classpath, so the compiler is
+    // the one the Compose compiler plugin below matches (Kotlin 2.5 needs
+    // AGP 8.8.2 or later; docs/SECURITY_ISSUES.md D6).
     id("org.jetbrains.kotlin.android") version "2.5.0" apply false
     // REQUIRED from Kotlin 2.0: the Compose compiler moved out of AGP and
     // into its own Kotlin plugin. Without it, `buildFeatures { compose = true }`

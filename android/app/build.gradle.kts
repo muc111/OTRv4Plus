@@ -1,6 +1,7 @@
 plugins {
+    // No org.jetbrains.kotlin.android: AGP 9 compiles Kotlin itself, and
+    // applying that plugin as well is an error (docs/SECURITY_ISSUES.md D6).
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("com.chaquo.python")
 }
