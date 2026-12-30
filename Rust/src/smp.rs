@@ -1281,6 +1281,55 @@ impl SmpState {
         self.transcript = Some(SmpTranscript::new(&sid));
     }
 
+    /// cargo-fuzz only (`--cfg fuzzing`; never in a shipped or test build),
+    /// like `fuzz_set_secret_scalar`. A deep copy of this state, so that
+    /// `fuzz/smp_messages` makes a genuine exchange once and reads each
+    /// fuzzed message against a copy of the state at its step, rather than
+    /// re-running the exchange (3072-bit exponentiations, ML-KEM and ML-DSA
+    /// keys) for every input: 735 inputs in six minutes before (round 9,
+    /// 2026-12-30). The lifecycle starts afresh, so a long run never ages a
+    /// copy past SESSION_TIMEOUT_SECS or into a cooldown; everything else,
+    /// secrets included, is copied as it is.
+    #[cfg(fuzzing)]
+    pub fn fuzz_snapshot(&self) -> Self {
+        let v = |s: &SecretVec| SecretVec::from_slice(s.expose());
+        Self {
+            secret: v(&self.secret),
+            a2: v(&self.a2), a3: v(&self.a3), b2: v(&self.b2), b3: v(&self.b3),
+            r2: v(&self.r2), r3: v(&self.r3), r4: v(&self.r4), r5: v(&self.r5),
+            r6: v(&self.r6),
+            r2b: v(&self.r2b), r3b: v(&self.r3b), r4b: v(&self.r4b), r5b: v(&self.r5b),
+            r6b: v(&self.r6b),
+            g2a: self.g2a.clone(), g3a: self.g3a.clone(),
+            g2b: self.g2b.clone(), g3b: self.g3b.clone(),
+            g2: self.g2.clone(), g3: self.g3.clone(),
+            pa: self.pa.clone(), qa: self.qa.clone(),
+            pb: self.pb.clone(), qb: self.qb.clone(),
+            phase: self.phase,
+            held_smp1: self.held_smp1.clone(),
+            is_initiator: self.is_initiator,
+            question: self.question.clone(),
+            session_id: self.session_id.clone(),
+            our_fp: self.our_fp.clone(),
+            peer_fp: self.peer_fp.clone(),
+            lifecycle: SmpLifecycle::new(),
+            transcript: self.transcript.as_ref().map(|t| SmpTranscript {
+                mac: t.mac.clone(), finalized: t.finalized, current: t.current,
+            }),
+            pq: PqBundle {
+                mlkem_sk: self.pq.mlkem_sk.as_ref().map(v),
+                mlkem_ek: self.pq.mlkem_ek.clone(),
+                mlkem_ct: self.pq.mlkem_ct.clone(),
+                mldsa_sk: self.pq.mldsa_sk.as_ref().map(|k| SecretBytes::new(*k.expose())),
+                mldsa_pk: self.pq.mldsa_pk.clone(),
+                peer_mldsa_pk: self.pq.peer_mldsa_pk.clone(),
+                pq_binding_key: self.pq.pq_binding_key.as_ref()
+                    .map(|k| SecretBytes::new(*k.expose())),
+            },
+            version: self.version,
+        }
+    }
+
     fn feed_transcript(&mut self, wire: &[u8]) {
         if let Some(ref mut t) = self.transcript {
             t.feed(wire);
