@@ -4,6 +4,21 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.232-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+The app is rc.231's: client 10.33.4, Rust core 0.16.5 and desktop 0.17.2,
+unchanged, and nothing a device does is different. Still `-experimental` and
+`-untested`: rc.218's group call fixes are not yet tried on devices, and the
+last full device checklist was run on rc.194. Released because this round
+changes the Android build's Gradle wrapper, which publishes, and the rc
+number rises with every published APK. Maintenance round 8, continued.
+
+- **The Gradle that builds the APK is pinned by its SHA-256** (C6). The
+  wrapper downloaded Gradle 8.14.3 checked by HTTPS alone; it now refuses
+  any file but the one whose SHA-256 Gradle publishes, and a CI check fails
+  if the pin and Gradle's published value ever differ. This APK is the
+  first built with the check.
+
 ## Android 0.7.0-experimental.rc.231-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 The app is rc.230's: client 10.33.4, Rust core 0.16.5 and desktop 0.17.2,
