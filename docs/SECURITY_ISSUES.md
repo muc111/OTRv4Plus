@@ -3192,6 +3192,8 @@ many messages, by one.
 * The bridge shows no received message over `OtrApp.MAX_RECEIVED_CHARS`
   (256 Ki characters, four times the plaintext cap and a quarter of what a
   conversation keeps); the screen says one was not kept (`message_too_large`).
+  A correction (edit) is held to the same cap: it is a message's new text,
+  and it reached the screen before the check (found the same evening).
 * The chat store refuses one message, or one edit, heavier than a whole
   conversation may hold, instead of keeping it as the newest.
 
@@ -3201,7 +3203,8 @@ many messages, by one.
 fragments are dropped; a 200 K OTR frame rebuilt from fragments still
 arrives; a message over the cap is not shown and says so, one at the cap is
 shown; the screen has words for it; the terminal client drops a rebuilt
-non-frame. With each layer's check removed, its test fails.
+non-frame; an edit over the cap is not applied, a short one is. With each
+layer's check removed, its test fails.
 `StrangerLimitsTest.kt`: one message or edit heavier than the conversation
 budget is refused. 1208 fragment, transport, bridge and terminal tests and
 the 538 chat tests pass.

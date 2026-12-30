@@ -1738,6 +1738,12 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             action = ("edit", meta.target, ())
         if action is not None:
             self._touch(peer)
+            if action[0] == "edit" and len(body) > self.MAX_RECEIVED_CHARS:
+                # J9: an edit is a message's new text, held to the same cap.
+                _TRACE.record("otr", "message_too_large", "warning", jid=peer,
+                              chars=len(body))
+                self._emit(ErrorOccurred(peer=peer, code="message_too_large"))
+                return None
             self._emit(MessageChanged(
                 peer=peer, action=action[0], target_id=action[1],
                 body=body if action[0] == "edit" else "", emojis=action[2],

@@ -103,3 +103,17 @@ def test_the_terminal_client_drops_a_non_frame_rebuilt_from_fragments(monkeypatc
         c._on_message({"from": JID(MALLORY + "/x"), "body": part, "type": "chat"})
     assert not any("AAAA" in line for line in printed), "nothing of it printed"
     assert handled == []
+
+
+def test_an_edit_over_the_cap_is_not_applied():
+    import types
+    from android_bridge.app import OtrApp
+    from android_bridge.events import ErrorOccurred, MessageChanged
+    app, sink = _app()
+    meta = types.SimpleNamespace(action="edit", target="m1", ref="", reply="",
+                                 markable=False, message_id="", full_jid="")
+    app.receive_message(ALICE, "z" * (OtrApp.MAX_RECEIVED_CHARS + 1), meta=meta)
+    assert not [e for e in sink.events if isinstance(e, MessageChanged)]
+    assert [e.code for e in sink.events if isinstance(e, ErrorOccurred)] == ["message_too_large"]
+    app.receive_message(ALICE, "short correction", meta=meta)
+    assert [e.body for e in sink.events if isinstance(e, MessageChanged)] == ["short correction"]
