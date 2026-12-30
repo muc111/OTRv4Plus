@@ -93,3 +93,13 @@ rand_core_hpke = { package = "rand_core", version = "0.10" }
 openmls_traits = { path = "../vendor/openmls_traits" }
 # Test-only (dev-dependency): one exhaustive match taught the new KEM.
 openmls_rust_crypto = { path = "../vendor/openmls_rust_crypto" }
+
+# This crate's own builds (its tests: `cargo test --release`, as CI runs
+# them) use the profile below; the apps build it as a dependency of the core,
+# under the core's profile (Rust/Cargo.toml), where overflow checks are on
+# and a panic aborts the app. Overflow checks on here too, so an overflow
+# that bytes from a peer could reach fails these tests, as it would fail the
+# app (tests/hostile_input.rs). The profile of a dependency is ignored, so
+# this changes nothing the apps build.
+[profile.release]
+overflow-checks = true
