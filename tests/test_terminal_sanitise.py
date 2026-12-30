@@ -47,6 +47,33 @@ def test_escape_sequences_and_controls_are_removed(hostile, expected):
     assert sanitise(hostile) == expected
 
 
+#: Unicode's explicit bidirectional controls: embeddings and overrides
+#: (U+202A..U+202E) and isolates (U+2066..U+2069).
+BIDI_CONTROLS = [chr(c) for c in range(0x202A, 0x202F)] + [chr(c) for c in range(0x2066, 0x206A)]
+
+
+@pytest.mark.parametrize("control", BIDI_CONTROLS, ids=lambda c: "U+%04X" % ord(c))
+def test_bidi_controls_are_removed(control):
+    """An override or an isolate in a nick or a message reverses or moves
+    the rest of the printed line, the client's own words included, on a
+    terminal that lays text out by direction ("Trojan Source",
+    CVE-2021-42574). Each is removed and nothing else is."""
+    out = sanitise("bob" + control + "] deifirev PMS [otr")
+    assert control not in out
+    assert out == "bob] deifirev PMS [otr"
+
+
+def test_right_to_left_script_and_the_direction_marks_are_kept():
+    """Hebrew and Arabic need none of the controls; the left-to-right and
+    right-to-left marks (U+200E, U+200F) only settle neutral characters and
+    are kept."""
+    hebrew = "\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd"
+    arabic = "\u0645\u0631\u062d\u0628\u0627 \u0628\u0627\u0644\u0639\u0627\u0644\u0645"
+    marks = "a\u200eb\u200fc"
+    for text in (hebrew, arabic, marks):
+        assert sanitise(text) == text
+
+
 def test_tabs_and_ordinary_text_are_kept():
     text = "café\tnaïve — 日本語 🙂"
     assert sanitise(text) == text
