@@ -2106,3 +2106,37 @@ The tests above, with overflow checks on, in `python.yml`'s MLS step;
 ml-dsa 0.1.3 panics (`encode.rs:76`), so the check is still needed and the
 test holds it; with the probe-signature check always passing, the test
 fails on its first round.
+
+## P4 — The Android app approves every presence subscription by default
+
+**Status: OPEN, by the owner's choice (recorded 2026-12-30, maintenance
+round 8; not changed, because the default was set as asked).**
+
+### What it is
+
+Presence is metadata: approving a subscription tells that account when you
+are online, from which device and how idle you are, for as long as it keeps
+the subscription. The Android app builds its transport with
+`SubscriptionPolicy.ACCEPT` (`android_bridge/transport.py`): slixmpp approves
+any request and asks for the requester's presence back, and the app then
+tells the user with a banner (Allow, Decline, Ignore) on the conversations
+screen. The XMPP terminal client refuses requests instead
+(`auto_authorize = False`, `client/otrv4plus_xmpp.py`), and
+`docs/ANDROID_ARCHITECTURE_AUDIT.md` lists "never auto-approved" as a
+property of that client, not of the app.
+
+### Impact
+
+Anyone who knows the account's JID, and whose server can reach the user's,
+learns when the user is online until the user declines. No message is
+readable because of it: a subscription grants presence, not content, and
+nothing is trusted until a DAKE and SMP have run.
+
+### What would resolve it
+
+`SubscriptionPolicy.ASK`, which the app already supports end to end: the
+request is held, nothing is approved, and the same banner decides. It is
+one argument where `ConnectionController` builds the transport, plus a
+device test of adding a contact. Not changed in a maintenance round: the
+code records ACCEPT as the owner's request, and it changes what adding a
+contact looks like on a phone.
