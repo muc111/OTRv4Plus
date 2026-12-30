@@ -2533,9 +2533,14 @@ known vulnerability in this build, except as noted.
   next.** These libraries likely require compileSdk 36, which wants a newer
   AGP than 8.7.3, so they go with #27.
 - **#27, AGP 9.5.3, and #28, Gradle 9.9.4: next.** AGP 9 needs Gradle 9.6 or
-  later, builds Kotlin itself (the `org.jetbrains.kotlin.android` plugin is
-  dropped) and must be supported by Chaquopy 17.2.0, which CI has to show.
-  Gradle 9.9.4 alone passed Dependabot's run with AGP 8.7.3; its pin is read
-  first with `gradle-wrapper.yml`'s `candidate` input (C7), so it is pushed
-  already pinned.
+  later and builds Kotlin itself, so the `org.jetbrains.kotlin.android`
+  plugin is dropped (in `android/build.gradle.kts` and the app's), and
+  whether the app's top-level `kotlin { compilerOptions }` block stays as it
+  is, CI has to show; the app uses none of the variant API that AGP 9's new
+  DSL hides. Chaquopy does not block it: its maintainer reports that 17.0
+  works with AGP 9.0.0 and Gradle 9.1.0 (chaquo/chaquopy issue 1096, closed
+  January 2026), and this build has 17.2.0. Gradle 9.9.4 alone passed
+  Dependabot's run with AGP 8.7.3; its pin is read first with
+  `gradle-wrapper.yml`'s `candidate` input (C7), so it is pushed already
+  pinned.
 
