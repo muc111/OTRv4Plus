@@ -4,6 +4,40 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.240-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.239 (below) with five hardenings from an audit of what strangers can make
+the apps do. Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0 as before.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not yet
+tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 12.
+
+- **A stranger's messages can no longer stop the app from starting**
+  (docs/SECURITY_ISSUES.md J2). Anyone could send hundreds of very large
+  messages, and about 300 left the app unable to load its history: it closed
+  at every start. A conversation now keeps at most about a million
+  characters, oldest first, as the 500-message limit already did. From
+  somebody not in your contacts the app keeps up to 100 messages and 64
+  thousand characters each, from up to 64 people, and says so once when it
+  stops; saving them, adding them or replying lifts the limit. Also in the
+  desktop app.
+- **Unfinished handshakes can no longer lock new contacts out** (J1). Every
+  encrypted chat starts with a handshake; anyone could start fifty and never
+  finish them, and after that nobody new could start one with you. An
+  unfinished handshake now gives way after two minutes, or to a newer one
+  once 32 are waiting.
+- **Profile pictures only from people you asked to see** (J3). The app
+  fetched and decoded the picture of anybody who announced one.
+- Terminal client: **delivery receipts only to contacts who can see your
+  presence** (J4); before, a stranger could ask for one and learn when you
+  were online. **At most 64 contact requests held** (J5), as in the apps.
+
+Device test note: a message from somebody not in your contacts still
+arrives, and after you reply their next ones do too; start an encrypted chat
+from each side with a contact (the handshake changed, J1); contacts'
+pictures and your own still show. Otherwise as rc.239, rc.236 and rc.235
+say.
+
 ## Android 0.7.0-experimental.rc.239-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.238 (below) with two hardenings from an audit of the Android app.
