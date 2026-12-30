@@ -1976,3 +1976,133 @@ With `--debug` the on-screen debug panel still shows `[OTR:<peer>]` lines,
 which is what it is for; they are not written to a file. The scan reads
 logging calls only: a `print()` is covered by the transcript boundary, not
 by it.
+
+## I2 — Terminal output kept Unicode's bidirectional controls
+
+**Status: RESOLVED (2026-12-30, maintenance round 8; client 10.33.4).**
+
+### What was wrong
+
+Everything a peer or a server controls (nicks, JIDs, topics, quit reasons,
+decrypted bodies) reaches a terminal through
+`client/otrv4plus_sanitise.sanitise`, which removed escape sequences, C0
+and C1 controls and line breaks, but not Unicode's explicit bidirectional
+controls: the embeddings and overrides U+202A to U+202E and the isolates
+U+2066 to U+2069. On a terminal that lays text out by direction (Konsole,
+mlterm, VTE with bidi on), one in a nick or a message reverses or moves the
+rest of the printed line, the client's own words included, so a line can
+read differently from what it says ("Trojan Source", CVE-2021-42574).
+
+### The fix
+
+`sanitise` removes those nine characters. Right-to-left script needs none
+of them and is untouched, as are the left-to-right and right-to-left marks
+(U+200E, U+200F), which only settle neutral characters.
+
+### Regression gate
+
+`tests/test_terminal_sanitise.py`: each of the nine is removed and nothing
+else is; Hebrew, Arabic and the two marks pass unchanged. The test source
+writes them as escapes, so it holds no invisible characters. Checked by
+mutation: without the removal all nine fail.
+
+### Residual
+
+Zero-width characters stay (U+200D joins emoji sequences), so two nicks can
+still look alike. The Android and desktop interfaces do not print through
+this function; they show a message inside its own bubble, where a control
+in it cannot reach the app's own words. File names were already reduced to
+an ASCII allow-list (`sanitise_filename`).
+
+## C3 — The Qubes build's locks named a pyasn1 its fetcher never downloaded
+
+**Status: RESOLVED (2026-12-30, maintenance round 8).**
+
+### What was wrong
+
+`qubes/packaging/fetch-sources.sh` downloads pyasn1 0.6.5, the version the
+APK ships, then checks the downloads with `sha256sum --strict --check`
+against `lock-cp313.sha256`, which, like `lock-cp312.sha256`, named pyasn1
+0.6.4. The file the lock listed was never downloaded, so the check failed
+and the Qubes offline build stopped at its first step. It failed closed:
+nothing unverified was built. Nothing compared the places that pin a Python
+package, so the drift went unseen.
+
+### The fix
+
+Both locks name `pyasn1-0.6.5-py3-none-any.whl` with the SHA-256 the APK's
+lock already pins for it (4017b0fc...), which is also the hash of the file
+PyPI serves. With the fetcher's own pip commands for Python 3.13 and 3.12,
+every entry of both locks verifies.
+
+### Regression gate
+
+`tests/test_python_pins_agree.py`: the APK's lock, the Qubes fetcher, both
+Qubes locks and `Rust/build.sh` (its `MATURIN_VERSION` included) name the
+same version of each package; each Qubes lock lists exactly what the
+fetcher downloads; a pure-Python wheel shared with the APK carries the
+APK's pinned hash. Against the old locks, three of its four tests fail.
+
+## C4 — The Python dependencies had no advisory audit
+
+**Status: RESOLVED (2026-12-30, maintenance round 8).**
+
+### What was wrong
+
+Every Rust lock is audited against RustSec on each change and weekly
+(`rust-audit.yml`). The Python packages the apps are built from were
+audited by nothing, though `android/app/python-lock.txt` says a version
+moves early when a newer one fixes a published advisory: nothing would
+have said there was one.
+
+### The fix
+
+`.github/workflows/python-audit.yml` runs PyPA's pip-audit against the
+advisories PyPI publishes (the Python Packaging Advisory Database and OSV):
+the APK's lock, by hash, and every version the Qubes fetcher pins (the same
+packages plus opuslib and maturin, which `Rust/build.sh` pins too). An
+advisory against any of them fails the job. It runs on a change to a pin
+and weekly on `main` and `dev`. First run: no known vulnerabilities in
+either list. Its sensitivity was checked: requests 2.19.0 is reported
+(PYSEC-2018-28).
+
+### Residual
+
+pip-audit's own dependencies are installed unpinned in that job, which
+has no secrets and read-only access. The Gradle dependencies (AndroidX,
+Kotlin, Compose) have no advisory audit: GitHub's Dependabot alerts would
+give one, and turning them on is a repository setting only the owner can
+change.
+
+## C5 — The MLS crate's own tests ran without the shipped overflow checks
+
+**Status: RESOLVED (2026-12-30, maintenance round 8).**
+
+### What was wrong
+
+The apps build the MLS crate as a dependency of the core, under the core's
+release profile: overflow checks on, and a panic aborts the app. CI tests
+the crate on its own (`cargo test --release` in `Rust/mls`), under the
+crate's own profile, which had none. An integer overflow that bytes from a
+peer could reach would have passed CI and aborted the app. The core's own
+parsers are fuzzed weekly (`Rust/fuzz`); the MLS client's entry points had
+no hostile-input test.
+
+### The fix
+
+`Rust/mls/Cargo.toml` sets `overflow-checks = true` for its release
+profile, which the apps' builds ignore (a dependency's profile is not
+used), so nothing shipped changes. `Rust/mls/tests/hostile_input.rs` sends
+mutated room messages and commits, Welcomes and key packages, from a real
+group, to `process`, `join`, `key_package_identity` and `add_members`, and
+a member's publications of retired signing keys (F4) with well-formed but
+arbitrary ML-DSA-87 and Ed448+ML-DSA-87 keys, keys `ml-dsa` would abort on,
+and mutated publications. No fault was found.
+
+### Regression gate
+
+The tests above, with overflow checks on, in `python.yml`'s MLS step;
+`rust.yml` lints them as `Rust/build.sh` does. Checked by mutation: with `from_parts`'s decodability check disabled,
+ml-dsa 0.1.3 panics (`encode.rs:76`), so the check is still needed and the
+test holds it; with the probe-signature check always passing, the test
+fails on its first round.
