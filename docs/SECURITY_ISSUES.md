@@ -2757,6 +2757,16 @@ included, touches no other conversation; a flood of the largest messages
 leaves history that loads again. Mutation-checked: without the stranger
 limits 9 fail, without the store's bound 3. The 511 other chat tests pass.
 
+### Follow-up (2026-12-30, the same evening)
+
+A roster entry counts as somebody the user chose only with a relationship:
+our request pending, "to", "from" or "both" -- as J7 and J8 decide it. An
+entry with none, which no compliant server shows for a request nobody
+answered (RFC 6121) but a careless one might, no longer lifts the stranger
+limits; saving or writing to them still does.
+`StrangerLimitsTest.kt`: a "none" entry is limited, a pending one is not
+(the old rule fails the first).
+
 ### Residual
 
 * A contact can still make the app rewrite up to 1 Mi characters per

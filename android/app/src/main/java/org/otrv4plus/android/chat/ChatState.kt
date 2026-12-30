@@ -1243,13 +1243,25 @@ class ChatState(
      * address, from as many addresses as they like.
      */
     private fun isStranger(jid: String, held: Set<String> = store.conversationIds()): Boolean {
-        if (jid in contacts || savedContacts.isSaved(jid) || jid in rooms) return false
+        if (chose(jid) || savedContacts.isSaved(jid) || jid in rooms) return false
         // No conversation here: nobody written to, no room history -- and
         // nothing read for them either, so an address with nothing here
         // costs the store nothing (J8: the persistent store remembers every
         // conversation it was asked to read).
         if (jid !in held) return true
         return !storedAsRoom(jid) && store.messages(jid).none { it.outgoing }
+    }
+
+    /**
+     * Whether [jid] is on the roster with a relationship the user made: they
+     * asked (PENDING), see them (TO), approved them (FROM), or both. An entry
+     * with none -- which no compliant server shows for a request nobody
+     * answered, and a careless one might -- does not make a stranger a
+     * contact (J2); saving them or writing to them does.
+     */
+    private fun chose(jid: String): Boolean = when (contacts[jid]?.subscription) {
+        Subscription.PENDING, Subscription.TO, Subscription.FROM, Subscription.BOTH -> true
+        else -> false
     }
 
     /**

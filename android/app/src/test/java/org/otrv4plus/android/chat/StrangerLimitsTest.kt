@@ -8,6 +8,7 @@ import org.otrv4plus.android.bridge.OtrEvent
 import org.otrv4plus.android.bridge.PeerPresence
 import org.otrv4plus.android.bridge.SecurityState
 import org.otrv4plus.android.bridge.SmpState
+import org.otrv4plus.android.bridge.Subscription
 import org.otrv4plus.android.security.InMemoryVault
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,11 +39,11 @@ class StrangerLimitsTest {
         return s
     }
 
-    private fun contact(jid: String) = Contact(
+    private fun contact(jid: String, subscription: Subscription = Subscription.BOTH) = Contact(
         jid = jid, displayName = jid.substringBefore('@'),
         presence = PeerPresence.ONLINE,
         security = SecurityState.PLAINTEXT, smp = SmpState.NOT_VERIFIED,
-        callAvailable = false)
+        callAvailable = false, subscription = subscription)
 
     private var clock = 1.0
     private fun from(peer: String, body: String) =
@@ -155,6 +156,23 @@ class StrangerLimitsTest {
         assertFalse(s.receive(from(stranger, "refused")))
         assertTrue(s.savedContacts.save(stranger))
         assertTrue(s.receive(from(stranger, "kept now")))
+    }
+
+    @Test
+    fun `a roster entry with no relationship does not make a stranger a contact`() {
+        // No compliant server shows an unanswered request as a roster entry;
+        // a careless one might, and that must not lift the limits.
+        val s = state(contact(alice), contact(stranger, Subscription.NONE))
+        repeat(ChatState.MAX_STRANGER_MESSAGES) { s.receive(from(stranger, "m$it")) }
+        assertFalse(s.receive(from(stranger, "refused")))
+    }
+
+    @Test
+    fun `somebody we asked to see is a contact`() {
+        val s = state(contact(alice), contact(stranger, Subscription.PENDING))
+        repeat(ChatState.MAX_STRANGER_MESSAGES + 10) {
+            assertTrue(s.receive(from(stranger, "m$it")), "message $it")
+        }
     }
 
     // ── the store's own bound, for everyone ─────────────────────────────────
