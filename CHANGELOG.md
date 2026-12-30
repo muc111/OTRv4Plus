@@ -6,7 +6,7 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ## Android 0.7.0-experimental.rc.240-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
-rc.239 (below) with five hardenings from an audit of what strangers can make
+rc.239 (below) with six hardenings from an audit of what strangers can make
 the apps do. Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0 as before.
 Still `-experimental` and `-untested`: rc.218's group call fixes are not yet
 tried on devices, and the last full device checklist was run on rc.194.
@@ -26,6 +26,11 @@ Maintenance round 12.
   finish them, and after that nobody new could start one with you. An
   unfinished handshake now gives way after two minutes, or to a newer one
   once 32 are waiting.
+- **Only a member of a secure group can invite you back into it** (J6).
+  Accepting an "invited back" replaces your copy of the group with the
+  inviter's, and anybody could send one: one tap, and what you wrote next
+  went to them instead of the group. Now refused unless the inviter is in
+  your copy of the group. Also in the desktop and terminal apps.
 - **Profile pictures only from people you asked to see** (J3). The app
   fetched and decoded the picture of anybody who announced one.
 - Terminal client: **delivery receipts only to contacts who can see your
@@ -35,8 +40,9 @@ Maintenance round 12.
 Device test note: a message from somebody not in your contacts still
 arrives, and after you reply their next ones do too; start an encrypted chat
 from each side with a contact (the handshake changed, J1); contacts'
-pictures and your own still show. Otherwise as rc.239, rc.236 and rc.235
-say.
+pictures and your own still show; in a secure group, a member who invites
+you back is still offered and works (J6). Otherwise as rc.239, rc.236 and
+rc.235 say.
 
 ## Android 0.7.0-experimental.rc.239-untested — 2026-12-30 — release candidate: production, not yet independently audited
 

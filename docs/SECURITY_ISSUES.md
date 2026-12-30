@@ -2876,3 +2876,50 @@ address print once; answering one makes room, and the note comes once per
 fill. Against the old handler 3 fail. 526 terminal-client and subscription
 tests pass.
 
+## J6 — Anybody could take a member's place in a secure group with one tap
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12). The
+shared group code (`android_bridge/groups.py`): Android, desktop and the
+terminal client. Not yet tested on devices.**
+
+### What was wrong
+
+An invitation to a secure group we already hold is a re-invite: "invited
+back", for a member whose copy fell behind, and accepting it REPLACES our
+copy of the group with the inviter's (`_on_welcome`, `inv.rejoin`).
+`_on_invite` accepted a re-invite from anybody with an OTRv4+ session with
+us -- and anybody can start one (see J1) -- without asking whether they were
+in the group. The Welcome's binding check only proves the new group holds
+the inviter's own key, which it always does when the inviter made it.
+
+Reproduced with the project's secure-group test world: Alice and Bob in a
+group; Mallory, in neither the group nor Bob's contacts, creates her own
+group under the room's name and invites Bob; Bob is shown "invited back"
+and accepts; his copy is now Mallory's two-member group, and the next thing
+he writes ("the plan is at noon") is read by Mallory and not by Alice. An
+SMP-verified session did not stop it either: being somebody the user
+verified is not being in the group.
+
+### The fix
+
+`_on_invite` refuses a re-invite unless the inviter is a member of our copy
+of the group (`_has_member`), with `GroupChanged(change="refused",
+detail="reinvite_from_non_member")`; nothing is offered to accept and our
+copy is untouched. A member's re-invite -- what the feature is for -- works
+as before. An invitation to a group we do not hold is unchanged: it names
+the inviter, and joining is the user's choice as always.
+
+### Regression gate
+
+`tests/test_j6_reinvite_only_from_a_member.py` (4 tests, end to end): a
+non-member's re-invite is refused with nothing to accept; after it, what
+the member writes reaches the group and not the stranger, even if they try
+to accept; a verified stranger is refused too; a member whose copy fell
+behind is still invited back. Against the old code 3 fail. The 1160 group,
+MLS, room and invite tests pass.
+
+### Residual
+
+A member of the group can still invite us back into a copy of their own;
+they can already read what the group says, and the change is shown.
+

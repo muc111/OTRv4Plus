@@ -1613,6 +1613,14 @@ class SecureGroups:
             # our copy is behind, or they never saw our last change. Shown,
             # and accepting replaces our copy of the group.
             rejoin = self.is_secure(room)
+            if rejoin and not self._has_member(room, peer):
+                # J6 (docs/SECURITY_ISSUES.md): accepting a re-invite REPLACES
+                # our copy of the group with the inviter's, so only somebody
+                # in our copy may send one. From anybody else -- any account
+                # with an OTRv4+ session with us -- it was their own group
+                # under this room's name: one tap on "invited back" and what
+                # we sent next went to them, not to the group.
+                raise GroupError("reinvite_from_non_member")
             if room not in self._invites and len(self._invites) >= MAX_PENDING_INVITES:
                 raise GroupError("too_many_invites")
             self._invites[room] = _Invite(peer=peer, fingerprint=fp, at=self._clock(),
@@ -1622,6 +1630,18 @@ class SecureGroups:
         if rejoin:
             self._emit(GroupChanged(peer=room, change="reinvited", detail=peer))
         self._emit(GroupInvite(peer=peer, room=room, verified=verified))
+
+    def _has_member(self, room: str, peer: str) -> bool:
+        """Whether our copy of [room] holds [peer] as a member (J6)."""
+        client = self._client
+        if client is None:
+            return False
+        who = str(peer or "").split("/", 1)[0].strip().lower()
+        try:
+            return any(bytes(m).decode(errors="replace").split("/", 1)[0].lower() == who
+                       for m in client.members(room.encode()))
+        except ValueError:
+            return False
 
     def _on_deleted(self, peer: str, room: str) -> None:
         """The group's creator deleted it and says so over our OTRv4+
