@@ -4,6 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.230-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+Client 10.33.4; Rust core 0.16.5 and desktop 0.17.2 unchanged. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194.
+Maintenance round 8, continued. Device test note: nothing a phone shows or
+does changes in this rc; the one client change is in what the terminal
+clients print.
+
+- **Terminal output: Unicode's bidirectional controls are removed** from
+  everything a peer or a server controls (nicks, topics, quit reasons,
+  messages) before it is printed. On a terminal that lays text out by
+  direction, one could reverse or move the rest of a line, the client's own
+  words included ("Trojan Source"). Right-to-left script is untouched.
+- **A broken build fixed**: a new MLS test tripped a lint that Rust/build.sh
+  checks before installing, so from rc.228 every installer job failed
+  (Termux, Ubuntu, and the desktop installer on seven distributions).
+  Fixed, and CI now runs that lint before the installers do.
+- **Dependabot** reads its configuration from main, so the gradle/actions 6
+  refusal applies from the next merge there. It may no longer move the Rust
+  toolchain pins, which it got wrong in #37. #35, #36 and #37 are not merged.
+
 ## Android 0.7.0-experimental.rc.229-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 The app is rc.228's: client 10.33.3, Rust core 0.16.5 and desktop 0.17.2,
