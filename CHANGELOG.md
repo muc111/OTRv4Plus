@@ -4,6 +4,46 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.235-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0 (below). Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194. The owner
+answered the open decisions on 2026-12-30 ("Fix"): K1 and P4 are fixed here.
+
+**Update every phone and computer together.** The handshake changed (K1):
+this build and any build before it cannot start an encrypted chat with each
+other. The newer one says why ("their app runs an older version of the
+protocol").
+
+- **A server could make one contact appear to be another** (docs/SECURITY_ISSUES.md
+  K1, found by the maths review of 2026-12-03). Someone able to rewrite the
+  traffic between two people, holding an account of their own, could make
+  the person answering a chat believe it came from them: they could read
+  nothing, but the answering side credited the first person's messages to
+  them. The handshake's second message is now checked against the first as
+  sent, so the swap is refused before any chat starts. Tests run the attack
+  through the same engine the apps use; it succeeded against the core
+  before the fix and is refused now. Rust core tests: 256.
+- **Nobody sees when you are online unless you say so** (P4). Until now the
+  app approved every request to see your presence. Now a stranger's request
+  is a question (Allow, Decline, Not now), and only someone you added
+  yourself is approved at once (the banner then says they can now see you,
+  with Revoke). Allow also asks for theirs, so adding a contact still ends
+  with both of you seeing each other.
+- **The SMP fuzzer is 850 times faster**: it reads each input against a saved
+  state instead of replaying a whole exchange (511,369 inputs in five
+  minutes here, against 735 in six; no crash). Nothing in the app changes.
+
+Device test notes:
+1. Install rc.235 on every phone (and desktop 0.18.0) before chatting; then
+   start a chat both ways, as usual.
+2. Add a contact from one phone: the other shows "wants to see when you are
+   online". Allow: both then show each other online, with no second
+   question.
+3. A phone still on rc.234 or older: the chat should be refused with "their
+   app runs an older version of the protocol", not hang.
+
 ## Android 0.7.0-experimental.rc.234-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 Client 10.33.4, Rust core 0.16.5 and desktop 0.17.3 (below). Still
@@ -21,6 +61,18 @@ changes; only what it writes to the system log.
 - **A new fuzzer for secure groups**: every message posted to a room and
   every published key package now goes through coverage-guided fuzzing too
   (millions of runs here, no crash; CI runs it weekly).
+
+## Desktop 0.18.0 — 2026-12-30 — pre-release
+
+With Android rc.235, client 10.34.0 and Rust core 0.17.0 (above): the same
+handshake fix (K1), so a desktop before 0.18.0 cannot chat with this one,
+and the same contact requests (P4). Still pre-release; the last full device
+checklist was run on rc.194.
+
+- The People pane's request card tells a question from a grant: a
+  stranger's request offers Accept and Refuse; someone you added, approved
+  at once, says "can now see when you are online" with Revoke and OK.
+  Device test: add a contact from a phone and from the desktop, both ways.
 
 ## Desktop 0.17.3 — 2026-12-30 — pre-release
 
