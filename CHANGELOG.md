@@ -4,6 +4,34 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.241-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.240 (below) with one more hardening from the same audit. Client 10.34.1
+and Rust core 0.17.0 as in rc.240; desktop 0.18.2 (below). Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194.
+Maintenance round 12.
+
+- **A flood of typing notices can no longer make you miss a message**
+  (docs/SECURITY_ISSUES.md J8). Anybody can send "typing", "delivered" and
+  "read" notices, as fast as their server lets them, and with the app in the
+  background a few hundred a second could push a message from a contact out
+  of the app's inbox before it was shown -- for good, since an encrypted
+  message cannot be decrypted twice. Those notices now go first when the
+  inbox is full, then anything from people you never added, and your
+  contacts' messages last. Typing is also tracked only for contacts and
+  conversations you have.
+
+Device test note: with the app in the background, a contact's message still
+arrives and notifies; "typing..." still shows for a contact. Otherwise as
+rc.240 says.
+
+## Desktop 0.18.2 — 2026-12-30 — pre-release
+
+With Android rc.241 (above): the same inbox ranking and typing limit (J8),
+in the engine host and the shared chat code. Still pre-release; the last
+full device checklist was run on rc.194.
+
 ## Android 0.7.0-experimental.rc.240-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.239 (below) with six hardenings from an audit of what strangers can make
