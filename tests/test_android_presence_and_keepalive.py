@@ -43,6 +43,7 @@ import pytest
 import android_bridge.transport as transport_module
 from android_bridge.settings import ConnectionProfile
 from tests.fake_sasl import sasl_plugins
+from xmpp_double import contacts
 from android_bridge.transport import (
     KEEPALIVE_PING_FAILS,
     KEEPALIVE_PING_S,
@@ -109,6 +110,7 @@ class FakeClient:
         self.filters = []
         self.presence_sent = 0
         self.roster_requested = 0
+        self.order = []
         self.raw = []
         self.disconnects = 0
         #: `_abandon` prefers `abort()` -- the call that also ends slixmpp's
@@ -135,9 +137,11 @@ class FakeClient:
 
     def send_presence(self, **_kw):
         self.presence_sent += 1
+        self.order.append("presence")
 
     def get_roster(self, **_kw):
         self.roster_requested += 1
+        self.order.append("roster")
 
     def send_raw(self, data):
         self.raw.append(data)
@@ -199,14 +203,15 @@ class TestTheAppAnnouncesItself:
             "empty and adding someone appears to do nothing")
         transport.close()
 
-    def test_presence_comes_before_the_roster(self):
-        """Cheap ordering, and the order the terminal client uses: presence is
-        one stanza and is what makes the account visible; the roster is a
-        round trip."""
-        import inspect
-
-        source = inspect.getsource(XmppTransport._announce)
-        assert source.index("send_presence") < source.index("get_roster")
+    def test_the_roster_is_requested_before_presence(self):
+        """RFC 6121 2.2, and J10 (docs/SECURITY_ISSUES.md): the server answers
+        in order, so the roster's reply is read before the contacts' presence
+        and offline messages our presence releases -- nothing that asks the
+        roster takes a contact for a stranger at sign-in. Requested, not
+        awaited: presence still waits for no round trip."""
+        transport, made = build()
+        assert made["client"].order[:2] == ["roster", "presence"]
+        transport.close()
 
     def test_a_server_that_refuses_the_roster_does_not_fail_the_connection(self):
         """A roster fetch that fails has not ended the session, and treating
@@ -226,6 +231,8 @@ class TestTheAppAnnouncesItself:
         transport._client_factory = factory
         transport.connect()
         assert transport.is_connected
+        assert transport._client.presence_sent == 1, \
+            "a refused roster must not keep the account invisible"
         transport.close()
 
     def test_announcing_is_survivable_without_a_client(self):
@@ -239,6 +246,7 @@ class TestPresenceReachesTheApp:
 
     def test_an_available_presence_is_reported(self):
         transport, made = build()
+        made["client"].client_roster = contacts(PEER)      # a contact (J10)
         made["client"].fire("presence_available", {"from": PEER + "/phone"})
         assert made["presence"] == [(PEER, True)]
         transport.close()

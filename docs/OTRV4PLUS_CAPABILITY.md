@@ -33,9 +33,13 @@ Both clients advertise it:
 
 ## How a resource is identified
 
-1. **Presence.** An available presence arrives from a full JID. If its
-   XEP-0115 hash is already known, the cached answer is used. Otherwise the
-   client sends disco#info **to that full JID**.
+1. **Presence.** An available presence arrives from a full JID -- of this
+   account, or of somebody the user asked to see (roster "to" or "both", or
+   our request pending). Anybody else's is ignored: the disco#info would go
+   from OUR full JID and tell them we are online (J10,
+   docs/SECURITY_ISSUES.md). If its XEP-0115 hash is already known, the
+   cached answer is used. Otherwise the client sends disco#info **to that
+   full JID**.
 2. **Exact feature.** The resource is capable only if the exact feature is
    listed. A disco that fails or times out counts as not capable (fail
    closed).

@@ -67,3 +67,25 @@ def bare_client(cls):
     # is what normally sets it, and __new__ skipped __init__.
     obj._run_out_filters = None
     return obj
+
+
+class Roster(dict):
+    """slixmpp's RosterNode as far as a check may use it: `has_jid` answers
+    without side effects, and indexing an unknown JID ADDS it (as
+    RosterNode.__getitem__ does), which a check must never do. Entries are
+    {"subscription": ..., "pending_out": ...}.
+    """
+
+    def has_jid(self, jid):
+        return dict.__contains__(self, jid)
+
+    def __getitem__(self, jid):
+        if not dict.__contains__(self, jid):
+            self[jid] = {"subscription": "none", "pending_out": False}
+        return dict.__getitem__(self, jid)
+
+
+def contacts(*jids, subscription="both"):
+    """A Roster holding *jids* as contacts the user asked to see."""
+    return Roster({j: {"subscription": subscription, "pending_out": False}
+                   for j in jids})

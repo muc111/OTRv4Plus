@@ -1245,13 +1245,18 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
 
 
     def _announce(self) -> None:
-        """Initial presence, the roster, and the keepalive.
+        """The roster, initial presence, and the keepalive.
 
-        Ordered as the terminal client orders them: presence first, because
-        it is what makes the account visible and costs one stanza; the roster
-        second, because the contact list is empty without it; the keepalive
-        last, because it is only worth running once there is a session to
-        keep.
+        The roster is REQUESTED first and not awaited (RFC 6121 2.2: a client
+        SHOULD request it before sending initial presence). The server handles
+        our stanzas in order (RFC 6120 10.1) and answers a roster get at once,
+        so the reply is on the wire before any contact's presence or offline
+        message -- which our initial presence is what releases -- and slixmpp
+        applies it before reading the next stanza. What asks the roster who
+        somebody is (receipts, J7's handshakes, J10's presence) so never takes
+        a contact for a stranger at sign-in; and presence, which makes the
+        account visible, still waits for no round trip. The keepalive last,
+        because it is only worth running once there is a session to keep.
 
         Each is guarded separately. A server that refuses a roster fetch has
         not ended the session, and treating it as a connection failure would
@@ -1260,6 +1265,17 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         client = self._client
         if client is None:
             return
+        try:
+            # Returns a Future rather than a coroutine in slixmpp 1.17, so
+            # this sends the IQ without awaiting its reply. The reply
+            # populates client_roster, which `roster()` reads; the UI polls,
+            # so it picks the contacts up on the next tick rather than
+            # blocking the connect on a round trip.
+            client.get_roster()
+            _TRACE.record("roster", "requested", "info")
+        except Exception as exc:
+            _log.warning("could not request the roster")
+            _TRACE.record_exception("roster", "request_failed", exc)
         # BEFORE the first presence, so the caps hash in it already carries
         # the OTRv4Plus feature: peers learn we speak it without asking twice.
         self._advertise(client)
@@ -1272,17 +1288,6 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             # INVISIBLE -- the server broadcasts nothing and delivers no
             # contact presence. "Everyone shows offline" starts here.
             _TRACE.record_exception("presence", "initial_send_failed", exc)
-        try:
-            # Returns a Future rather than a coroutine in slixmpp 1.17, so
-            # this schedules the IQ without awaiting its reply. The reply
-            # populates client_roster, which `roster()` reads; the UI polls,
-            # so it picks the contacts up on the next tick rather than
-            # blocking the connect on a round trip.
-            client.get_roster()
-            _TRACE.record("roster", "requested", "info")
-        except Exception as exc:
-            _log.warning("could not request the roster")
-            _TRACE.record_exception("roster", "request_failed", exc)
         self._start_keepalive()
         # Carbons on, then the archive since this device last looked
         # (android_bridge.sync). In the background: nothing waits for it.
@@ -2294,6 +2299,48 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         return (bool(self._roster_field(entry, "pending_out", False))
                 or subscription in ("to", "both"))
 
+    def _presence_wanted(self, stanza) -> bool:
+        """J10: whether a presence is from somebody we asked to see (our
+        request pending, "to", "both") or from this account. Never adds
+        anyone to the roster (`_asked_to_see`)."""
+        try:
+            bare = str(stanza["from"]).split("/", 1)[0].strip().lower()
+        except Exception:
+            return False
+        own = str(self._profile.jid or "").split("/", 1)[0].strip().lower()
+        return bool(bare) and (bare == own or self._asked_to_see(bare))
+
+    def _gate_caps(self, client) -> None:
+        """J10: slixmpp's XEP-0115 handling, for this account and people the
+        user asked to see only.
+
+        The plugin's own stream handler asks the FULL address of anybody whose
+        presence carries capabilities what it supports. One directed presence
+        from a stranger, and an IQ from our full address tells them we are
+        online and which resource to probe -- what P4 keeps from them. It is
+        replaced by one that hands on only what `_presence_wanted` accepts.
+        Our own capability book (`_track_caps`) is behind the same check.
+        """
+        try:
+            plugin = client.plugin["xep_0115"] if "xep_0115" in client.plugin else None
+        except (AttributeError, TypeError):
+            plugin = None              # a stand-in client without plugins
+        if plugin is None:
+            return
+        from slixmpp.xmlstream.handler import Callback
+        from slixmpp.xmlstream.matcher import StanzaPath
+        if not client.remove_handler("Entity Capabilities"):
+            _log.warning("slixmpp's capability handler was not where expected")
+            _TRACE.record("presence", "caps_handler_not_found", "warning")
+
+        def caps_if_wanted(presence) -> None:
+            if self._presence_wanted(presence):
+                plugin._handle_caps(presence)
+
+        client.register_handler(Callback(
+            "Entity Capabilities (asked-to-see only)",
+            StanzaPath("presence/caps"), caps_if_wanted))
+
     def sees_our_presence(self, jid: str) -> bool:
         """Whether *jid* is a contact we approved ("from", "both"): they see
         when we are online already. J7's test for answering a handshake at
@@ -2492,6 +2539,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         self._install_sync_handler(client)
         # Blocking lists pushed by our other devices (android_bridge.account_sync).
         self._install_account_handlers(client)
+        self._gate_caps(client)
         client.add_event_handler("presence_subscribe", self._on_subscribe)
         client.add_event_handler("message", self._on_message)
         client.add_event_handler("message_error", self._on_message_error)
@@ -2978,6 +3026,14 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                 self._room_presence(stanza, online)
             except Exception:
                 _log.warning("could not read a room presence")
+            return
+        if online and not self._presence_wanted(stanza):
+            # J10 (docs/SECURITY_ISSUES.md): anybody can send presence to
+            # this address. Taken from a stranger it made us ask their full
+            # address what it supports -- an IQ from OUR full address, saying
+            # we are online -- grew the capability tables per address, and
+            # could mark them OTRv4+-ready for a recovery handshake (J7).
+            # "Gone" is still read: it only ever removes.
             return
         try:
             self._track_caps(stanza, online)

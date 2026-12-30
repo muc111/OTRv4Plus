@@ -1153,6 +1153,17 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         self.register_plugin("xep_0085")
         # XEP-0115: Entity capabilities (efficient feature advertisement).
         self.register_plugin("xep_0115")
+        # J10 (docs/SECURITY_ISSUES.md): its own handler asks the FULL
+        # address of anybody whose presence carries capabilities what it
+        # supports -- one directed presence, and a stranger learns we are
+        # online and which resource to probe. Replaced by one for this
+        # account and people the user asked to see (`_caps_if_asked`).
+        if not self.remove_handler("Entity Capabilities"):
+            print("[xmpp] slixmpp's capability handler was not where expected")
+        self.register_handler(Callback(
+            "Entity Capabilities (asked-to-see only)",
+            StanzaPath("presence/caps"),
+            self._caps_if_asked))
         # XEP-0184: Message delivery receipts. NOT answered automatically
         # (J4, docs/SECURITY_ISSUES.md): slixmpp's auto_ack answers a request
         # from ANYONE, and the answer tells a stranger -- who was never
@@ -1213,6 +1224,12 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         except Exception:
             print("[xmpp] could not advertise OTRv4Plus capability; peers "
                   "will not start OTRv4+ automatically")
+        # The roster is REQUESTED before our presence and awaited below
+        # (RFC 6121 2.2). The server answers in order (RFC 6120 10.1), so its
+        # reply is read before any contact's presence or offline message, and
+        # nothing that asks the roster (receipts, J7, J10) takes a contact
+        # for a stranger at sign-in.
+        roster = self.get_roster()
         self.send_presence()
         # The apps list who is online from the server's Welcome room, so a
         # terminal that never joined it was never shown (device report,
@@ -1271,7 +1288,7 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
             _otr.register_tlv_handler(_tip.TIP_TLV_TYPE,
                                       self._tip_manager.handle_tlv)
         try:
-            await self.get_roster()
+            await roster
         except (IqError, IqTimeout):
             pass
         print(f"\n[connected] {self.boundjid.full}")

@@ -3243,3 +3243,78 @@ nicks that bother; each costs the sender a whole handshake. Evicting idle
 sessions would change when session keys are destroyed, which the owner's
 rules leave to the owner; it stays open.
 
+## J10 — Presence from anybody was answered from our full address
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 13).
+Both clients: the apps' engine (android_bridge, which the desktop runs too)
+and the terminal XMPP client.**
+
+### What was wrong
+
+Anybody can send presence to an address: a directed presence needs no
+subscription, and nor does a subscription request. From a stranger:
+
+1. slixmpp's own XEP-0115 handler, in both clients, asked the sender's FULL
+   address what it supports (disco#info) whenever the presence carried
+   capabilities with a version string it had not seen -- and the sender
+   picks a new one each time. That IQ goes from OUR full address: the
+   stranger learned that the user was online, when, and which resource to
+   send pings and disco queries to -- what P4 keeps from them, and what J4
+   and J7 closed for receipts and handshakes. The apps' own capability book
+   (`_track_caps`) asked again, and kept an entry per address and resource.
+2. The terminal client printed a "[presence]" line for them, took their caps
+   node as proof that they speak OTRv4+, and -- when their address sorted
+   after ours -- started an OTR handshake with them (`_presence_ready`):
+   another message from our full address, and a session that let them past
+   J7.
+
+Both clients also sent their first presence before asking for the roster.
+The server delivers contacts' presence and offline messages once it has our
+presence, so these could be read before the roster said who anybody was;
+with checks that ask the roster (J4's receipts, J7's handshakes, and now
+J10), a contact could be taken for a stranger at sign-in.
+
+### The fix
+
+- An available presence counts only from this account or somebody the user
+  asked to see: roster "to" or "both", or our request pending; in the
+  terminal client also the peer it was started for. `XmppTransport.
+  _presence_wanted` and `OTRv4PlusXMPP._asked_to_see`, which never add
+  anybody to the roster. "Gone" presence is still read: it only removes.
+- slixmpp's "Entity Capabilities" handler is replaced, in both clients, by
+  one that hands on only those presences (`XmppTransport._gate_caps`,
+  `OTRv4PlusXMPP._caps_if_asked`). Neither client used slixmpp's caps cache
+  for anything else.
+- Both clients request the roster BEFORE their first presence (RFC 6121
+  2.2), without waiting for it. The server handles a client's stanzas in
+  order (RFC 6120 10.1) and answers a roster get at once, so the reply is
+  on the wire ahead of any contact's presence or offline message, and
+  slixmpp applies it before it reads the next stanza. The first presence
+  waits for no round trip.
+
+### Regression gate
+
+`tests/test_j10_presence_only_from_people_we_asked_to_see.py` (12). The
+terminal client, driven through slixmpp's own dispatch (`recv_stanza`): a
+stranger's presence with caps asks, starts and prints nothing; a contact's
+works as before (slixmpp still asks, OTR still starts); our pending request
+counts, "from" alone does not, the peer the client was started for does;
+the roster is requested before the first presence. The apps: a stranger is
+not queried, reported or kept, and the check puts nobody on the roster; a
+contact is tracked; "gone" is read from anybody; on a real slixmpp client
+the caps handler is replaced, a stranger's caps reach no query and a
+contact's do; the gate is wired at connect. `tests/
+test_android_presence_and_keepalive.py`: the roster is requested before the
+first presence, and a refused roster still lets presence go out. Each part
+of the fix, undone, fails at least one of these. Fixtures whose presence
+came from somebody not on the roster now make them a contact.
+
+### Residual
+
+- slixmpp itself still files any presence sender into its in-memory roster,
+  with no subscription, before our handler runs; each entry costs the
+  sender a real address, and the list goes at sign-out.
+- A server that refuses the roster leaves the clients with nobody to count:
+  presence is then ignored from everybody -- the safe direction -- until a
+  roster arrives.
+

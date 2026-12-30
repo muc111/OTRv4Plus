@@ -240,6 +240,37 @@ class PresenceMixin:
             print("[account] the other session (%s) signed out."
                   % _sanitise(resource, 64))
 
+    def _asked_to_see(self, jid) -> bool:
+        """Whether the user asked to see *jid*'s presence: our request
+        pending, or granted ("to", "both"); or *jid* is the peer this client
+        was started for. Read with `has_jid` first, never adding anyone to the
+        roster."""
+        if jid and jid == getattr(self, "peer", None):
+            return True
+        roster = getattr(self, "client_roster", None)
+        if roster is None:
+            return False
+        try:
+            has = getattr(roster, "has_jid", None)
+            if not (has(jid) if callable(has) else jid in roster):
+                return False
+            item = roster[jid]
+            return bool(item["pending_out"]) or item["subscription"] in ("to", "both")
+        except Exception:
+            return False
+
+    def _caps_if_asked(self, presence):
+        """J10: slixmpp's XEP-0115 handling, only for this account and people
+        the user asked to see; it would otherwise query anybody's full
+        address (see `_init_xmpp`)."""
+        try:
+            sender = presence["from"].bare
+            own = self.boundjid.bare
+        except Exception:
+            return
+        if sender == own or self._asked_to_see(sender):
+            self.plugin["xep_0115"]._handle_caps(presence)
+
     def _on_presence_available(self, presence):
         peer = presence["from"].bare
         if peer == self._own_bare:
@@ -249,6 +280,12 @@ class PresenceMixin:
                 pass
             return
         if _room_presence(self, presence):
+            return
+        if not self._asked_to_see(peer):
+            # J10: anybody can send presence to this address. From a stranger
+            # it printed a line, took their word that they speak OTRv4+, and
+            # -- if their address sorted after ours -- STARTED a handshake
+            # with them from our full address, which also let them past J7.
             return
         show = presence["show"] or "available"
         status = presence["status"] or ""

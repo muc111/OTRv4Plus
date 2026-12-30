@@ -52,7 +52,7 @@ from android_bridge.app import OtrApp, Transport                      # noqa: E4
 from android_bridge.events import (GroupChanged, GroupInvite,         # noqa: E402
                                    RoomMessageReceived, SecurityState)
 from android_bridge.groups import ROOM_PREFIX, SIGNAL_PREFIX          # noqa: E402
-from xmpp_double import bare_client                                   # noqa: E402
+from xmpp_double import bare_client, contacts                         # noqa: E402
 
 DOMAIN = "example.test"
 ROOM = "circle@conference." + DOMAIN
@@ -1256,6 +1256,7 @@ class TestShortNamesAndTheActiveGroup:
         c.start_otr = started.append
         c._on_presence_available(Presence("zzroom@conference.%s/bob" % DOMAIN, muc=True))
         assert started == [] and not c._otr_capable
+        c.client_roster = contacts("zzbob@" + DOMAIN)     # a contact (J10)
         c._on_presence_available(Presence("zzbob@%s/phone" % DOMAIN))
         assert started == ["zzbob@" + DOMAIN]
 

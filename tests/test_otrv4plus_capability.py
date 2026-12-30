@@ -37,6 +37,7 @@ pytest.importorskip("otrv4_core")
 from android_bridge.app import BridgeError, OtrApp, SecurityState     # noqa: E402
 from android_bridge.events import OtrCapabilityChanged                 # noqa: E402
 from android_bridge.transport import TransportError, XmppTransport     # noqa: E402
+from xmpp_double import contacts                                      # noqa: E402
 
 ALICE, BOB = "alice@example.test", "bob@example.test"
 LEGACY_OTR_FEATURES = ["urn:xmpp:otr:0", "urn:xmpp:otr", "http://jabber.org/protocol/otr",
@@ -198,6 +199,8 @@ def _transport(answers):
     t._on_capability = None
     t._on_presence = None
     t._client = _Client(answers)
+    # Bob is a contact whose presence Alice asked to see (J10).
+    t._client.client_roster = contacts(BOB)
     t._profile = types.SimpleNamespace(jid=ALICE + "/me", effective_server="x")
     t._frag_seq = 0
     import threading

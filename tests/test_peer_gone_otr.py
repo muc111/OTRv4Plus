@@ -25,6 +25,7 @@ import pytest
 
 pytest.importorskip("slixmpp")
 import otrv4plus_xmpp as xmpp
+from xmpp_double import contacts
 
 
 PEER = "alice@example.i2p"
@@ -126,8 +127,9 @@ class TestArming:
         c._own_bare = "me@example.i2p"
         c._peer_resources = {}
         c._groups = None
+        c.client_roster = contacts(PEER, OTHER)     # asked to see them (J10)
         for name in ("_on_presence_unavailable", "_on_presence_available",
-                     "_on_disconnected"):
+                     "_asked_to_see", "_on_disconnected"):
             setattr(c, name, getattr(xmpp.OTRv4PlusXMPP, name).__get__(c))
         return c
 
@@ -329,10 +331,13 @@ class _Jid:
 class _ResourceClient(_FakeClient):
     _on_presence_available = xmpp.OTRv4PlusXMPP._on_presence_available
     _on_presence_unavailable = xmpp.OTRv4PlusXMPP._on_presence_unavailable
+    _asked_to_see = xmpp.OTRv4PlusXMPP._asked_to_see
 
     def __init__(self):
         super().__init__()
         self._own_bare = "me@example.i2p"
+        # Contacts whose presence the user asked to see (J10).
+        self.client_roster = contacts(PEER, OTHER)
         self._peer_resources = {}
         self._start_peer_gone_sweeper = lambda: None
 
