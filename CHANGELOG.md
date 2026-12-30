@@ -4,6 +4,29 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.231-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+The app is rc.230's: client 10.33.4, Rust core 0.16.5 and desktop 0.17.2,
+unchanged. Still `-experimental` and `-untested`: rc.218's group call fixes
+are not yet tried on devices, and the last full device checklist was run on
+rc.194. Released because this round changes the Android workflow, which
+publishes, and the rc number rises with every published APK. Maintenance
+round 8, continued. Device test note: the Rust core in this APK is packaged
+by maturin 1.13.3 instead of 1.17.3. The code is the same, but this is the
+first APK from that build tool, so the usual checklist applies.
+
+- **The tool that packages the Rust core is pinned.** It floated to the
+  newest release, so rc.229 was built with one published the day before.
+  It is now 1.13.3, the version the installers and the Qubes build use, and
+  the test suite runs on the Python package versions the APK ships.
+- **A Python advisory audit** now runs on every change to a Python pin and
+  weekly (nothing found today), and the Qubes build's locks match what its
+  fetcher downloads again.
+- **Presence subscriptions**: recorded, not changed. The app approves every
+  request by default, as asked; docs/SECURITY_ISSUES.md P4 describes the
+  more private option. The Android app's backup, screen, notification and
+  file-sharing settings were reviewed and need nothing.
+
 ## Android 0.7.0-experimental.rc.230-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 Client 10.33.4; Rust core 0.16.5 and desktop 0.17.2 unchanged. Still
