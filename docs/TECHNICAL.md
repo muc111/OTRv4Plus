@@ -930,7 +930,7 @@ The XMPP harness received a full production hardening pass. Every change is in `
 | Plugin | Purpose |
 |--------|---------|
 | XEP-0115 | Entity capabilities — efficient feature advertisement to peers |
-| XEP-0184 | Delivery receipts (auto mode: requests and sends receipts) |
+| XEP-0184 | Delivery receipts: answered only to somebody who may see our presence ("from", "both"), since a receipt says we are online (J4); not requested |
 | XEP-0198 | Stream management — stanza acks; graceful degradation if server lacks support |
 | XEP-0199 | XMPP Ping — available for `/ping <jid>` on demand |
 

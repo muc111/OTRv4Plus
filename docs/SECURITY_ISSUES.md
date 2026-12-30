@@ -2810,3 +2810,40 @@ table empty. Mutation-checked: without the gate 3 fail. The older transport
 tests in `tests/test_avatar_safety.py` now announce from a contact. The 774
 avatar, transport, presence and bridge tests pass.
 
+## J4 — The terminal client told any stranger when the user was online
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12).
+Terminal XMPP client only: the Android app and the desktop already answered
+receipts only to contacts with a presence subscription from us
+(`android_bridge/sync.py`).**
+
+### What was wrong
+
+The terminal client never approves a presence subscription by itself
+(`auto_authorize` and `auto_subscribe` are False), so a stranger cannot see
+when the user is online. But it registered XEP-0184 with `{"auto": True}`, a
+key the plugin does not have: slixmpp's `auto_ack` stayed on, and it answers a
+receipt request from ANYONE. A stranger who sent a body-less message asking
+for a receipt got an answer from the full JID whenever the client was
+online -- presence, its timing and the resource, which then answers
+XEP-0199 pings and XEP-0030 queries addressed to it. Reproduced through the
+client's own stanza handlers: a receipt went to a sender not on the roster.
+
+### The fix
+
+`auto_ack` is off, and `_answer_receipt_request` (registered for
+`message/request_receipt`) answers only somebody who may see our presence
+already -- roster subscription "from" or "both", read with `has_jid` first so
+the check never adds anyone to the roster -- and, as slixmpp did, only for
+normal, chat and headline messages and never for a receipt. Receipts are
+still not requested (`auto_request` was never on either; now it says so).
+
+### Regression gate
+
+`tests/test_j4_receipts_only_to_presence_subscribers.py` (6 tests, through
+the stream's handler table): slixmpp does not answer by itself; a stranger
+gets none and is not put on the roster; "from" and "both" get exactly one;
+"to" gets none; a groupchat message, a receipt and a room's private message
+get none. Against the old client 4 fail; with a gate that answers any roster
+entry 1 fails. 762 terminal-client, presence and docs tests pass.
+

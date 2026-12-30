@@ -27,7 +27,7 @@ XEP SUPPORT (slixmpp plugins):
   XEP-0030  Service discovery (capability advertisement)
   XEP-0085  Chat state notifications
   XEP-0115  Entity capabilities
-  XEP-0184  Message delivery receipts (auto mode)
+  XEP-0184  Message delivery receipts (answered only to presence subscribers)
   XEP-0198  Stream management (stanza acks; graceful degradation if unsupported)
   XEP-0199  XMPP Ping (peer reachability check via /ping)
 
@@ -129,7 +129,8 @@ COMMANDS:
 #      from listed JIDs without processing or displaying them.
 #    * XEP-0198 stream management registered for stanza acks; degrades
 #      gracefully if the server does not support it.
-#    * XEP-0184 delivery receipts enabled (auto mode).
+#    * XEP-0184 delivery receipts answered only to somebody who may see our
+#      presence ("from", "both"): a receipt says we are online (J4).
 #    * Automatic reconnection with exponential backoff re-establishes the I2P
 #      SAM tunnel before reconnecting slixmpp. Disabled on auth failure.
 #
@@ -598,6 +599,8 @@ _tui.bind_engine(_otr, _colorize)
 try:
     from slixmpp import ClientXMPP
     from slixmpp.exceptions import IqError, IqTimeout
+    from slixmpp.xmlstream.handler import Callback
+    from slixmpp.xmlstream.matcher import StanzaPath
 except ImportError as _e:
     # Same reasoning as the engine import above: fatal to the program, an
     # ImportError to anything that imports this file.
@@ -1143,8 +1146,19 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         self.register_plugin("xep_0085")
         # XEP-0115: Entity capabilities (efficient feature advertisement).
         self.register_plugin("xep_0115")
-        # XEP-0184: Message delivery receipts (auto=True: request+send).
-        self.register_plugin("xep_0184", {"auto": True})
+        # XEP-0184: Message delivery receipts. NOT answered automatically
+        # (J4, docs/SECURITY_ISSUES.md): slixmpp's auto_ack answers a request
+        # from ANYONE, and the answer tells a stranger -- who was never
+        # allowed to see our presence -- that this account is online now,
+        # and from which resource. `_answer_receipt_request` answers only
+        # somebody who sees our presence already. (This passed {"auto": True},
+        # a key the plugin does not have; it changed nothing, and auto_ack
+        # stayed on.)
+        self.register_plugin("xep_0184", {"auto_ack": False, "auto_request": False})
+        self.register_handler(Callback(
+            "Receipt request (presence subscribers only)",
+            StanzaPath("message/request_receipt"),
+            self._answer_receipt_request))
         # XEP-0198: Stream management (stanza acks + resumption).
         #   Degrades gracefully if the server does not advertise SM support.
         try:

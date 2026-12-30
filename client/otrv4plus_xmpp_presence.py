@@ -75,6 +75,40 @@ class PresenceMixin:
             print("  -> nothing sent to this address will arrive. Restart with "
                   "the corrected --peer.\n")
 
+    def _may_see_our_presence(self, jid) -> bool:
+        """Whether *jid* is somebody we approved: roster subscription
+        "from" or "both". Read with `has_jid` first: slixmpp's RosterNode
+        ADDS a JID it is indexed with, and a check must never put a stranger
+        on the roster."""
+        roster = getattr(self, "client_roster", None)
+        if roster is None:
+            return False
+        try:
+            has = getattr(roster, "has_jid", None)
+            if not (has(jid) if callable(has) else jid in roster):
+                return False
+            return roster[jid]["subscription"] in ("from", "both")
+        except Exception:
+            return False
+
+    def _answer_receipt_request(self, msg):
+        """XEP-0184: answer a delivery receipt request, only from somebody
+        who may see our presence (J4, docs/SECURITY_ISSUES.md).
+
+        A receipt says this account is online now, and from which resource.
+        Somebody we approved sees that in our presence anyway; anybody else
+        would learn it only from this answer, so they get none. Otherwise as
+        slixmpp's own auto-ack: normal, chat and headline messages only, and
+        never a receipt in answer to a receipt."""
+        try:
+            if msg["type"] not in ("normal", "chat", "headline") or msg["receipt"]:
+                return
+            if not self._may_see_our_presence(msg["from"].bare):
+                return
+            self.plugin["xep_0184"].ack(msg)
+        except Exception:
+            return
+
     def _on_delivery_receipt(self, receipt):
         """XEP-0184: fired when a peer acknowledges delivery of our message."""
         try:
