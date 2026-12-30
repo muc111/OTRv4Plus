@@ -1747,6 +1747,32 @@ security fixes. If one bears on this build, the migration is planned as its
 own change, with the MLS suite, the five-way group tests and the HPKE
 cross-check, and a CHANGELOG note for a device test of secure groups.
 
+### Reviewed (2026-12-30)
+
+openmls 0.9.2 against 0.10.0, from the crates.io sources: about 17,000
+changed lines in 134 files, most of them new features (virtual clients,
+branch and reinit, external PSK proposals, commit AAD). OpenMLS marks each
+RFC 9420 check it makes with its validation reference (valnNNNN), so the
+review compared those:
+- 0.10.0 references four checks that 0.9.2 does not. valn0309 and valn0901
+  constrain a commit that carries a ReInit proposal, and valn1412 and
+  valn1413 reinit and branch PSKs: all four belong to 0.10.0's new reinit
+  and branch support. 0.9.2 drops a ReInit proposal without acting on it
+  (`proposal_store.rs`, TODO #751), and this build creates no branches.
+- The welcome check that the ratchet tree's hash matches the signed
+  GroupInfo (valn1405, which 0.10.0 adds a test for) is in 0.9.2 already
+  (`PublicGroup::from_ratchet_tree`), on the path a Welcome takes.
+- The framing, commit and join checks compared (valn1302, valn1304,
+  valn1205, valn1210, valn1407, valn0111) are the same logic, moved or given
+  new parameters for the new features.
+- Both versions compare a PublicMessage's membership tag with `!=`, not in
+  constant time (TODO #133). Unreachable here: every group is built with
+  PURE_CIPHERTEXT_WIRE_FORMAT_POLICY and refuses plaintext handshake
+  messages, now held by `tests/test_mls_pure_ciphertext.py`.
+
+No security fix was found in 0.10.0 that this build needs. D5 stands: 0.9.2
+stays, and the next release or any advisory is reviewed the same way.
+
 ## C1 — Third-party CI actions ran on movable tags and branches
 
 **Status: RESOLVED (2026-12-29), with a residual: GitHub's own actions are
