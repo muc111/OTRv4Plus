@@ -121,10 +121,25 @@ class TestOpeningAndClosing:
         assert '"open_received_to", "path" to container, "directory" to directory' in CORE
 
     def test_the_transient_copy_is_removed(self):
-        assert "onDispose { viewDir.listFiles()?.forEach { it.delete() } }" in VIEWER
+        """Emptied when the viewer closes, and removed by Wipe & Exit before
+        the engine's wipe, through PrivateDirectory.kt, which never follows a
+        link out of the directory (docs/SECURITY_ISSUES.md V2)."""
+        assert "onDispose { privateDirectory(viewDir)?.let(::emptyDirectory) }" in VIEWER
         wipe = MODEL[MODEL.index("fun wipeAndExit("):]
         wipe = wipe[:wipe.index("\n    }\n")]
-        assert wipe.index("viewDirectory().deleteRecursively()") < wipe.index("core.wipe(")
+        assert wipe.index("org.otrv4plus.desktop.ui.deleteViewDirectory()") < wipe.index("core.wipe(")
+        assert ".deleteRecursively()" not in wipe
+
+    def test_plaintext_goes_only_into_a_directory_of_ours(self):
+        """V2: the copy is written only after privateDirectory accepted the
+        directory, and java.io.File's link-following deletes are gone."""
+        assert "val dir = privateDirectory(viewDir)" in VIEWER
+        assert "materialize(dir.path)" in VIEWER and "materialize(viewDir.path)" not in VIEWER
+        assert "listFiles()?.forEach { it.delete() }" not in VIEWER
+        private = _read(DESKTOP, "ui", "PrivateDirectory.kt")
+        assert "Files.isSymbolicLink(path)" in private and "LinkOption.NOFOLLOW_LINKS" in private
+        assert 'PosixFilePermissions.fromString("rwx------")' in private
+        assert "kotlin.io.path.deleteRecursively" in private
 
     def test_nothing_is_run_or_handed_to_another_program(self):
         assert "Desktop.getDesktop" not in VIEWER

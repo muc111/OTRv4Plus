@@ -1606,7 +1606,8 @@ class AppModel(
         ui.launch {
             withContext(Dispatchers.IO) {
                 // The viewer's transient plaintext goes first.
-                runCatching { org.otrv4plus.desktop.ui.viewDirectory().deleteRecursively() }
+                // Never following a link planted where it should be (V2).
+                org.otrv4plus.desktop.ui.deleteViewDirectory()
                 lastWipe = runCatching { core.wipe(deleteAccount) }
                     .getOrDefault(org.otrv4plus.android.bridge.WipeReport.UNREACHABLE)
             }

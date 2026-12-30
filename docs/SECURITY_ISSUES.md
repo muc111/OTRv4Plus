@@ -2282,3 +2282,53 @@ shown.
   compromised phone, or malware with system privileges. Visual "noise" was
   considered and not used: what a person can read, a capture can read, and
   noise would make the app harder for its user, not for the capture.
+
+## V2 — Another account on a shared machine could have the desktop delete the user's files
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 9; desktop
+0.17.3).**
+
+### What was wrong
+
+The desktop viewer decrypts a received file into a transient copy in
+`$XDG_RUNTIME_DIR/otrv4plus-view`, or, where there is no login session
+directory (no logind: some minimal systems, a `su` or ssh session), in
+`/dev/shm/otrv4plus-view-<user>`. `/dev/shm` is writable by every account
+on the machine and the name is predictable, so another account could create
+it first, as a symbolic link to one of the user's own folders. The viewer then
+"emptied" it before and after each file (`listFiles().forEach { delete() }`)
+and changed its permissions (`setReadable`/`setWritable` follow the link), and
+Wipe & Exit removed it with `java.io.File.deleteRecursively()`, which follows
+a link to a directory: the files in the folder the link pointed to were
+deleted, on Wipe & Exit the whole tree. Shown, not assumed: in a local run,
+`File.deleteRecursively()` through such a link deleted the target's file.
+Reading the plaintext was not possible: the engine writes it with
+`O_CREAT|O_EXCL`, mode 0600, then renames it.
+
+### The fix
+
+`desktop/src/main/kotlin/org/otrv4plus/desktop/ui/PrivateDirectory.kt`. The
+viewer uses its directory only when it is a real directory (never a link)
+owned by this user, made owner-only (0700) before anything is written to it
+or deleted from it; otherwise nothing is, and the file "could not be opened".
+Emptying deletes the entries only, never following a link out. Wipe & Exit
+uses `kotlin.io.path.deleteRecursively`, which removes a link itself and
+never what it points to.
+
+### Regression gate
+
+`desktop/src/test/kotlin/org/otrv4plus/desktop/PrivateDirectoryTest.kt`: a
+new directory is made 0700 and an existing one of ours is tightened; a link
+planted where the directory goes is refused, emptying through it deletes
+nothing and changes no permissions, and the wipe removes the link and leaves
+its target's files; a link inside the directory is removed without being
+followed; the real directory is wiped with its files. The same checks were
+run locally against the new code, compiled with Kotlin 2.0.21.
+
+### Residuals
+
+- Where `/dev/shm` is used, another account that creates the name first can
+  stop the viewer from opening files (it refuses rather than writes), not
+  read or delete anything.
+- The ownership check compares the directory's owner with `user.name`, which
+  the JVM takes from the account running it.

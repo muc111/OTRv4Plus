@@ -71,8 +71,9 @@ import java.io.File
  * and Save to… to copy it out.
  *
  * The container is decrypted by the engine into a TRANSIENT copy in
- * [viewDirectory] (0700), emptied before each open and when the viewer
- * closes; Wipe & Exit deletes it first. Pictures are decoded by Skia, text is
+ * [viewDirectory] (0700, and only when it is a real directory of ours:
+ * [privateDirectory]), emptied before each open and when the viewer closes;
+ * Wipe & Exit deletes it first ([deleteViewDirectory]). Pictures are decoded by Skia, text is
  * shown as characters; nothing is run, and no other program sees the file
  * unless the user saves it.
  */
@@ -96,16 +97,17 @@ fun FileViewerDialog(
     var facts by remember(container) { mutableStateOf<ViewerFacts?>(null) }
     val scope = rememberCoroutineScope()
     DisposableEffect(container) {
-        onDispose { viewDir.listFiles()?.forEach { it.delete() } }
+        onDispose { privateDirectory(viewDir)?.let(::emptyDirectory) }
     }
     LaunchedEffect(container) {
         val plain = withContext(Dispatchers.IO) {
-            viewDir.mkdirs()
-            viewDir.setReadable(false, false); viewDir.setReadable(true, true)
-            viewDir.setWritable(false, false); viewDir.setWritable(true, true)
-            viewDir.setExecutable(false, false); viewDir.setExecutable(true, true)
-            viewDir.listFiles()?.forEach { it.delete() }
-            runCatching { materialize(viewDir.path) }.getOrNull()
+            // A real directory of ours, made 0700, or nothing is written or
+            // deleted there (PrivateDirectory.kt; SECURITY_ISSUES V2).
+            val dir = privateDirectory(viewDir)
+            if (dir == null) null else {
+                emptyDirectory(dir)
+                runCatching { materialize(dir.path) }.getOrNull()
+            }
         }
         path = plain
         kind = if (plain == null) SafeView.Kind.UNSUPPORTED else withContext(Dispatchers.IO) {
