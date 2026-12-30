@@ -587,9 +587,11 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 name = "otrv4-core-audit"
 version = "0.0.0"
 dependencies = [
+ "crypto-bigint",
  "hex",
  "ml-dsa",
  "ml-kem",
+ "num-bigint 0.5.1",
  "otrv4_core",
  "pqcrypto-mldsa",
  "pqcrypto-mlkem",

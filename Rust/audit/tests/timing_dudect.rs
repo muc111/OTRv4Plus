@@ -48,6 +48,13 @@ fn measure<I, P: FnMut(bool) -> I, O: FnMut(&I)>(mut prepare: P, mut op: O, n: u
         for i in 0..n {
             if t[i] <= cut { if classes[i] { a.push(t[i]) } else { b.push(t[i]) } }
         }
+        // A crop that keeps (almost) none of one class: the classes separate
+        // completely, the strongest evidence there is. (welch_t needs two
+        // samples of each; with fewer, `len() - 1` would underflow.)
+        if a.len() < 2 || b.len() < 2 {
+            worst = f64::INFINITY;
+            continue;
+        }
         worst = worst.max(welch_t(&a, &b).abs());
     }
     worst
@@ -117,4 +124,94 @@ fn ring_sign_fixed_vs_random_secret() {
         4_000);
     println!("ring_sign_bytes (fixed vs random secret seed): max|t| = {t:.1}");
     assert!(t < 10.0);
+}
+
+// ─── D2: SMP's exponentiation, as it is built ────────────────────────────────
+//
+// SMP's secret exponents (the SMP secret, the a2/a3 and r blinding scalars,
+// the ZKP randomisers) go through crypto-bigint's FixedMontyForm::pow over the
+// RFC 3526 3072-bit group (Rust/src/smp.rs, mod_exp). crypto-bigint documents
+// its constant-time behaviour for a build with overflow checks off; the
+// release profile the core ships with turns them on (docs/SECURITY_ISSUES.md
+// D2). These time the same call, fixed exponent (zero) against random ones,
+// and are run both ways (the profile comes from the environment):
+//
+//   cd Rust/audit
+//   CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true CARGO_PROFILE_RELEASE_LTO=true \
+//   CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+//     cargo test --release --test timing_dudect -- --ignored --nocapture --test-threads=1 mod_exp
+//
+// and the same with CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=false. The control
+// times num-bigint's variable-time modpow the same way, and must show.
+
+/// The SMP prime, as in Rust/src/smp.rs.
+const SMP_PRIME_HEX: [&str; 8] = [
+    "FFFFFFFFFFFFFFFFC90FDAA22168C234C4C6628B80DC1CD129024E088A67CC74020BBEA63B139B22514A08798E3404DD",
+    "EF9519B3CD3A431B302B0A6DF25F14374FE1356D6D51C245E485B576625E7EC6F44C42E9A637ED6B0BFF5CB6F406B7ED",
+    "EE386BFB5A899FA5AE9F24117C4B1FE649286651ECE45B3DC2007CB8A163BF0598DA48361C55D39A69163FA8FD24CF5F",
+    "83655D23DCA3AD961C62F356208552BB9ED529077096966D670C354E4ABC9804F1746C08CA18217C32905E462E36CE3B",
+    "E39E772C180E86039B2783A2EC07A28FB5C55DF06F4C52C9DE2BCBF6955817183995497CEA956AE515D2261898FA0510",
+    "15728E5A8AAAC42DAD33170D04507A33A85521ABDF1CBA64ECFB850458DBEF0A8AEA71575D060C7DB3970F85A6E1E4C7",
+    "ABF5AE8CDB0933D71E8C94E04A25619DCEE3D2261AD2EE6BF12FFA06D98A0864D87602733EC86A64521F2B18177B200C",
+    "BBE117577A615D6C770988C0BAD946E208E24FA074E5AB3143DB5BFCE0FD108E4B82D120A93AD2CAFFFFFFFFFFFFFFFF",
+];
+
+fn smp_prime_bytes() -> Vec<u8> {
+    hex::decode(SMP_PRIME_HEX.concat()).expect("the SMP prime is hex")
+}
+
+fn random_exponent() -> [u8; 384] {
+    let mut e = [0u8; 384];
+    rand::rng().fill_bytes(&mut e);
+    e
+}
+
+const N_EXP: usize = 3_000;
+
+#[test]
+#[ignore]
+fn smp_mod_exp_fixed_vs_random_exponent() {
+    use crypto_bigint::modular::{FixedMontyForm, FixedMontyParams};
+    use crypto_bigint::{Odd, U3072};
+    let p = U3072::from_be_slice(&smp_prime_bytes());
+    let params = FixedMontyParams::new(Odd::new(p).into_option().expect("the SMP prime is odd"));
+    let g = FixedMontyForm::new(&U3072::from_u64(2), &params);
+    let t = measure(
+        |c| if c { U3072::ZERO } else { U3072::from_be_slice(&random_exponent()) },
+        |e| { black_box(g.pow(black_box(e)).retrieve()); },
+        N_EXP);
+    println!("SMP mod_exp, FixedMontyForm::pow (zero vs random exponent): max|t| = {t:.1}");
+    assert!(t < 10.0);
+}
+
+/// Textbook square-and-multiply: a multiplication for each 1 bit of the
+/// exponent, so its time follows the exponent's weight. (num-bigint's own
+/// modpow is a fixed-window Montgomery ladder and showed nothing here, so it
+/// cannot serve as the control.)
+fn square_and_multiply(g: &num_bigint::BigUint, e: &[u8], p: &num_bigint::BigUint) -> num_bigint::BigUint {
+    let mut r = num_bigint::BigUint::from(1u8);
+    for byte in e {
+        for bit in (0..8).rev() {
+            r = &r * &r % p;
+            if (byte >> bit) & 1 == 1 {
+                r = &r * g % p;
+            }
+        }
+    }
+    r
+}
+
+#[test]
+#[ignore]
+fn control_a_variable_time_mod_exp_is_detected() {
+    let p = num_bigint::BigUint::from_bytes_be(&smp_prime_bytes());
+    let g = num_bigint::BigUint::from(3u8);
+    let mut one_bit = [0u8; 384];
+    one_bit[0] = 0x80;
+    let t = measure(
+        |c| if c { one_bit } else { random_exponent() },
+        |e| { black_box(square_and_multiply(&g, black_box(e), &p)); },
+        N_EXP);
+    println!("control, square-and-multiply (one bit set vs random exponent): max|t| = {t:.1}");
+    assert!(t > 10.0, "the harness did not see a variable-time exponentiation");
 }
