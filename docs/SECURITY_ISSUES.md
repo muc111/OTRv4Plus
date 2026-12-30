@@ -2143,11 +2143,11 @@ contact looks like on a phone.
 
 ## C6 — The Android Gradle wrapper does not check the Gradle it downloads
 
-**Status: OPEN (found 2026-12-30, maintenance round 8).**
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 8).**
 
-### What it is
+### What it was
 
-`android/gradle/wrapper/gradle-wrapper.properties` names
+`android/gradle/wrapper/gradle-wrapper.properties` named
 `gradle-8.14.3-bin.zip` on services.gradle.org with no
 `distributionSha256Sum`, so the wrapper runs whatever Gradle that URL
 serves, checked by HTTPS alone, in the jobs that build and will sign the
@@ -2156,13 +2156,20 @@ committed `gradle-wrapper.jar` against Gradle's published list
 (setup-gradle: "All Gradle Wrapper jars are valid"); the distribution itself
 is the gap.
 
-### What would resolve it
+### The fix
 
-`distributionSha256Sum=<SHA-256 of gradle-8.14.3-bin.zip>` in that file,
-the value taken from Gradle's published `.sha256` for that release, never
-computed from a download alone; the wrapper then refuses any other file.
-Not done in round 8: this session's network refuses downloads.gradle.org, so
-the published value could not be read, and a checksum is not written from
-memory. A later round with that host, or a CI step that prints the
-published value beside the downloaded file's, can finish it; the change
-rebuilds the APK, so it goes out with an rc.
+`distributionSha256Sum=bd71102213493060956ec229d946beee57158dbd89d0e62b91bca0fa2c5f3531`,
+the SHA-256 Gradle publishes beside `gradle-8.14.3-bin.zip`. This session's
+network refuses downloads.gradle.org, so the value was read in CI, by the
+workflow that now checks it (`.github/workflows/gradle-wrapper.yml`, run
+52663751672), not written from memory or computed from a download alone.
+The wrapper refuses any other file.
+
+### Regression gate
+
+`.github/workflows/gradle-wrapper.yml` fails, on any change to the wrapper,
+unless the pin is the value Gradle publishes for the named release.
+`tests/test_android_gradle_wrapper_pinned.py` fails if the pin is removed or
+malformed, if the distribution is not Gradle's own over HTTPS, or if that
+workflow goes. Checked by mutation: the properties file without the pin
+fails it.
