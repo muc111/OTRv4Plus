@@ -38,13 +38,13 @@ that wrote the code, applied adversarially (README).
 |---|---|---|---|
 | SMP | correct: group, generator, subgroup checks, proofs 1-8, the `0x04` defence, the final test, the secret | wrong in places (below) | doc only |
 | Ring signature (DAKE3) | correct: OR-proof, challenge, RFC 8032 clamp, hedged nonce, canonical scalars, prime-order keys | agrees | informational (non-canonical point encodings) |
-| DAKE key schedule | correct: DH pairing, roles, KDF domain separation | wrong in places | **K1, open** |
+| DAKE key schedule | correct: DH pairing, roles, KDF domain separation | wrong in places | **K1, fixed 2026-12-30** |
 | Double ratchet | correct: root/chain/message/MAC KDFs, brace folding, nonces | wrong in places | doc only |
 | 1:1 and group voice | correct: directions, nonces, confirmations, rekey chaining, per-sender keys | gaps | doc only |
 | MLS | correct: HPKE = RFC 9180 base mode, hybrid combiner, composite signature | agrees | none |
 | Files, containers, at rest | correct: fresh keys or random nonces everywhere, AAD bound | agrees | none |
 
-### K1 (Medium, open): the responder can be wrong about who the initiator is
+### K1 (Medium, fixed 2026-12-30): the responder can be wrong about who the initiator is
 
 The DAKE2 MAC covers DAKE2 alone. An attacker who can rewrite the traffic
 between two parties (a malicious server, for instance), with an identity of
@@ -62,9 +62,11 @@ The audit of 2026-11-29 tested the swap with the attacker's own prekey (which
 the MAC catches) and wrote "Held"; it is corrected. Asserted by
 `dake::deniable_handshake_tests::residual_k1_a_swapped_initiator_identity_is_not_seen_by_the_initiator`.
 
-**Proposed fix, not landed (owner's decision):** compute the DAKE2 MAC over
-`DAKE1 || DAKE2 body` (both sides already hold DAKE1 in the transcript), as
-OTRv4's Auth-R signature covers both profiles. It changes the wire, so it
+**Fixed 2026-12-30 (the owner: "Fix"), as proposed here:** the DAKE2 MAC
+is computed over `DAKE1 || DAKE2 body` (both sides already hold DAKE1 in the
+transcript), as OTRv4's Auth-R signature covers both profiles. The residual
+test is now `k1_a_dake1_swapped_in_transit_is_refused_by_the_initiator`;
+SPEC §4.2.1, docs/SECURITY_ISSUES.md K1. As first proposed: it changes the wire, so it
 needs a new profile capability byte and the clean-break policy used for v3:
 every device updates together. The residual test then becomes the regression
 gate (the initiator refuses that DAKE2).

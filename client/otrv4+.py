@@ -285,6 +285,12 @@ class OTRConstants:
     #: session. Replaces v2's 0x51 (ML-DSA-87 signatures under long-term
     #: keys), whose peers are refused: `_refuse_old_protocol`.
     DENIABLE_VERSION = 0x52
+    #: "My DAKE2 MAC covers the DAKE1 it answers" (K1, fixed 2026-12-30;
+    #: SPEC §4.2.1). Listed beside DENIABLE_VERSION: the handshake is v3's,
+    #: only the MAC's input grew. A peer without it predates the fix and is
+    #: refused (`old_protocol`); the two never agree on a MAC, so there is no
+    #: fallback to fall back to. Mirrors the core's dake::BOUND_MAC_VERSION.
+    BOUND_MAC_VERSION = 0x53
     SESSION_ID_BYTES = 32
     ED448_PUBLIC_KEY_SIZE = 57
     ED448_SIGNATURE_SIZE = 114
@@ -1211,7 +1217,7 @@ class ClientProfile:
             self.prekey = prekey
 
         self.versions = [OTRConstants.PROTOCOL_VERSION, OTRConstants.PQ_RATCHET_VERSION,
-                         OTRConstants.DENIABLE_VERSION]
+                         OTRConstants.DENIABLE_VERSION, OTRConstants.BOUND_MAC_VERSION]
         self.created = int(time.time())
         self.expires = self.created + self.VALIDITY_SECONDS
         self.signature = None
@@ -4244,8 +4250,9 @@ def _note_refusal(manager, peer: str, code: str, detail: str) -> bool:
 
 
 def _refuse_old_protocol(manager, peer: str, dake) -> bool:
-    """Refuse a peer whose signed profile lacks the v2 ratchet or the v3
-    deniable handshake (a v2 build, which signs with ML-DSA-87).
+    """Refuse a peer whose signed profile lacks the v2 ratchet, the v3
+    deniable handshake (a v2 build, which signs with ML-DSA-87) or the DAKE2
+    MAC over DAKE1 (a v3 build from before the K1 fix, 2026-12-30).
 
     Checked by the responder on DAKE1, before it answers, and by the initiator
     on DAKE2, before anything is encrypted. The profile is signed and in the
@@ -4257,25 +4264,32 @@ def _refuse_old_protocol(manager, peer: str, dake) -> bool:
     if not getattr(config, "require_current_protocol", True):
         return False
     versions = getattr(getattr(dake, "remote_profile", None), "versions", None) or ()
-    needed = (OTRConstants.PQ_RATCHET_VERSION, OTRConstants.DENIABLE_VERSION)
+    needed = (OTRConstants.PQ_RATCHET_VERSION, OTRConstants.DENIABLE_VERSION,
+              OTRConstants.BOUND_MAC_VERSION)
     if all(v in versions for v in needed):
         return False
     return _note_refusal(
         manager, peer, "old_protocol",
         f"peer lists versions {list (versions )}; this build requires "
-        f"{[hex (v ) for v in needed ]} (protocol v3). Connection refused.")
+        f"{[hex (v ) for v in needed ]} (protocol v3, DAKE2 MAC over DAKE1). "
+        f"Connection refused.")
 
 
 def _note_old_protocol_shape(manager, peer: str, wire: str) -> bool:
     """A DAKE1 or DAKE2 the Rust core refused: if the profile in it lists
-    v2's 0x51 and not DENIABLE_VERSION, say why (`old_protocol`).
+    v2's 0x51 and not DENIABLE_VERSION, or is a DAKE2 whose profile lists
+    DENIABLE_VERSION and not BOUND_MAC_VERSION, say why (`old_protocol`).
 
     A v2 build sends an ML-DSA-87 key (DAKE1) or key and signature (DAKE2)
     after the profile, which v3 refuses by length before reading anything
-    else, so `_refuse_old_protocol` never sees it. ADVISORY ONLY: the message
-    is refused either way, and the versions read here are not authenticated;
+    else, so `_refuse_old_protocol` never sees it. A v3 responder from before
+    the K1 fix (2026-12-30) MACs its DAKE2 over DAKE2 alone, which fails the
+    MAC check first, for the same reason. ADVISORY ONLY: the message is
+    refused either way, and the versions read here are not authenticated;
     this decides nothing, it lets the app name the likely reason -- a contact
-    still on a build before v3. Returns whether it noted one.
+    still on an older build. A DAKE2 from a current profile whose MAC fails
+    (a DAKE1 changed in transit, a corrupted message) is given no reason.
+    Returns whether it noted one.
     """
     try:
         raw = _safe_b64decode(wire[7:].strip()) if wire.startswith("?OTRv4 ") else b""
@@ -4286,12 +4300,20 @@ def _note_old_protocol_shape(manager, peer: str, wire: str) -> bool:
     if len(raw) < off + 2 or raw[0] not in types:
         return False
     versions = raw[off + 2:off + 2 + min(raw[off + 1], 8)]
-    if 0x51 not in versions or OTRConstants.DENIABLE_VERSION in versions:
-        return False
-    return _note_refusal(
-        manager, peer, "old_protocol",
-        "refused as malformed; its profile lists v2 (0x51), not v3 (0x52). "
-        "Unauthenticated: the reason shown, not a decision.")
+    if 0x51 in versions and OTRConstants.DENIABLE_VERSION not in versions:
+        return _note_refusal(
+            manager, peer, "old_protocol",
+            "refused as malformed; its profile lists v2 (0x51), not v3 (0x52). "
+            "Unauthenticated: the reason shown, not a decision.")
+    if (raw[0] == OTRConstants.MESSAGE_TYPE_DAKE2
+            and OTRConstants.DENIABLE_VERSION in versions
+            and OTRConstants.BOUND_MAC_VERSION not in versions):
+        return _note_refusal(
+            manager, peer, "old_protocol",
+            "refused: its MAC does not cover our DAKE1, and its profile lists "
+            "v3 (0x52) without 0x53, a build from before the K1 fix. "
+            "Unauthenticated: the reason shown, not a decision.")
+    return False
 
 
 def _open_trust_db(config) -> "TrustDatabase":

@@ -52,7 +52,7 @@ instead of restating it.
 | G2 | Two divergent copies of `otrv4_testlib.py`; which loads depends on collection order | Low | **RESOLVED** (2026-10-24) -- one copy, `tests/otrv4_testlib.py`; `tests/test_dake_timeout.py::test_there_is_one_test_library` |
 | B1-seed | Persisting an identity requires the seed to exist in Python | Design | **RESOLVED** |
 | A1 | Ratchet brace key is never folded into root/chain keys (SPEC §5.2 not implemented): no post-quantum post-compromise recovery | Design / High (spec divergence) | **MITIGATED** (2026-10-24) -- mitigated by the new v2 ratchet, which rotates ML-KEM secrets about every round trip once the first DH ratchet step has happened (after 100 messages in one direction or 24 hours; before it the handshake's ML-KEM secret protects the keys) and folds each into the root (SPEC §5.1-5.2; `ratchet::pq_ratchet`, `tests/test_pq_ratchet_v2.py`). A peer without v2 is refused by default (`require_current_protocol`, code `pq_v2_required`), so the v1 derivation is no longer reached; its code remains for that switch and stays pinned by `ratchet::audit_brace_folding`. Kept listed as a known limitation: the combiner and its interleaving with loss want expert review (CRYPTO_AUDIT §7 item 3), and SPEC §5.1 states a residual |
-| K1 | The responder can be wrong about who the initiator is (unknown key share): the DAKE2 MAC covers DAKE2 alone, so an attacker who rewrites the traffic and has an identity of its own can put a profile naming itself and the initiator's public prekey into DAKE1 and answer with its own DAKE3; the initiator's MAC check still passes | Medium (authentication: misattribution) | **OPEN** (found 2026-12-03, maths review). The attacker reads nothing; the responder credits the initiator's messages to the attacker, and what the responder sends the attacker the initiator reads. SMP and calls between the two fail (each side binds the identities it sees). Fix proposed, not landed (it changes the wire): the DAKE2 MAC over `DAKE1 || DAKE2 body`, under a new profile capability byte with a clean break, as v3 was. Asserted: `dake::deniable_handshake_tests::residual_k1_a_swapped_initiator_identity_is_not_seen_by_the_initiator` (fails once fixed). The audit of 2026-11-29 tried only the swap with the attacker's own prekey and wrote "Held" (corrected there). Residual meanwhile: TOFU (shared residual) and out-of-band verification, which catches it |
+| K1 | The responder could be wrong about who the initiator is (unknown key share): the DAKE2 MAC covered DAKE2 alone, so an attacker who rewrites the traffic and has an identity of its own could put a profile naming itself and the initiator's public prekey into DAKE1 and answer with its own DAKE3; the initiator's MAC check still passed | Medium (authentication: misattribution) | **RESOLVED** (found 2026-12-03, maths review; fixed 2026-12-30, the owner choosing the fix). The DAKE2 MAC covers `DAKE1 || DAKE2 body` (SPEC §4.2.1), each side over the DAKE1 it holds, so a responder shown a swapped DAKE1 is refused by the initiator before anything is established. Profiles list `0x53` (`BOUND_MAC_VERSION`); a build without it is refused (`old_protocol`), a clean break as v3's: every device updates together. Regression: `dake::deniable_handshake_tests::k1_a_dake1_swapped_in_transit_is_refused_by_the_initiator`, `::the_dake2_mac_covers_the_dake1_it_answers`, `tests/test_k1_dake2_mac_binds_dake1.py` (mutation-checked against the core before the fix). Not yet tested on devices. Detail below |
 | GC1 | Group calls: any member could answer any ring -- derive the call's keys, open its microphone and announce its destination -- without having verified the caller; an admitted participant was never checked again, so a member re-keyed by a new leaf (re-invite, new device) kept receiving the call's audio; a key arriving over an unverified 1:1 session undid a passphrase verification; an SMP finishing after the member's leaf was replaced verified the new key; a member took the creator's vouch without having verified the creator | High (admission: unverified members in group calls) | **RESOLVED** (2026-12-03, device reports; docs/GROUP_CALL_ADMISSION_2026-12-03.md). A device joins only a caller it holds verified; participants are re-checked on every commit and tick; no downgrade; SMP results bound to the key they were run over; vouches only from a verified creator. Regression: `tests/test_group_call_admission.py` (the newcomers, membership-change and side-path classes). Residual, inherent to MLS: any member can compute a call's keys from the epoch; an unverified one gets no audio because no verified member sends to it and its frames are refused. Not yet tested on devices |
 | A2 | DAKE post-quantum authentication is initiator-only and strippable by an active quantum adversary | Design / Medium | **OPEN, by decision** (rc.214, owner, 2026-11-29: "clean break is fine", choosing participation deniability). Protocol v3 has no post-quantum authentication at all: the handshake is authenticated by the Ed448 ring signature, the DAKE2 MAC and prekey X448 (SPEC §4.3), so an adversary who breaks Ed448 or X448 *during* a handshake can impersonate, as with Signal's PQXDH. ML-KEM-1024 still keys the session against recording now and decrypting later. History: v2 (2026-10-24 to rc.213) resolved this with long-term ML-DSA-87 signatures both ways, pinned per contact (`pq_downgrade`, `pq_key_changed`); those made a transcript prove that two identities talked (SPEC §10.1) and are removed, with the pins, the `.mldsa` identity records (left in place, not read; Wipe & Exit removes them) and the refusal codes. Every build before v3 is refused (`old_protocol`). The route to deniable post-quantum authentication is KEM-based, and needs review. `dake::deniable_handshake_tests`, `tests/test_deniable_handshake_v3.py`. Residual: TOFU (shared residual) |
 | A3 | Crafted `.otrv` header overflowed `8 * p` before bounding p: process abort (overflow-checks + panic=abort) | Medium (DoS) | **RESOLVED** -- `container::tests::a_huge_lane_count_is_refused_not_an_overflow`; found by `fuzz/container_header` |
@@ -2375,3 +2375,69 @@ the call, two tests fail.
   messages, which carry codes rather than addresses, but it is not scrubbed.
 - What Android itself logs (connection state, the bundled router's own
   output, which the app keeps in its directory) is outside Python's stdout.
+
+## K1 — The responder could be wrong about who the initiator is
+
+**Status: RESOLVED (found 2026-12-03 by the maths review; fixed 2026-12-30,
+the owner answering "Fix" to the open decision). Not yet tested on devices.
+A wire change: builds before and after it cannot complete a handshake with
+each other.**
+
+### What was wrong
+
+The DAKE2 MAC covered DAKE2 alone. Someone able to rewrite the traffic
+between two parties (a malicious server, for instance) and holding an
+identity of its own signed a profile naming that identity around the
+initiator's *public* prekey, put it in place of the initiator's profile in
+DAKE1, and answered the responder's DAKE2 with a DAKE3 it ring-signed
+itself. The key material was the initiator's (`dh2` uses the same prekey),
+so the initiator's MAC check passed. The initiator then held a session with
+the responder and the responder one with the attacker, both under the same
+keys: the attacker read nothing, but the responder credited the initiator's
+messages to the attacker, and what it sent the attacker the initiator read.
+SMP and calls between the two failed (each binds the identities it sees),
+and out-of-band verification caught it; nothing else did.
+
+### The fix
+
+The DAKE2 MAC is HMAC-SHA3-512 over `DAKE1 || DAKE2 body`
+(`dake::DakeState::dake2_mac`, SPEC §4.2.1): the responder over the DAKE1
+it received, the initiator over the one it sent. A swapped DAKE1 makes the
+two differ, so the initiator refuses the DAKE2 (`AeadDecrypt`) and keeps
+nothing, and there is no DAKE3 for the attacker to replace. This is what
+OTRv4's Auth-R signature achieves by covering both profiles. Nothing else in
+the handshake changed: the keys, the ssid, the ring signature and every
+message's layout are as before; profiles grow by one byte.
+
+Profiles list a new capability, `0x53` (`BOUND_MAC_VERSION`, beside
+`0x52`). A build without it computes the old MAC, so the two never agree;
+the byte lets the newer build say why (`old_protocol`): as responder it
+refuses such a DAKE1 before answering, as initiator it names the reason
+when such a DAKE2 fails its MAC (advisory only, from the unauthenticated
+profile). There is no fallback: `require_current_protocol = False` does not
+bring back the old MAC.
+
+### Regression gates
+
+- `dake::deniable_handshake_tests::k1_a_dake1_swapped_in_transit_is_refused_by_the_initiator`
+  (the former residual test, which asserted the attack until the fix);
+  `::the_dake2_mac_covers_the_dake1_it_answers` (the MAC recomputed by a
+  test oracle; a MAC over DAKE2 alone is refused); `::the_dake2_mac_needs_a_dake1`.
+- `tests/test_k1_dake2_mac_binds_dake1.py`: the attack through the engine
+  both apps and both terminal clients use, as a server would mount it;
+  the advisory for a build before the fix, and no reason given for a broken
+  DAKE2 from a current build.
+- `tests/test_dake_from_spec.py`: an initiator written from the spec alone
+  recomputes the MAC over `DAKE1 || DAKE2`.
+- Checked by mutation: with DAKE1 taken out of the MAC, the two Rust tests
+  fail; against the core as it was before the fix, the attack test and the
+  spec test fail.
+
+### Residuals
+
+- First contact is still trust on first use (shared residual): an attacker
+  who replaces the *whole* exchange with its own handshakes is caught only
+  by verifying fingerprints or SMP, as before.
+- On the devices: every phone and computer must run rc.235 / client 10.34.0
+  or later to talk to each other.
+

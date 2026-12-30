@@ -225,12 +225,14 @@ Offset  Size           Field
 
 **Total ClientProfile size** = `1 + 1 + V + 57 + 56 + 8 + 114 = 237 + V` bytes.
 
-This release lists three versions (`V = 3`: the bytes `0x04`, `0x50`, `0x52`:
-OTRv4, the v2 ratchet of §5, the v3 handshake of §4.3), so its ClientProfile
-is **240 bytes** and a DAKE1 is 1865 bytes (§4.1). A profile listing `0x04`
-alone (`V = 1`, 238 bytes) is historical: it was the typical case before
-`0x50` and `0x52` existed, and a peer whose profile lacks either is refused
-(§4.3, "a clean break").
+This release lists four versions (`V = 4`: the bytes `0x04`, `0x50`, `0x52`,
+`0x53`: OTRv4, the v2 ratchet of §5, the v3 handshake of §4.3, and the DAKE2
+MAC over DAKE1 of §4.2.1), so its ClientProfile is **241 bytes** and a DAKE1
+is 1866 bytes (§4.1). Before the K1 fix (2026-12-30) profiles listed three
+(`0x04`, `0x50`, `0x52`; 240 bytes). A profile listing `0x04` alone (`V = 1`,
+238 bytes) is historical: it was the typical case before `0x50` and `0x52`
+existed. A peer whose profile lacks any of `0x50`, `0x52` or `0x53` is
+refused (§4.3, "a clean break").
 
 The Ed448 identity public key is located at offset `2 + V`. Implementations MUST
 parse `num_versions` to locate it; the offset is not fixed.
@@ -315,8 +317,8 @@ Offset    Size      Field
 Where `P = 237 + V` is the ClientProfile size. Nothing follows the profile: a
 DAKE1 is exactly `1 + 56 + 1568 + P` bytes, and a receiver MUST refuse any
 other length. (v2 followed the profile with a flag byte and an ML-DSA-87
-public key; such a DAKE1 is refused by its length.) With the three-version
-profile of this release (`V = 3`), a DAKE1 is `1 + 56 + 1568 + 240 = 1865`
+public key; such a DAKE1 is refused by its length.) With the four-version
+profile of this release (`V = 4`), a DAKE1 is `1 + 56 + 1568 + 241 = 1866`
 bytes.
 
 ### 4.2 DAKE2 (Auth-R Message)
@@ -339,19 +341,28 @@ them (v2 put an ML-DSA-87 key and signature there).
 
 #### 4.2.1 DAKE2 MAC
 
-The MAC is computed over the **entire wire body** preceding the MAC field:
+The MAC covers the **DAKE1 being answered**, whole, followed by the **entire
+DAKE2 wire body** preceding the MAC field (since the K1 fix, 2026-12-30;
+profile capability `0x53`):
 
 ```
 wire_body = message_type || responder_X448_pub || ct || ClientProfile
 mac_key   = KDF_1(0x15, mixed_secret, 64)       // DAKE_MAC_KEY
-MAC       = HMAC-SHA3-512(mac_key, wire_body)
+MAC       = HMAC-SHA3-512(mac_key, DAKE1 || wire_body)
 ```
 
-The receiver MUST compute the MAC over `data[0..offset_of_mac]` and compare
-using a constant-time equality function. A MAC mismatch MUST abort the
-handshake. `mixed_secret` includes `dh3`, which needs the private half of the
-prekey in the responder's signed profile (§4.4): a valid MAC is what
-authenticates the responder.
+`DAKE1` is the message as the responder received it and as the initiator
+sent it: each side uses its own copy, so the two agree only if the DAKE1 was
+not changed in transit. A DAKE1's length follows from its own `num_versions`
+(§3, §4.1), so `DAKE1 || wire_body` splits only one way. The receiver MUST
+compute the MAC over its DAKE1 and `data[0..offset_of_mac]` and compare using
+a constant-time equality function. A MAC mismatch MUST abort the handshake.
+`mixed_secret` includes `dh3`, which needs the private half of the prekey in
+the responder's signed profile (§4.4): a valid MAC is what authenticates the
+responder, and covering DAKE1 binds that to the initiator's profile the
+responder saw (K1, §4.3). Before the fix the MAC covered `wire_body` alone;
+the two never agree, so a build before it and a build after it never complete
+a handshake.
 
 ### 4.3 DAKE3 (Auth-I Message)
 
@@ -401,33 +412,36 @@ ClientProfiles list `DENIABLE_VERSION` (`0x52`):
    apps, if the open session is the one whose key changed, its key is pinned in
    place of the old one instead.
 
-**Open: the responder can be wrong about who the initiator is (K1, found
-2026-12-03).** The DAKE2 MAC covers DAKE2 alone. An attacker who can rewrite
-the messages between two parties, and has an identity of its own, signs a
-profile naming its own identity and the initiator's *public* prekey, puts it
-in place of the initiator's in DAKE1, and answers DAKE2 with a DAKE3 it signs
-itself. No key material changes (`dh2` uses the same prekey), so the
-initiator's MAC check passes. The initiator then holds a session with the
-responder; the responder holds one with the attacker; both hold the same
-keys. The attacker reads nothing, but the responder credits the initiator's
-messages to the attacker, and what the responder says to the attacker the
-initiator reads. SMP and calls between the two fail, because each side binds
-the identities it sees. OTRv4's Auth-R signature covers both profiles, which
-is what this MAC lacks. A fix (the MAC over `DAKE1 || DAKE2` body) changes
-the wire and waits for the owner: docs/SECURITY_ISSUES.md K1, asserted by
-`dake::deniable_handshake_tests::residual_k1_a_swapped_initiator_identity_is_not_seen_by_the_initiator`.
+**Resolved: the responder could be wrong about who the initiator is (K1,
+found 2026-12-03, fixed 2026-12-30).** While the DAKE2 MAC covered DAKE2
+alone, an attacker who could rewrite the messages between two parties, and
+had an identity of its own, signed a profile naming its own identity and the
+initiator's *public* prekey, put it in place of the initiator's in DAKE1, and
+answered DAKE2 with a DAKE3 it signed itself. No key material changed (`dh2`
+uses the same prekey), so the initiator's MAC check passed: the initiator
+held a session with the responder, the responder one with the attacker, both
+under the same keys, and the responder credited the initiator's messages to
+the attacker. OTRv4's Auth-R signature covers both profiles, which that MAC
+lacked. The MAC now covers the DAKE1 answered (§4.2.1): a responder shown a
+swapped DAKE1 MACs that one, and the initiator, MACing the DAKE1 it sent,
+refuses the DAKE2 before anything is established. Regression gates:
+`dake::deniable_handshake_tests::k1_a_dake1_swapped_in_transit_is_refused_by_the_initiator`
+and `tests/test_k1_dake2_mac_binds_dake1.py` (docs/SECURITY_ISSUES.md K1).
 
 **Reflection.** A receiver MUST refuse a DAKE1 or DAKE2 whose profile carries
 its own identity key, and a DAKE3 MUST NOT verify under a ring of one key
 repeated (rc.215).
 
 **Policy: a clean break.** An implementation refuses a peer whose profile lacks
-`0x50` (the v2 ratchet, §5) or `0x52` (`old_protocol`): the responder before
-answering DAKE1, the initiator before sending DAKE3. A v2 build (`0x50`,
-`0x51`) is refused; there is no fallback to the signed handshake or to the v1
-ratchet. A v2 DAKE1 or DAKE2 is already refused by its length (§4.1, §4.2);
-an implementation MAY then read the unauthenticated version list to tell the
-user why, but MUST NOT decide anything on it. The negotiation byte sits in the
+`0x50` (the v2 ratchet, §5), `0x52` or `0x53` (`old_protocol`): the responder
+before answering DAKE1, the initiator before sending DAKE3. A v2 build
+(`0x50`, `0x51`) is refused, and so is a v3 build from before the K1 fix
+(`0x50`, `0x52` without `0x53`); there is no fallback to the signed
+handshake, to the v1 ratchet or to the MAC over DAKE2 alone. A v2 DAKE1 or
+DAKE2 is already refused by its length (§4.1, §4.2), and a DAKE2 from a v3
+build before the fix by its MAC (§4.2.1); an implementation MAY then read the
+unauthenticated version list to tell the user why, but MUST NOT decide
+anything on it. The negotiation byte sits in the
 signed profile and cannot be removed by an attacker who cannot forge Ed448.
 
 ### 4.4 Session Key Derivation

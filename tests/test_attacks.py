@@ -1048,12 +1048,13 @@ class TestUnknownKeyShare:
     _do_dake_handshake().
 
     Until 2026-12-03 this said these tests showed that transcript binding
-    prevents unknown-key-share attacks. They do not test one, and the
-    handshake does not prevent one against the responder: an attacker who
-    swaps in a profile naming itself and the initiator's public prekey
-    leaves both sides with the same keys and the same session id, the
-    responder believing it talks to the attacker (docs/SECURITY_ISSUES.md
-    K1; asserted by dake::deniable_handshake_tests::residual_k1_...).
+    prevents unknown-key-share attacks. They do not test one. The one the
+    handshake had against the responder -- an attacker swapping in a profile
+    naming itself around the initiator's public prekey, leaving both sides
+    the same keys, the responder believing it talked to the attacker -- is
+    docs/SECURITY_ISSUES.md K1, fixed 2026-12-30 (the DAKE2 MAC covers
+    DAKE1) and tested in tests/test_k1_dake2_mac_binds_dake1.py and
+    dake::deniable_handshake_tests::k1_a_dake1_swapped_in_transit_is_refused_by_the_initiator.
     """
 
     def test_uks_different_identities_produce_different_session_ids(self):

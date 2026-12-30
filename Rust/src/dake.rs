@@ -31,7 +31,8 @@ const MLKEM_CT_SIZE:  usize = 1568;
 ///
 /// DAKE1-3 hold no ML-DSA key or signature. The initiator authenticates with
 /// the Ed448 ring signature in DAKE3 and the responder implicitly, through
-/// its prekey (signed into its profile) in the DAKE2 MAC: either party could
+/// its prekey (signed into its profile) in the DAKE2 MAC, which since
+/// BOUND_MAC_VERSION also covers the DAKE1 it answers: either party could
 /// have produced the whole transcript, so it proves to nobody else that the
 /// two talked. ML-KEM-1024 stays in the key derivation, so what was said
 /// stays post-quantum confidential; authentication is classical, as in
@@ -39,6 +40,18 @@ const MLKEM_CT_SIZE:  usize = 1568;
 /// is refused: its peers by the version policy (client/otrv4+.py,
 /// `_refuse_old_protocol`), its messages by the exact lengths below.
 pub const DENIABLE_VERSION: u8 = 0x52;
+
+/// Capability byte in the signed ClientProfile version list: "my DAKE2 MAC
+/// covers the DAKE1 it answers" (K1, fixed 2026-12-30; maths review of
+/// 2026-12-03). Listed beside DENIABLE_VERSION, not in place of it: the
+/// handshake is still v3's, only the MAC's input grew.
+///
+/// The MAC itself is what refuses a responder that was shown another DAKE1
+/// (`dake2_mac`); the byte only lets a build name the reason when its peer
+/// predates the fix (`old_protocol`: client/otrv4+.py, `_refuse_old_protocol`
+/// and `_note_old_protocol_shape`). There is no fallback: a build with it
+/// and one without never compute the same MAC, so they never talk.
+pub const BOUND_MAC_VERSION: u8 = 0x53;
 const MAC_SIZE:       usize = 64;
 
 const RING_SIGMA_SIZE: usize = 228;
@@ -471,7 +484,8 @@ impl DakeState {
 
     // ── DAKE2 ────────────────────────────────────────────────
     /// DAKE2: the responder's ephemeral key, the ML-KEM ciphertext and its
-    /// profile, under a MAC keyed from the shared secrets. No signature: the
+    /// profile, under a MAC keyed from the shared secrets that covers the
+    /// DAKE1 being answered as well (`dake2_mac`). No signature: the
     /// responder is authenticated by its prekey, which only it can use.
     pub fn generate_dake2(
         &mut self, client_profile: &[u8], our_prekey_priv: Option<&[u8]>,
@@ -524,7 +538,9 @@ impl DakeState {
         // client_profile), excluding MSG_DAKE2.  The
         // parser MACs over data[..off] which IS the full wire body.  These
         // disagreed and caused MAC verification to fail.
-        let mac = kdf::hmac_sha3_512(&mac_key, &wire_body);
+        // K1 (2026-12-30): and over the DAKE1 answered, before that body.
+        // The transcript holds exactly that DAKE1 here (process_dake1).
+        let mac = Self::dake2_mac(&mac_key, &self.transcript, &wire_body)?;
 
         // Assemble final message = wire_body || MAC
         let mut msg = wire_body;
@@ -624,7 +640,10 @@ impl DakeState {
         // every early `?` return below.
         drop((dh1, dh2, dh3, mlkem_ss));
 
-        let expected_mac = kdf::hmac_sha3_512(&mac_key, message_body);
+        // K1: over the DAKE1 this side sent (the whole transcript so far,
+        // from generate_dake1), then the DAKE2 body. A responder that was
+        // shown another DAKE1 MACed that one, and is refused here.
+        let expected_mac = Self::dake2_mac(&mac_key, &self.transcript, message_body)?;
 
         if !crate::secure_mem::ct_eq(mac_received, &expected_mac) {
             return Err(OtrError::AeadDecrypt);
@@ -644,6 +663,30 @@ impl DakeState {
         let session_keys = Self::derive_session_keys(&mixed_secret, &brace_key, &ssid)?;
         self.phase = DakePhase::ReceivedDake2;
         Ok(session_keys)
+    }
+
+    /// The DAKE2 MAC (K1, fixed 2026-12-30): HMAC-SHA3-512 under the DAKE
+    /// MAC key over the DAKE1 this handshake answers, then DAKE2 up to the
+    /// MAC (SPEC §4.2.1).
+    ///
+    /// Both sides hold that DAKE1 as their whole transcript when the MAC is
+    /// made or checked: the responder the one it received, the initiator the
+    /// one it sent. Over DAKE2 alone, a responder shown a DAKE1 whose
+    /// profile was swapped in transit (an attacker's own identity, signed by
+    /// it, around the initiator's public prekey) derived the same keys and
+    /// so the same MAC, and the initiator accepted it while the responder
+    /// credited the session to the attacker. Now the two DAKE1s differ, so
+    /// the MACs do. DAKE1's length follows from its own version count, so
+    /// `dake1 || body` splits only one way. A transcript that does not start
+    /// with a DAKE1 is refused rather than MACed.
+    fn dake2_mac(mac_key: &[u8], dake1: &[u8], dake2_body: &[u8]) -> Result<[u8; MAC_SIZE]> {
+        if dake1.first() != Some(&MSG_DAKE1) {
+            return Err(OtrError::Dake("no DAKE1 to bind into the DAKE2 MAC"));
+        }
+        let mut covered = Vec::with_capacity(dake1.len() + dake2_body.len());
+        covered.extend_from_slice(dake1);
+        covered.extend_from_slice(dake2_body);
+        Ok(kdf::hmac_sha3_512(mac_key, &covered))
     }
 
     // ── DAKE3 & helpers (unchanged) ───────────────────────────
@@ -1639,7 +1682,7 @@ mod deniable_handshake_tests {
         let sk = SigningKey::try_from(&seed[..]).expect("seed");
         let id: [u8; 57] = sk.verifying_key().to_bytes();
         let (pre_priv, pre_pub) = DakeState::generate_x448_ephemeral().expect("prekey");
-        let versions = [4u8, 0x50, DENIABLE_VERSION];
+        let versions = [4u8, 0x50, DENIABLE_VERSION, BOUND_MAC_VERSION];
         let mut body = vec![4u8, versions.len() as u8];
         body.extend_from_slice(&versions);
         body.extend_from_slice(&id);
@@ -1753,13 +1796,13 @@ mod deniable_handshake_tests {
     // turn; these are the ones no test noticed missing. Each test below fails
     // if its check is removed.
 
-    /// Where the prekey sits in a profile from `party` (three versions).
-    const PREKEY_AT: usize = 2 + 3 + ED448_PUB_SIZE;
+    /// Where the prekey sits in a profile from `party` (four versions).
+    const PREKEY_AT: usize = 2 + 4 + ED448_PUB_SIZE;
 
     /// A profile signed by `signer` that names `id` and `prekey`.
     fn profile_naming(id: &[u8; 57], prekey: &[u8], signer: u8) -> Vec<u8> {
         let sk = SigningKey::try_from(&[signer; 57][..]).expect("seed");
-        let versions = [4u8, 0x50, DENIABLE_VERSION];
+        let versions = [4u8, 0x50, DENIABLE_VERSION, BOUND_MAC_VERSION];
         let mut body = vec![4u8, versions.len() as u8];
         body.extend_from_slice(&versions);
         body.extend_from_slice(id);
@@ -1813,22 +1856,20 @@ mod deniable_handshake_tests {
         assert!(i.s.phase == DakePhase::SentDake1 && i.s.peer_profile_bytes.is_none());
     }
 
-    /// OPEN, asserted residual (docs/SECURITY_ISSUES.md K1; maths review of
-    /// 2026-12-03): an unknown key share against the responder. Mallory
-    /// signs a profile of her own that carries the initiator's PUBLIC prekey,
-    /// swaps it into the initiator's DAKE1, and answers the responder's
-    /// DAKE2 with a DAKE3 she signs herself. The key material is untouched
-    /// (dh2 uses the same prekey), so the initiator's MAC check passes: the
-    /// initiator holds a session with the responder, the responder one with
-    /// Mallory, and both hold the same keys. Mallory can read nothing; the
-    /// responder credits the initiator's messages to her, and what it sends
-    /// her the initiator reads. The audit of 2026-11-29 tried the profile
-    /// swap with Mallory's own prekey, which the MAC does catch, and wrote
-    /// "Held". The DAKE2 MAC covers DAKE2 alone; OTRv4's Auth-R signature
-    /// covers both profiles. This test fails once the MAC covers DAKE1 too
-    /// (a wire change, waiting for the owner): update K1 and SPEC §4.3 then.
+    /// K1 (maths review of 2026-12-03; fixed 2026-12-30): an unknown key
+    /// share against the responder. Mallory signs a profile of her own that
+    /// carries the initiator's PUBLIC prekey and swaps it into the
+    /// initiator's DAKE1. The key material is untouched (dh2 uses the same
+    /// prekey), so while the DAKE2 MAC covered DAKE2 alone the initiator's
+    /// check passed: the initiator held a session with the responder, the
+    /// responder (after a DAKE3 Mallory signed herself) one with Mallory,
+    /// under the same keys, and the responder credited the initiator's
+    /// messages to her. The MAC now covers the DAKE1 the responder answered,
+    /// which is not the one the initiator sent: refused, nothing kept, and no
+    /// DAKE3 for Mallory to replace. This test asserted the attack until the
+    /// fix (`residual_k1_...`); it is the fix's regression gate.
     #[test]
-    fn residual_k1_a_swapped_initiator_identity_is_not_seen_by_the_initiator() {
+    fn k1_a_dake1_swapped_in_transit_is_refused_by_the_initiator() {
         let (mut i, mut r, mallory) = (party(0x41, 1), party(0x52, 2), party(0x4d, 3));
         let d1 = i.s.generate_dake1(&i.profile.clone()).expect("dake1");
         let at = 1 + X448_PUB_SIZE + MLKEM_EK_SIZE;
@@ -1838,18 +1879,61 @@ mod deniable_handshake_tests {
         assert_eq!(swapped.len(), d1.len());
 
         r.s.process_dake1(&swapped).expect("a profile Mallory signed is a valid profile");
-        let (d2, kr) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
-        let ki = i.s.process_dake2(&d2, None).expect("the MAC verifies: the keys are the same");
-        let _dropped = i.s.generate_dake3().expect("the initiator's DAKE3, which Mallory drops");
-        let msg = kdf::kdf_1(usage::AUTH_I_MSG, &[swapped, d2].concat(), 64);
-        let sigma = crate::ring_sig::ring_sign_bytes(
-            &[0x4d; 57], &mallory.s.our_identity_pub, &r.s.our_identity_pub, &msg).expect("sign");
-        r.s.process_dake3(&[&[MSG_DAKE3][..], &sigma[..]].concat()).expect("Mallory's DAKE3");
+        assert!(r.s.peer_identity_pub == mallory.s.our_identity_pub);
+        let (d2, _) = r.s.generate_dake2(&r.profile.clone(), None).expect("dake2");
+        assert!(matches!(i.s.process_dake2(&d2, None), Err(OtrError::AeadDecrypt)),
+                "the responder answered a DAKE1 the initiator did not send");
+        assert!(i.s.phase == DakePhase::SentDake1, "nothing established");
+        assert!(i.s.peer_profile_bytes.is_none(), "nothing kept from it");
+        assert_eq!(i.s.transcript, d1, "the transcript is still the DAKE1 sent");
+        assert!(i.s.generate_dake3().is_err(), "no DAKE3 for Mallory to replace");
+    }
 
-        assert!(i.s.phase == DakePhase::Established && r.s.phase == DakePhase::Established);
-        assert!(i.s.peer_identity_pub == r.s.our_identity_pub, "the initiator sees the responder");
-        assert!(r.s.peer_identity_pub == mallory.s.our_identity_pub, "the responder sees Mallory");
-        assert_eq!(ki.root_key.expose(), kr.root_key.expose(), "yet the keys are the initiator's");
+    /// The DAKE2 MAC key as the initiator derives it (SPEC §4.4), recomputed
+    /// from its state and the DAKE2: a test oracle, kept apart from
+    /// `process_dake2` so the MAC's input can be checked from outside it.
+    fn initiator_mac_key(i: &DakeState, d2: &[u8]) -> Vec<u8> {
+        let eph: [u8; X448_PUB_SIZE] = d2[1..1 + X448_PUB_SIZE].try_into().expect("eph");
+        let ct = &d2[1 + X448_PUB_SIZE..1 + X448_PUB_SIZE + MLKEM_CT_SIZE];
+        let profile = &d2[1 + X448_PUB_SIZE + MLKEM_CT_SIZE..d2.len() - MAC_SIZE];
+        let prekey = DakeState::prekey_from_profile(profile);
+        let dh1 = DakeState::x448_dh(i.our_eph_x448_priv.expose(), &eph).expect("dh1");
+        let dh2 = DakeState::x448_dh(i.our_prekey_priv.expose(), &eph).expect("dh2");
+        let dh3 = DakeState::x448_dh(i.our_eph_x448_priv.expose(), &prekey).expect("dh3");
+        let ss = DakeState::mlkem_decapsulate(i.our_mlkem_sk.expose(), ct).expect("decaps");
+        let mixed = kdf::kdf_1(usage::SHARED_SECRET,
+                               &[&dh1[..], &dh2[..], &dh3[..], &ss[..]].concat(), 64);
+        kdf::kdf_1(usage::DAKE_MAC_KEY, &mixed, 64)
+    }
+
+    /// K1: the DAKE2 MAC is HMAC-SHA3-512 over DAKE1 || DAKE2 up to the MAC
+    /// (SPEC §4.2.1), recomputed by the oracle above. What a build before
+    /// the fix sends, the same DAKE2 under a MAC over DAKE2 alone, is
+    /// refused and nothing of it kept; the genuine one then goes through.
+    #[test]
+    fn the_dake2_mac_covers_the_dake1_it_answers() {
+        let (mut i, _r, d1, d2) = to_dake2();
+        let (body, mac) = d2.split_at(d2.len() - MAC_SIZE);
+        let key = initiator_mac_key(&i.s, &d2);
+        assert_eq!(mac, &kdf::hmac_sha3_512(&key, &[&d1[..], body].concat())[..]);
+        assert_ne!(mac, &kdf::hmac_sha3_512(&key, body)[..]);
+
+        let before_the_fix = [body, &kdf::hmac_sha3_512(&key, body)[..]].concat();
+        assert!(matches!(i.s.process_dake2(&before_the_fix, None), Err(OtrError::AeadDecrypt)));
+        assert!(i.s.phase == DakePhase::SentDake1 && i.s.peer_profile_bytes.is_none());
+        i.s.process_dake2(&d2, None).expect("the genuine DAKE2");
+    }
+
+    /// The MAC is made and checked only over a transcript that starts with
+    /// a DAKE1; anything else is refused, never MACed.
+    #[test]
+    fn the_dake2_mac_needs_a_dake1() {
+        let key = [7u8; 64];
+        for not_a_dake1 in [&[][..], &[MSG_DAKE2, 1, 2][..], &[0x00][..]] {
+            assert!(matches!(DakeState::dake2_mac(&key, not_a_dake1, b"body"),
+                             Err(OtrError::Dake(_))), "{not_a_dake1:?}");
+        }
+        assert!(DakeState::dake2_mac(&key, &[MSG_DAKE1, 1], b"body").is_ok());
     }
 
     /// Each message carries its own type byte, and only that one.

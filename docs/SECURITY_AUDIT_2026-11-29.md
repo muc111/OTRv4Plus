@@ -187,7 +187,8 @@ This pass asks of the new handshake what an attacker would.
   identity and the initiator's public prekey changes no key material, so
   the MAC check passes, and it answers with a DAKE3 of its own: the
   responder then holds the initiator's session under the attacker's
-  identity. Open as docs/SECURITY_ISSUES.md K1, with an asserted test.
+  identity. Open as docs/SECURITY_ISSUES.md K1, with an asserted test;
+  fixed 2026-12-30 (the DAKE2 MAC covers DAKE1).
 - **Replay.** Every message is bound to the other side's fresh ephemeral
   X448 and ML-KEM keys. A DAKE3 from another handshake is refused
   (`tests/test_dake3_rust_authority.py`). Held.

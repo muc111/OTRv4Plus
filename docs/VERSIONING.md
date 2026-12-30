@@ -80,7 +80,10 @@ That policy predates this document, and since Android rc.159 it is enforced.
 Since rc.214 (client 10.32.0, protocol v3) a peer whose signed profile does
 not list both `PQ_RATCHET_VERSION` and `DENIABLE_VERSION` is refused
 (`old_protocol`), with no fallback: every earlier build, v2 included, is
-refused.
+refused. Since rc.235 (client 10.34.0, core 0.17.0) it must list
+`BOUND_MAC_VERSION` too: the DAKE2 MAC covers DAKE1 (K1), and builds on
+either side of that change cannot complete a handshake with each other, so
+every device updates together.
 `OTRConfig.require_current_protocol = False` restores the negotiation below, for interop
 tests only. With it off: a peer
 that lists `PQ_RATCHET_VERSION` in its signed profile runs the v2 ratchet
@@ -103,6 +106,7 @@ mark a release**:
 | `OTRConstants.PROTOCOL_VERSION` | `4` | ClientProfile / DAKE format |
 | `OTRConstants.PQ_RATCHET_VERSION` | `0x50` | capability in the profile's version list: "runs the v2 ratchet" (SPEC §5.1) |
 | `OTRConstants.DENIABLE_VERSION` | `0x52` | capability in the profile's version list: "the handshake carries no long-term signature" (protocol v3, SPEC §4.3). Replaced `PQ_AUTH_VERSION` `0x51` (v2: long-term ML-DSA-87 signatures both ways), which no build since rc.214 lists or accepts |
+| `OTRConstants.BOUND_MAC_VERSION` | `0x53` | capability in the profile's version list, beside `0x52`: "my DAKE2 MAC covers the DAKE1 it answers" (SPEC §4.2.1; docs/SECURITY_ISSUES.md K1, fixed 2026-12-30). A build without it MACs DAKE2 alone, never agrees on a MAC with one that has it, and is refused |
 | `OTRv4DataMessage.PROTOCOL_VERSION` | `0x0005` | data-message format (incremented by the MKmac fix) |
 | `VOICE_PROTOCOL_VERSION` | `4` | voice frame header |
 | SMP wire byte | `0x01` / `0x02` / `0x03` / `0x04` | classical / hybrid-PQ (SHAKE stretch) / hybrid-PQ (Argon2id stretch) / as `0x03` with the OTRv4 proofs for Pa, Qa (SMP3) and two-base proofs for Ra, Rb (rc.216; the only version a build speaks, because `0x03`'s SMP3 could be forged by a peer without the secret) |

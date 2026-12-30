@@ -56,14 +56,15 @@ def test_the_profile_lists_v3_and_not_v2_authentication():
     assert otr.OTRConstants.DENIABLE_VERSION == 0x52
     assert p.versions == [otr.OTRConstants.PROTOCOL_VERSION,
                           otr.OTRConstants.PQ_RATCHET_VERSION,
-                          otr.OTRConstants.DENIABLE_VERSION]
+                          otr.OTRConstants.DENIABLE_VERSION,
+                          otr.OTRConstants.BOUND_MAC_VERSION]   # K1, 2026-12-30
     assert 0x51 not in p.versions
     assert not hasattr(otr.OTRConstants, "PQ_AUTH_VERSION")
     assert not hasattr(p, "mldsa_identity")
 
 
-@pytest.mark.parametrize("old", [[4], [4, 0x50], [4, 0x50, 0x51]],
-                         ids=["v1", "rc158", "v2"])
+@pytest.mark.parametrize("old", [[4], [4, 0x50], [4, 0x50, 0x51], [4, 0x50, 0x52]],
+                         ids=["v1", "rc158", "v2", "v3-before-K1"])
 @pytest.mark.parametrize("who", ["initiator", "responder"])
 def test_a_peer_on_an_earlier_protocol_is_refused(old, who):
     a, b = E._manager(), E._manager()

@@ -14,7 +14,8 @@ its own X448, Ed448 (the `cryptography` package) and ring signature
 
   * DAKE1 and the ClientProfile (§3, §4.1), signed here;
   * the responder's DAKE2 parsed, the key agreement (§4.4), its ssid and its
-    MAC (§4.2.1) recomputed;
+    MAC (§4.2.1) recomputed: over DAKE1 || DAKE2 since the K1 fix
+    (2026-12-30), and not over DAKE2 alone as before it;
   * DAKE3, the ring signature over KDF_1(0x05, DAKE1 || DAKE2) (§4.5), which
     the responder must accept;
   * the session keys (§4.4) and the first message each way under them
@@ -41,7 +42,7 @@ serialization = pytest.importorskip("cryptography.hazmat.primitives.serializatio
 import test_ring_sig_from_spec as ring  # noqa: E402
 
 RAW = serialization.Encoding.Raw, serialization.PublicFormat.Raw
-VERSIONS = bytes([0x04, 0x50, 0x52])
+VERSIONS = bytes([0x04, 0x50, 0x52, 0x53])   # §3: v1, v2 ratchet, v3, K1's MAC
 AD = b"OTRv4-DATA"                       # §5.4, the fixed `ad`
 
 
@@ -70,7 +71,7 @@ class Party:
         body = (bytes([0x04, len(VERSIONS)]) + VERSIONS + self.identity
                 + x448_pub(self.prekey) + struct.pack(">Q", int(time.time()) + 3600))
         self.profile = body + sk.sign(body)
-        assert len(self.profile) == 240
+        assert len(self.profile) == 241
 
 
 def handshake():
@@ -82,16 +83,16 @@ def handshake():
     eph = x448.X448PrivateKey.generate()
     ek, dk = core.mlkem1024_keygen()
     dake1 = b"\x35" + x448_pub(eph) + bytes(ek) + me.profile          # §4.1
-    assert len(dake1) == 1865
+    assert len(dake1) == 1866
     assert responder.process_dake1(dake1).success
 
     out = responder.generate_dake2_output()
     dake2 = bytes(out.dake2_bytes)                                     # §4.2
-    assert dake2[0] == 0x36 and len(dake2) == 1 + 56 + 1568 + 240 + 64
+    assert dake2[0] == 0x36 and len(dake2) == 1 + 56 + 1568 + 241 + 64
     r_eph, ct = dake2[1:57], dake2[57:1625]
-    r_profile, mac = dake2[1625:1865], dake2[1865:]
+    r_profile, mac = dake2[1625:1866], dake2[1866:]
     assert r_profile == peer.profile
-    r_prekey = r_profile[2 + 3 + 57:2 + 3 + 57 + 56]
+    r_prekey = r_profile[2 + 4 + 57:2 + 4 + 57 + 56]
 
     # §4.4, the initiator's three agreements
     R_eph, R_pre = (x448.X448PublicKey.from_public_bytes(k) for k in (r_eph, r_prekey))
@@ -102,7 +103,11 @@ def handshake():
     mixed = kdf1(0x03, dh1 + dh2 + dh3 + mlkem_ss, 64)
     assert kdf1(0x01, mixed, 8) == bytes(out.ssid), "ssid (§4.4)"
     mac_key = kdf1(0x15, mixed, 64)                                    # §4.2.1
-    assert hmac.compare_digest(hmac.new(mac_key, dake2[:-64], hashlib.sha3_512).digest(), mac)
+    # §4.2.1 (K1): the MAC covers the DAKE1 answered, then DAKE2 up to it.
+    assert hmac.compare_digest(
+        hmac.new(mac_key, dake1 + dake2[:-64], hashlib.sha3_512).digest(), mac)
+    assert not hmac.compare_digest(
+        hmac.new(mac_key, dake2[:-64], hashlib.sha3_512).digest(), mac), "DAKE2 alone"
 
     # §4.5: DAKE3, ring (A1, A2) = (initiator, responder)
     m = kdf1(0x05, dake1 + dake2, 64)

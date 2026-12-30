@@ -62,7 +62,8 @@ def test_this_build_advertises_v2_in_its_signed_profile():
     p = otr.ClientProfile()
     assert p.versions == [otr.OTRConstants.PROTOCOL_VERSION,
                           otr.OTRConstants.PQ_RATCHET_VERSION,
-                          otr.OTRConstants.DENIABLE_VERSION]
+                          otr.OTRConstants.DENIABLE_VERSION,
+                          otr.OTRConstants.BOUND_MAC_VERSION]   # K1, 2026-12-30
     back = otr.ClientProfile.decode(p.encode())
     assert otr.OTRConstants.PQ_RATCHET_VERSION in back.versions
 
