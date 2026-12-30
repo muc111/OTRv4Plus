@@ -15,6 +15,57 @@ from .trace import TRACE as _TRACE
 from .voice import CallBridge, CallOutcome
 
 
+class _Nowhere:
+    """A stdout that keeps nothing: what `_quiet_stdout` puts in place."""
+
+    encoding = "utf-8"
+
+    def write(self, text) -> int:
+        return len(text)
+
+    def flush(self) -> None:
+        pass
+
+    def isatty(self) -> bool:
+        return False
+
+
+#: The stdout `_quiet_stdout` replaced, so a debug toggle can put it back.
+_ORIGINAL_STDOUT = None
+
+
+def _quiet_stdout(on: bool) -> bool:
+    """A release build on a phone: what the engine prints goes nowhere
+    (2026-12-30, docs/SECURITY_ISSUES.md I3).
+
+    Chaquopy sends Python's stdout to logcat, which `adb logcat` reads and so
+    does any app holding READ_LOGS. The engine's terminal-client lines can name
+    peers and carry key fingerprints: the voice engine's call lines do
+    ("[voice-bind] ... x448=... mlkem=...", the peer in its debug lines), and
+    `voice.traced_call_print` forwarded each to logcat after taking its code
+    for the trace. What a report needs stays, as codes, in the diagnostic
+    trace. stderr is left as it is: a crash's traceback is how a failure is
+    found. A debug build ([on]) keeps stdout. Only on the phone: on the
+    desktop, stdout is the engine host's channel to the app, and Termux's
+    terminal clients print to their user.
+    """
+    import os
+    import sys
+    from . import android_audio
+    global _ORIGINAL_STDOUT
+    if (not hasattr(sys, "getandroidapilevel") or android_audio.is_desktop()
+            or "TERMUX_VERSION" in os.environ):
+        return False
+    if on:
+        if isinstance(sys.stdout, _Nowhere) and _ORIGINAL_STDOUT is not None:
+            sys.stdout = _ORIGINAL_STDOUT
+        return False
+    if not isinstance(sys.stdout, _Nowhere):
+        _ORIGINAL_STDOUT = sys.stdout
+        sys.stdout = _Nowhere()
+    return True
+
+
 class CallsMixin:
     """Voice calls. Mixed into OtrApp."""
 
@@ -236,7 +287,8 @@ class CallsMixin:
         bad call's capture/playout rates, codec rate and echo-route -- the
         facts a "high pitch / echo" report turns on -- reach both logcat and
         the shareable diagnostic report (android_bridge.voice.DETAIL_CODES).
-        Release builds pass False and nothing changes.
+        Release builds pass False: the verbose log stays off, and on the phone
+        what Python prints no longer reaches logcat (`_quiet_stdout`, I3).
 
         Deliberately does NOT import `otrv4plus_voice`: that would drag the
         terminal client in at start-up, which the lazy-import design exists to
@@ -257,7 +309,8 @@ class CallsMixin:
                 module.set_voice_verbose(on)
             except Exception:
                 pass
-        _TRACE.record("diag", "debug_logging", "info", on=on)
+        quiet = _quiet_stdout(on)
+        _TRACE.record("diag", "debug_logging", "info", on=on, stdout_quiet=quiet)
         return True
 
     def set_voice_mask(self, on: bool) -> Dict[str, Any]:

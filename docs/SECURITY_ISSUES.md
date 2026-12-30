@@ -2332,3 +2332,46 @@ run locally against the new code, compiled with Kotlin 2.0.21.
   read or delete anything.
 - The ownership check compares the directory's owner with `user.name`, which
   the JVM takes from the account running it.
+
+## I3 — In the released APK, call lines naming peers and key fingerprints went to logcat
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 9). Not yet
+tested on devices.**
+
+### What was wrong
+
+Chaquopy sends Python's stdout to logcat, which `adb logcat` reads and so
+does any app holding READ_LOGS (system and privileged apps, and anything a
+user grants it to over adb). The Android bridge never prints, but the
+engine's terminal-client modules that the APK carries do, and the voice
+engine reports a call's progress only by printing: `[voice-bind] role=...
+x448=... mlkem=...` (12 hex digits of SHA-256 over each half of the call's
+key agreement, the transcript and the call id), and in its debug lines the
+peer's address. `android_bridge.voice.traced_call_print` took each line's
+code for the diagnostic trace and then forwarded the line itself to logcat,
+in release builds too.
+
+### The fix
+
+`OtrApp.set_debug_logging`, which the app calls once at start with
+`BuildConfig.DEBUG`, now also sets stdout: in a release build on the phone it
+keeps nothing (`android_bridge.app_calls._quiet_stdout`). The trace keeps
+what a report needs, as codes, as before. stderr is left alone, so a crash's
+traceback still shows. A debug build keeps stdout, and with it logcat, for
+diagnosis. Nothing changes off the phone: the desktop's stdout is the engine
+host's channel to the app, and Termux's terminal clients print to their user.
+
+### Regression gate
+
+`tests/test_android_stdout_quiet.py`, with the phone simulated
+(`sys.getandroidapilevel`): a release build prints nothing; a debug build
+keeps stdout, and turning debug on again puts it back; the desktop, Termux
+and a machine that is not a phone keep theirs. Checked by mutation: without
+the call, two tests fail.
+
+### Residuals
+
+- stderr still reaches logcat: a traceback names code and exception
+  messages, which carry codes rather than addresses, but it is not scrubbed.
+- What Android itself logs (connection state, the bundled router's own
+  output, which the app keeps in its directory) is outside Python's stdout.

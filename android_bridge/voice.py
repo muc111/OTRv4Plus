@@ -837,7 +837,9 @@ def traced_call_print(original):
             # "other" is a [voice] line no stage names: it carries no code and
             # no detail, and with the debug build's verbose voice log on it was
             # a dozen bare "call other" rows per call in a shared report. The
-            # line itself still reaches logcat through `original`.
+            # line itself goes on through `original` to stdout: logcat in a
+            # debug build, nowhere in a release build on a phone, since it can
+            # name the peer (app_calls._quiet_stdout, SECURITY_ISSUES I3).
             if stage is not None and stage[0] != "other":
                 from .trace import TRACE
                 code, severity, reason = stage
