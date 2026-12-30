@@ -109,3 +109,32 @@ jobs:
           CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
           CARGO_TARGET_DIR: target-timing
         run: cargo test --release --locked --test timing_dudect -- --ignored --nocapture --test-threads=1 mod_exp decaps
+
+      # D1 (docs/SECURITY_ISSUES.md): the releases held back, ml-kem 0.3.8
+      # and the keccak 0.2.4 it brings, put through the same NIST vectors,
+      # PQClean differential tests and decapsulation timing, in a copy of
+      # the tree. The evidence D1 asks for before taking them builds up on
+      # both architectures, and nothing that ships changes: the copy is
+      # thrown away and the lockfiles here stay as they are. The exact
+      # releases reviewed, never whatever is newest. Reports without
+      # failing the job; its log says which releases ran.
+      - name: "Held releases (D1): the same checks on ml-kem 0.3.8 and keccak 0.2.4, nothing shipped"
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        env:
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+        run: |
+          rm -rf held && mkdir held
+          git -C "$GITHUB_WORKSPACE" archive HEAD Rust | tar -x -C held
+          cd held/Rust/audit
+          sed -i 's/version = "=0\.3\.7"/version = "=0.3.8"/' ../Cargo.toml ../mls/Cargo.toml
+          sed -i 's/^ml-kem = "=0\.3\.7"/ml-kem = "=0.3.8"/' Cargo.toml
+          cargo update -p ml-kem --precise 0.3.8
+          cargo update -p keccak --precise 0.2.4
+          grep -A1 '^name = "ml-kem"' Cargo.lock | grep -q '"0.3.8"'
+          grep -A1 '^name = "keccak"' Cargo.lock | grep -q '"0.2.4"'
+          echo "held releases under test: ml-kem 0.3.8, keccak 0.2.4"
+          cargo test --release --locked --test acvp_mlkem --test acvp_mldsa --test pq_differential
+          cargo test --release --locked --test timing_dudect -- --ignored --nocapture --test-threads=1 decaps
