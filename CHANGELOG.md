@@ -4,6 +4,36 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.243-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.242 (below) with two more hardenings. Client 10.34.3 and desktop 0.18.4
+(below); Rust core 0.17.0 as before, and nothing on the wire changes. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194.
+Maintenance round 12.
+
+- **One huge message can no longer get past the size limit** (docs/
+  SECURITY_ISSUES.md J9). The app refused a message over 64 thousand
+  characters, but checked each piece of a split one rather than the whole:
+  in pieces, a stranger could send megabytes, and one such message could
+  make a conversation too big to open again. Now a split message must be an
+  encrypted one, a received message over 256 thousand characters is not
+  kept (the conversation says so), and no single message larger than a
+  whole conversation may hold is stored. Also in the desktop and terminal
+  apps.
+- **Only somebody you actually added counts as a contact** for the limits
+  on unknown senders (J2): a roster entry with no subscription either way
+  no longer does.
+
+Device test note: a long message (several screens) still arrives, from a
+contact and to one. Otherwise as rc.242 and rc.241 say.
+
+## Desktop 0.18.4 — 2026-12-30 — pre-release
+
+With Android rc.243 and client 10.34.3 (above): the same message-size
+limits (J9) and contact rule (J2) in the engine host and the shared chat
+code. Still pre-release; the last full device checklist was run on rc.194.
+
 ## Android 0.7.0-experimental.rc.242-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.241 (below) with the last finding of the same audit, and two CI
