@@ -75,9 +75,19 @@ updates:
     # terms the upgrade accepts, and it would run in the job that signs the
     # APK. Refused (docs/SECURITY_ISSUES.md D4, decided 2026-12-29): stay on
     # the open-source 4, pinned to a commit.
+    #
+    # dtolnay/rust-toolchain is pinned to the commits of its `stable` and
+    # `nightly` branches, not to a version, and Dependabot cannot follow a
+    # branch: its #37 moved the nightly pin onto the stable branch's commit,
+    # which would have given the fuzz jobs the wrong compiler. Updated by
+    # hand from the run logs instead (docs/SECURITY_ISSUES.md C1).
+    #
+    # Dependabot reads this file from the default branch, main: these ignores
+    # take effect once dev is merged there.
     ignore:
       - dependency-name: "gradle/actions*"
         versions: [">= 5"]
+      - dependency-name: "dtolnay/rust-toolchain"
     groups:
       actions:
         patterns: ["*"]

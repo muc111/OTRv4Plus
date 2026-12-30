@@ -1743,7 +1743,14 @@ stays on the open-source `gradle/actions` 4 (4.4.3), pinned to its commit,
 and `.github/dependabot.yml` ignores its versions 5 and later, so the
 proposal does not come back. GitHub's own six actions are a separate matter:
 they may move to their new major versions, pinned to commits, once each
-change is checked in CI.
+change is checked in CI (done 2026-12-30, C1).
+
+Dependabot reads its configuration from the default branch, `main`, and the
+ignore is on `dev` only, so until the next merge to `main` it keeps proposing
+6.5.0 (#36, #37). Those pull requests are not merged. #37 also shows that it
+cannot follow `dtolnay/rust-toolchain`'s branch pins (it moved the nightly
+pin onto the stable branch's commit), so that action is ignored too and
+updated by hand from the run logs.
 
 ## D5 — openmls 0.10.0 not taken: an API migration with a re-vendored patch
 
