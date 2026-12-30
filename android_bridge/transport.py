@@ -83,10 +83,14 @@ class SubscriptionPolicy:
     choice rather than an inherited default, which is what slixmpp's
     `auto_authorize = True` would otherwise be.
 
-    ACCEPT is the shipped default because it is what was asked for and because
-    on a server you control it is the difference between a contact list that
-    works and one that needs a second out-of-band step per person. It is a
-    setting, and ASK is one line away for anyone who wants it.
+    ASK is the shipped default (docs/SECURITY_ISSUES.md P4, fixed 2026-12-30;
+    it was ACCEPT until then, as first asked for): nothing is approved unless
+    the user says so, and a value this class does not know falls back to ASK.
+    Two things keep adding a contact one tap long. A request from someone the
+    user has asked to see -- our request to them pending, or theirs already
+    granted -- is approved at once (`XmppTransport._on_subscribe`): adding a
+    contact is that choice. And the user's Allow also asks for theirs
+    (`_answer_subscription`), as ACCEPT's auto_subscribe did.
 
     None of this is an OTR question. A subscription grants presence, not the
     ability to read anything: a message from an approved contact is still
@@ -118,9 +122,10 @@ class SubscriptionPolicy:
 
     @classmethod
     def apply(cls, client, policy: str) -> str:
-        """Set the policy on *client*. Returns the policy actually applied."""
+        """Set the policy on *client*. Returns the policy actually applied:
+        an unknown one is ASK, never an approval nobody chose (P4)."""
         if policy not in cls._SLIXMPP:
-            policy = cls.ACCEPT
+            policy = cls.ASK
         authorize, subscribe = cls._SLIXMPP[policy]
         client.auto_authorize = authorize
         client.auto_subscribe = subscribe
@@ -594,7 +599,7 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         on_presence: Optional[Callable[..., None]] = None,
         on_state: Optional[Callable[[str, str], None]] = None,
         on_subscription_request: Optional[Callable[[str], None]] = None,
-        subscription_policy: str = SubscriptionPolicy.ACCEPT,
+        subscription_policy: str = SubscriptionPolicy.ASK,
         client_factory: Optional[Callable[..., Any]] = None,
         forwarder: Optional[Callable[..., Any]] = None,
         tor_forwarder: Optional[Callable[..., Any]] = None,
@@ -2244,6 +2249,33 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
     async def _answer_subscription(self, jid: str, approve: bool) -> None:
         self._client.send_presence_subscription(
             pto=jid, ptype="subscribed" if approve else "unsubscribed")
+        # Allow is mutual, as ACCEPT's auto_subscribe was, but only once the
+        # user has said yes: ask for theirs unless we already see it or have
+        # asked. Their app approves that at once (they asked us first).
+        if approve and not self._asked_to_see(jid):
+            self._client.send_presence_subscription(pto=jid, ptype="subscribe")
+
+    def _asked_to_see(self, jid: str) -> bool:
+        """Whether the user has asked to see *jid*'s presence: our request is
+        pending, or it was granted ("to", "both").
+
+        Read with `has_jid` first: slixmpp's RosterNode ADDS a JID it is
+        indexed with, and a check must never put a stranger on the roster.
+        On the loop thread, like every roster read (`_roster`).
+        """
+        roster = getattr(self._client, "client_roster", None)
+        if roster is None:
+            return False
+        try:
+            has = getattr(roster, "has_jid", None)
+            if not (has(jid) if callable(has) else jid in roster):
+                return False
+            entry = roster[jid]
+        except Exception:
+            return False
+        subscription = self._roster_field(entry, "subscription", "") or ""
+        return (bool(self._roster_field(entry, "pending_out", False))
+                or subscription in ("to", "both"))
 
     @property
     def subscription_policy(self) -> str:
@@ -2722,16 +2754,29 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
         user is entitled to know a stranger is now watching their presence,
         and finding out only because a name appeared in a list is not the
         same as being told.
+
+        Under ASK (the default, P4) a request is a question for the user,
+        except from someone the user has asked to see (`_asked_to_see`):
+        that one is approved here and reported as granted (ACCEPT), so the
+        screen says so and offers Revoke. The handler is told the policy
+        that applies to this request.
         """
-        if self._on_subscription_request is None:
-            return
         try:
             jid = str(stanza["from"]).split("/", 1)[0]
         except Exception:
             _log.warning("could not read a subscription request")
             return
+        policy = self._subscription_policy
+        if policy == SubscriptionPolicy.ASK and jid and self._asked_to_see(jid):
+            try:
+                self._client.send_presence_subscription(pto=jid, ptype="subscribed")
+                policy = SubscriptionPolicy.ACCEPT
+            except Exception:
+                _log.warning("could not approve a contact's subscription")
+        if self._on_subscription_request is None:
+            return
         try:
-            self._on_subscription_request(jid)
+            self._on_subscription_request(jid, policy)
         except Exception:
             _log.warning("the subscription handler raised")
 

@@ -320,15 +320,17 @@ class ConnectionController(RoomsControlMixin, GroupsControlMixin, ProfileControl
         "failed": "failed",
     }
 
-    def _on_subscription_request(self, jid: str) -> None:
+    def _on_subscription_request(self, jid: str, policy: str = "") -> None:
         """Someone asked to see our presence: tell the user.
 
-        Emitted as `SubscriptionRequested` under every policy:
+        Emitted as `SubscriptionRequested` under every policy, with the one
+        that applied to THIS request when the transport says (*policy*):
 
           * ASK -- the user decides, and `answer_subscription` replies.
-          * ACCEPT -- slixmpp already said yes, so the event tells the user that
-            this account can now see when they are online; granting presence is
-            never silent.
+          * ACCEPT -- already approved (by slixmpp under ACCEPT, or under ASK
+            because the user had asked to see this contact), so the event
+            tells the user that this account can now see when they are
+            online; granting presence is never silent.
 
         The JID goes to the UI (a request has to say who is asking) and never to
         the log, where it would be a lasting record of who watches this device.
@@ -342,7 +344,7 @@ class ConnectionController(RoomsControlMixin, GroupsControlMixin, ProfileControl
             from .events import SubscriptionRequested
 
             self._events.on_event(SubscriptionRequested(
-                peer=jid, policy=self.subscription_policy()))
+                peer=jid, policy=policy or self.subscription_policy()))
         except Exception:
             # A sink that throws must not kill the transport's loop thread.
             _log.warning("a subscription request could not be queued")
@@ -355,17 +357,18 @@ class ConnectionController(RoomsControlMixin, GroupsControlMixin, ProfileControl
         (`events_dropped`, `drain_events`) is one too.
 
         Read from the transport rather than from what was requested: an
-        unrecognised policy falls back to ACCEPT inside
+        unrecognised policy falls back to ASK inside
         `SubscriptionPolicy.apply`, and a UI that rendered the requested value
-        would promise the user a choice the client is not giving them.
+        would promise the user a choice the client is not giving them. Before
+        a transport exists, the default it would apply (ASK, P4).
         """
         from .transport import SubscriptionPolicy
 
         transport = self._transport
         if transport is None:
-            return SubscriptionPolicy.ACCEPT
+            return SubscriptionPolicy.ASK
         return getattr(transport, "subscription_policy",
-                       SubscriptionPolicy.ACCEPT)
+                       SubscriptionPolicy.ASK)
 
     def retire(self) -> None:
         """Kotlin is replacing this controller with a new one (each connect

@@ -82,9 +82,18 @@ fun PeoplePane(model: AppModel) {
             val req = requests[at]
             Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("${req.peer} wants to add you as a contact.", Modifier.weight(1f))
-                    TextButton(onClick = { model.answerSubscription(req.peer, false) }) { Text("Refuse") }
-                    Button(onClick = { model.answerSubscription(req.peer, true) }) { Text("Accept") }
+                    // A question only when the user still decides (P4: ASK).
+                    // Someone the user added is approved by the engine at once,
+                    // so that is said, with Revoke, not asked.
+                    if (req.isQuestion) {
+                        Text("${req.peer} wants to add you as a contact.", Modifier.weight(1f))
+                        TextButton(onClick = { model.answerSubscription(req.peer, false) }) { Text("Refuse") }
+                        Button(onClick = { model.answerSubscription(req.peer, true) }) { Text("Accept") }
+                    } else {
+                        Text("${req.peer} can now see when you are online.", Modifier.weight(1f))
+                        TextButton(onClick = { model.answerSubscription(req.peer, false) }) { Text("Revoke") }
+                        Button(onClick = { model.dismissSubscription(req.peer) }) { Text("OK") }
+                    }
                 }
             }
             AskPagerRow(at, requests.size) { shownRequest = it }

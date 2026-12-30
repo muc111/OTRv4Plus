@@ -1061,6 +1061,11 @@ class AppModel(
         chat.clearSubscription(jid)
         outcome { core.answerSubscription(jid, approve) }
     }
+    /** Clear a request that was already granted (someone the user added). */
+    fun dismissSubscription(jid: String) {
+        chat.clearSubscription(jid)
+        changed()
+    }
     /** The password question for a room that refused us (RoomPassword), or null. */
     var roomPasswordPrompt by mutableStateOf<org.otrv4plus.android.chat.RoomPassword.Prompt?>(null)
 

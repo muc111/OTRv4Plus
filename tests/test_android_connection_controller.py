@@ -552,7 +552,7 @@ class TestASubscriptionRequestReachesTheUser:
         assert self._requests(ctl)[0]["policy"] == "ask"
 
     def test_the_policy_is_read_from_the_transport_not_the_request(self):
-        """`SubscriptionPolicy.apply` falls back to ACCEPT for a value it does
+        """`SubscriptionPolicy.apply` falls back to ASK for a value it does
         not recognise, so what was asked for is not what is in force."""
         ctl, made = build()
         ctl.connect("pw")
@@ -561,9 +561,10 @@ class TestASubscriptionRequestReachesTheUser:
         assert self._requests(ctl)[0]["policy"] == "accept"
         assert ctl.subscription_policy() == "accept"
 
-    def test_the_policy_defaults_to_accept_before_a_transport_exists(self):
+    def test_the_policy_defaults_to_ask_before_a_transport_exists(self):
+        """The default the transport would apply (P4, 2026-12-30)."""
         ctl, _ = build()
-        assert ctl.subscription_policy() == "accept"
+        assert ctl.subscription_policy() == "ask"
 
     def test_it_is_reported_even_under_accept(self):
         """Granting presence automatically is exactly the case the user most

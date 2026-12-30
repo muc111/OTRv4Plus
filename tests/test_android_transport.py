@@ -815,9 +815,23 @@ class TestSubscriptionsAreADecisionNotADefault:
     "we accept everyone" would otherwise be true by accident and would change
     silently if upstream changed its mind."""
 
-    def test_the_shipped_default_accepts_and_reciprocates(self):
+    def test_the_shipped_default_asks(self):
+        """ASK since 2026-12-30 (docs/SECURITY_ISSUES.md P4; it was ACCEPT):
+        nothing is approved unless the user says so. The rest of what ASK
+        does is in tests/test_p4_presence_is_asked.py."""
         from android_bridge.transport import SubscriptionPolicy
         t, made = build()
+        try:
+            t.connect()
+            assert made["client"].auto_authorize is None
+            assert made["client"].auto_subscribe is False
+            assert t.subscription_policy == SubscriptionPolicy.ASK
+        finally:
+            t.close()
+
+    def test_accept_still_accepts_and_reciprocates_when_chosen(self):
+        from android_bridge.transport import SubscriptionPolicy
+        t, made = build(subscription_policy=SubscriptionPolicy.ACCEPT)
         try:
             t.connect()
             assert made["client"].auto_authorize is True
@@ -857,11 +871,12 @@ class TestSubscriptionsAreADecisionNotADefault:
             t.close()
 
     def test_an_unknown_policy_falls_back_to_the_documented_default(self):
+        """ASK: an unknown value never becomes an approval nobody chose."""
         from android_bridge.transport import SubscriptionPolicy
         t, made = build(subscription_policy="whatever")
         try:
             t.connect()
-            assert t.subscription_policy == SubscriptionPolicy.ACCEPT
+            assert t.subscription_policy == SubscriptionPolicy.ASK
         finally:
             t.close()
 
@@ -869,13 +884,16 @@ class TestSubscriptionsAreADecisionNotADefault:
         """The user is entitled to know a stranger is now watching their
         presence. Finding out because a name appeared in a list is not the
         same as being told."""
+        from android_bridge.transport import SubscriptionPolicy
         seen = []
-        t, made = build(on_subscription_request=seen.append)
+        t, made = build(subscription_policy=SubscriptionPolicy.ACCEPT,
+                        on_subscription_request=lambda jid, policy: seen.append(
+                            (jid, policy)))
         try:
             t.connect()
             made["client"].fire("presence_subscribe",
                                 {"from": "mallory@elsewhere.i2p/phone"})
-            assert seen == ["mallory@elsewhere.i2p"]
+            assert seen == [("mallory@elsewhere.i2p", SubscriptionPolicy.ACCEPT)]
         finally:
             t.close()
 
@@ -932,7 +950,8 @@ class TestAddingAndRemovingContacts:
                 kw.get("ptype"))
             t.answer_subscription("bob@otrv4plus.i2p", True)
             t.answer_subscription("mallory@elsewhere.i2p", False)
-            assert calls == ["subscribed", "unsubscribed"]
+            # Allow also asks for theirs (P4), as ACCEPT's auto_subscribe did.
+            assert calls == ["subscribed", "subscribe", "unsubscribed"]
         finally:
             t.close()
 

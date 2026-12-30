@@ -1213,11 +1213,13 @@ sealed interface OtrEvent {
      *
      * [policy] decides what the screen is allowed to offer, and the two cases
      * are genuinely different rather than one being a softer version of the
-     * other. Under [SubscriptionPolicy.ASK] nothing has been answered and the
-     * user chooses. Under the shipped [SubscriptionPolicy.ACCEPT] the server
-     * library already said yes before this event existed, so a prompt offering
-     * to decline would be offering to undo something already done — see
-     * [isQuestion].
+     * other. Under [SubscriptionPolicy.ASK], the shipped default since
+     * 2026-12-30 (docs/SECURITY_ISSUES.md P4), nothing has been answered and
+     * the user chooses. [SubscriptionPolicy.ACCEPT] means it was already
+     * approved before this event existed: by the engine, because the user had
+     * asked to see this contact (adding them), or under the ACCEPT policy. A
+     * prompt offering to decline would then be offering to undo something
+     * already done — see [isQuestion]; the screen offers Revoke instead.
      *
      * Approving is not a cryptographic act. It grants presence, not the
      * ability to read anything: messages stay plaintext until a DAKE runs.
@@ -1248,13 +1250,15 @@ sealed interface OtrEvent {
  * parse failure. An unknown policy is shown as unknown.
  */
 enum class SubscriptionPolicy {
-    /** Approve, and ask for theirs back. The shipped default. */
+    /** Approve, and ask for theirs back. The default until 2026-12-30; now
+     *  also what a request from someone the user added reports (P4). */
     ACCEPT,
 
     /** Approve, but do not ask for theirs. */
     ACCEPT_ONE_WAY,
 
-    /** Neither approve nor refuse — the user decides. */
+    /** Neither approve nor refuse — the user decides. The shipped default
+     *  (docs/SECURITY_ISSUES.md P4, 2026-12-30). */
     ASK,
 
     /** Refuse. */

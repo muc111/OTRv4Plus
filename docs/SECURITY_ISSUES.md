@@ -2109,37 +2109,62 @@ fails on its first round.
 
 ## P4 — The Android app approves every presence subscription by default
 
-**Status: OPEN, by the owner's choice (recorded 2026-12-30, maintenance
-round 8; not changed, because the default was set as asked).**
+**Status: RESOLVED (recorded 2026-12-30 in maintenance round 8 as the
+owner's choice; fixed the same day, the owner answering "Fix" to the open
+decision). Not yet tested on devices.**
 
-### What it is
+### What it was
 
 Presence is metadata: approving a subscription tells that account when you
 are online, from which device and how idle you are, for as long as it keeps
-the subscription. The Android app builds its transport with
-`SubscriptionPolicy.ACCEPT` (`android_bridge/transport.py`): slixmpp approves
-any request and asks for the requester's presence back, and the app then
-tells the user with a banner (Allow, Decline, Ignore) on the conversations
-screen. The XMPP terminal client refuses requests instead
-(`auto_authorize = False`, `client/otrv4plus_xmpp.py`), and
-`docs/ANDROID_ARCHITECTURE_AUDIT.md` lists "never auto-approved" as a
-property of that client, not of the app.
+the subscription. The Android app and the desktop built their transport with
+`SubscriptionPolicy.ACCEPT` (`android_bridge/transport.py`): slixmpp approved
+any request and asked for the requester's presence back, and the app then
+told the user with a banner. Anyone who knew the account's JID, and whose
+server could reach the user's, learned when the user was online until the
+user declined. No message was readable because of it: a subscription grants
+presence, not content, and nothing is trusted until a DAKE and SMP have run.
+The XMPP terminal client already refused requests (`auto_authorize = False`,
+`client/otrv4plus_xmpp.py`).
 
-### Impact
+### The fix
 
-Anyone who knows the account's JID, and whose server can reach the user's,
-learns when the user is online until the user declines. No message is
-readable because of it: a subscription grants presence, not content, and
-nothing is trusted until a DAKE and SMP have run.
+- The shipped default is `SubscriptionPolicy.ASK`, and a policy value the
+  transport does not know falls back to ASK instead of ACCEPT: nothing is
+  approved unless the user says so (`XmppTransport`, `SubscriptionPolicy.apply`,
+  `ConnectionController.subscription_policy`).
+- A request from someone the user has asked to see (our request to them
+  pending, or theirs granted: roster `pending_out`, or subscription "to" or
+  "both") is approved at once and reported as granted (`policy` "accept"), so
+  the screen says "can now see when you are online" and offers Revoke. Adding
+  a contact is that choice. The roster is read with `has_jid`, because
+  slixmpp's roster adds a JID it is indexed with, and a check must not put a
+  stranger on the roster.
+- The user's Allow approves and also asks for theirs, unless already asked,
+  as ACCEPT's auto_subscribe did: adding a contact still ends with presence
+  both ways, after one tap by the person added.
+- The desktop's request card now tells a question (Accept, Refuse) from a
+  grant (Revoke, OK), as the Android banner does (`isQuestion`).
 
-### What would resolve it
+### Regression gate
 
-`SubscriptionPolicy.ASK`, which the app already supports end to end: the
-request is held, nothing is approved, and the same banner decides. It is
-one argument where `ConnectionController` builds the transport, plus a
-device test of adding a contact. Not changed in a maintenance round: the
-code records ACCEPT as the owner's request, and it changes what adding a
-contact looks like on a phone.
+`tests/test_p4_presence_is_asked.py`: the default and the unknown-value
+fallback are ASK; a stranger is asked about, nothing is sent and the roster
+is untouched; someone we asked (pending or granted) is approved and reported
+as granted; a roster entry we never asked to see is asked about; Allow sends
+subscribed and subscribe, or only subscribed when already asked; decline
+sends unsubscribed; ACCEPT, when chosen, is unchanged; the controller passes
+the per-request policy on. Checked by mutation: without the approval of
+contacts we asked, two tests fail; without Allow's request back, one fails.
+The older transport and controller tests now assert ASK.
+
+### Device test
+
+Add a contact from one phone: the other phone shows "wants to see when you
+are online" with Allow, Decline, Not now. Allow: both should then show each
+other's presence, and the first phone a "can now see" banner, without a
+second question. A stranger who adds you is a question, never approved
+without you.
 
 ## C6 — The Android Gradle wrapper does not check the Gradle it downloads
 
