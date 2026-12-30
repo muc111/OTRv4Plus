@@ -3084,3 +3084,42 @@ classpath is pinned; the default cache is the user's own; a planted jar is
 refused, removed, and nothing is downloaded or run; a cache others could
 write is made private. All four fail on the old script.
 
+## M2 — The release signing key was given to builds of any branch
+
+**Status: RESOLVED (found and fixed 2026-12-30, the CI and supply-chain
+audit). No key is configured yet (the APKs are debug-signed), so nothing
+was exposed; this protects the key the owner may add.**
+
+### What was wrong
+
+`android.yml`'s release-APK job passed the release keystore and its three
+passwords (repository secrets) to every run that built it: a push to any
+`claude/**` branch, which the workflow also builds, and a pull request
+from a branch of this repository. Those runs execute that branch's Gradle
+scripts, which could read the decoded keystore and the passwords -- the
+key that would sign every release, which no later fix could take back. The
+release job also still published from an old session branch besides main
+and dev, so a push there would have replaced the APK the owner is testing.
+
+### The fix
+
+Each secret is passed only when the run's ref is main or dev
+(`(github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') &&
+secrets.X || ''`); a pull request's ref is `refs/pull/...`, so it never
+gets one, and every other build is debug-signed, as it is without the
+secrets. The release job runs only for main and dev; a manual dispatch on
+dev still publishes.
+
+### Regression gate
+
+`tests/test_m2_release_only_from_main_and_dev.py`: the release job's
+condition is main or dev only and the old branch is gone; each of the four
+secrets in the workflow is behind that guard. Both fail on the old
+workflow. The 329 tests that read `android.yml` pass.
+
+### Residual
+
+A GitHub environment with required reviewers for the signing secrets would
+also stop a push to dev by anybody with write access from using the key
+unseen; that is a repository setting, the owner's to make.
+

@@ -755,7 +755,12 @@ jobs:
 
       - name: Release signing key, if the owner has provided one
         env:
-          KS_B64: ${{ secrets.OTRV4PLUS_RELEASE_KEYSTORE_B64 }}
+          # Only for main or dev (M2): any other run builds code nobody chose
+          # to publish -- a pull request (its ref is refs/pull/...), a push to
+          # another branch -- and its Gradle scripts must never hold the key
+          # that signs releases. Elsewhere the variant is debug-signed, as
+          # without the secrets.
+          KS_B64: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && secrets.OTRV4PLUS_RELEASE_KEYSTORE_B64 || '' }}
         run: |
           set -euo pipefail
           if [ -n "${KS_B64:-}" ]; then
@@ -769,9 +774,9 @@ jobs:
       - name: assembleRelease
         working-directory: android
         env:
-          OTRV4PLUS_RELEASE_STORE_PASSWORD: ${{ secrets.OTRV4PLUS_RELEASE_STORE_PASSWORD }}
-          OTRV4PLUS_RELEASE_KEY_ALIAS: ${{ secrets.OTRV4PLUS_RELEASE_KEY_ALIAS }}
-          OTRV4PLUS_RELEASE_KEY_PASSWORD: ${{ secrets.OTRV4PLUS_RELEASE_KEY_PASSWORD }}
+          OTRV4PLUS_RELEASE_STORE_PASSWORD: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && secrets.OTRV4PLUS_RELEASE_STORE_PASSWORD || '' }}
+          OTRV4PLUS_RELEASE_KEY_ALIAS: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && secrets.OTRV4PLUS_RELEASE_KEY_ALIAS || '' }}
+          OTRV4PLUS_RELEASE_KEY_PASSWORD: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev') && secrets.OTRV4PLUS_RELEASE_KEY_PASSWORD || '' }}
         run: ../.github/scripts/gradle.sh ./gradlew :app:assembleRelease --no-daemon --console=plain
 
       - name: Dependency checksums, while none are committed (SECURITY_ISSUES C2)
@@ -999,7 +1004,10 @@ jobs:
     # kotlin-tests or python-deps.
     # `screens` too, but it is continue-on-error: its failure never blocks this.
     needs: [configure, python-deps, rust, host-core, i2pd, apk, apk-release, kotlin-tests, screens]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/claude/otrv4plus-android-spec-a3oq4d'
+    # main and dev only (M2, docs/SECURITY_ISSUES.md): the owner keeps two
+    # branches, and a push anywhere else -- an old session branch was listed
+    # here -- must not replace the APK the owner is testing.
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
     # ONE publish at a time, across every branch. Each publish deletes every
     # other Android release once its own exists; two running together each
     # deleted the other's, and the Releases page was left with no APK at all
