@@ -1581,6 +1581,20 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             self._emit(ErrorOccurred(peer=peer, code="group_signal_unencrypted"))
         return True
 
+    def _too_large(self, peer: str, body: str) -> bool:
+        """J9: whether a decrypted message (or an edit's new text) is over
+        MAX_RECEIVED_CHARS, and if so say a message was not kept.
+
+        Such a message is not shown or stored -- a cap the plaintext path has
+        (MAX_DIRECT_BODY) and the decrypted one lacked; one such message could
+        make the chat store too big to load again."""
+        if len(body) <= self.MAX_RECEIVED_CHARS:
+            return False
+        _TRACE.record("otr", "message_too_large", "warning", jid=peer,
+                      chars=len(body))
+        self._emit(ErrorOccurred(peer=peer, code="message_too_large"))
+        return True
+
     def receive_message(self, peer: str, payload: str, meta: Any = None) -> Optional[str]:
         """Feed an inbound frame to the engine; emit a MessageReceived if it was one.
 
@@ -1738,12 +1752,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             action = ("edit", meta.target, ())
         if action is not None:
             self._touch(peer)
-            if action[0] == "edit" and len(body) > self.MAX_RECEIVED_CHARS:
-                # J9: an edit is a message's new text, held to the same cap.
-                _TRACE.record("otr", "message_too_large", "warning", jid=peer,
-                              chars=len(body))
-                self._emit(ErrorOccurred(peer=peer, code="message_too_large"))
-                return None
+            if action[0] == "edit" and self._too_large(peer, body):
+                return None      # J9: an edit is a message's new text, same cap
             self._emit(MessageChanged(
                 peer=peer, action=action[0], target_id=action[1],
                 body=body if action[0] == "edit" else "", emojis=action[2],
@@ -1769,14 +1779,7 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             reply_to = tlv.get("reply", "")
         elif not otr_in and meta is not None:
             reply_to = getattr(meta, "reply", "") or ""
-        if len(body) > self.MAX_RECEIVED_CHARS:
-            # J9: a message this large is not shown or stored -- a cap the
-            # plaintext path has (MAX_DIRECT_BODY) and the decrypted one
-            # lacked; one such message could make the chat store too big to
-            # load again. The screen says a message was not kept.
-            _TRACE.record("otr", "message_too_large", "warning", jid=peer,
-                          chars=len(body))
-            self._emit(ErrorOccurred(peer=peer, code="message_too_large"))
+        if self._too_large(peer, body):
             return None
         self._emit(MessageReceived(peer=peer, body=body, timestamp=self._clock(),
                                    message_id=ref, reply_to=reply_to))
