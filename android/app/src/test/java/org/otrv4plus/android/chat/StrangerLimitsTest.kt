@@ -201,6 +201,15 @@ class StrangerLimitsTest {
     }
 
     @Test
+    fun `one message larger than a conversation may hold is refused, edits too (J9)`() {
+        val store = InMemoryMessageStore(perConversationChars = 1000)
+        store.append(message("ok", "small", alice))
+        assertFalse(store.append(message("huge", "h".repeat(2000), alice)))
+        assertFalse(store.update(message("ok", "h".repeat(2000), alice)))
+        assertEquals(listOf("small"), store.messages(alice).map { it.body })
+    }
+
+    @Test
     fun `a full conversation does not touch another`() {
         val store = InMemoryMessageStore(perConversationChars = 1000)
         store.append(message("keep", "mine", alice))

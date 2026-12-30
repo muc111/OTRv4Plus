@@ -1549,6 +1549,12 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
             full = self._reassemble_fragment(peer, body)
             if full is None:
                 return
+            if not full.startswith(OTR_PREFIX):
+                # J9: only OTR frames are ever split; anything else rebuilt
+                # from pieces would be printed whole, tens of MB at a time.
+                self._dbg(f"[otr-recv] {len(full)} chars rebuilt from fragments "
+                          "are not an OTR frame: dropped")
+                return
             body = full
 
         if body.startswith(OTR_PREFIX):

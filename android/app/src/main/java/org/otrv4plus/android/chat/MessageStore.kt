@@ -124,6 +124,10 @@ class InMemoryMessageStore(
         }
 
     override fun append(message: Message): Boolean = synchronized(lock) {
+        // One message larger than a whole conversation may hold is refused,
+        // not kept "as the newest": kept, it made the conversation too big to
+        // write or read back (J9).
+        if (weight(message) > perConversationChars) return false
         val seen = ids.getOrPut(message.conversationId) { linkedSetOf() }
         if (!seen.add(message.id)) return false
         val list = byConversation.getOrPut(message.conversationId) { mutableListOf() }
@@ -142,6 +146,7 @@ class InMemoryMessageStore(
         val list = byConversation[message.conversationId] ?: return false
         val index = list.indexOfFirst { it.id == message.id }
         if (index < 0) return false
+        if (weight(message) > perConversationChars) return false     // J9
         val before = list[index]
         list[index] = message
         // An edit can make a conversation larger too: the same bound.

@@ -54,6 +54,7 @@ CODES: Dict[str, Tuple[str, str]] = {
     "old_protocol": ("otr", "handshake refused: the contact's app runs an older protocol (before v3's deniable handshake, or v3 before the K1 fix)"),
     "encrypt_failed": ("otr", "the message could not be encrypted"),
     "decrypt_failed": ("otr", "an incoming message could not be decrypted"),
+    "message_too_large": ("otr", "an incoming message was too large to show, and was not kept"),
     "not_encrypted": ("otr", "the conversation is not encrypted"),
     "no_transport": ("otr", "not connected to the server"),
     "protocol_send_failed": ("otr", "a handshake message could not be sent"),

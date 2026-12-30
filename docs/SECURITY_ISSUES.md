@@ -3167,3 +3167,42 @@ hand against a real signature: Rust's signed release manifest
 (`channel-rust-stable.toml`) passes the new check, and a tampered copy is
 refused.
 
+## J9 — A message rebuilt from fragments got past the size limit
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12).
+Android, desktop and the terminal XMPP client. Not yet tested on devices.**
+
+### What was wrong
+
+The transports drop a stanza body over `MAX_DIRECT_BODY` (64 Ki characters),
+but they checked each fragment, not what the fragments rebuilt. Reproduced
+through the Android transport: a stranger's 2 MB of plain text, sent as 350
+fragments of at most 6025 characters, was rebuilt and handed to the engine
+whole -- and a set may hold 4096 fragments, about 24 MB. Not being an OTR
+frame, it went on as a plaintext message (the terminal client would have
+printed it). Decrypted messages had no cap at all, and the chat store kept
+the newest message "however large", so one such message could make a
+conversation too big to write or load again -- the failure J2 fixed for
+many messages, by one.
+
+### The fix
+
+* Both transports drop a payload rebuilt from fragments unless it is an
+  OTR frame (`?OTRv4 `): both clients fragment nothing else.
+* The bridge shows no received message over `OtrApp.MAX_RECEIVED_CHARS`
+  (256 Ki characters, four times the plaintext cap and a quarter of what a
+  conversation keeps); the screen says one was not kept (`message_too_large`).
+* The chat store refuses one message, or one edit, heavier than a whole
+  conversation may hold, instead of keeping it as the newest.
+
+### Regression gate
+
+`tests/test_j9_rebuilt_messages_are_bounded.py` (6 tests): 2 MB of non-frame
+fragments are dropped; a 200 K OTR frame rebuilt from fragments still
+arrives; a message over the cap is not shown and says so, one at the cap is
+shown; the screen has words for it; the terminal client drops a rebuilt
+non-frame. With each layer's check removed, its test fails.
+`StrangerLimitsTest.kt`: one message or edit heavier than the conversation
+budget is refused. 1208 fragment, transport, bridge and terminal tests and
+the 538 chat tests pass.
+

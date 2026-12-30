@@ -65,6 +65,7 @@ object FailureText {
         "no_transport" to "Not connected to the server.",
         "protocol_send_failed" to "A message to this contact could not be sent. Try again.",
         "decrypt_failed" to "A message from this contact could not be decrypted.",
+        "message_too_large" to "A message from this contact was too large to show, so it was not kept.",
         // P1: a contact's key could not be kept in, or read from, this
         // account's sealed trust store; the session was ended, not continued
         // with a key that would be a first contact again at the next start.

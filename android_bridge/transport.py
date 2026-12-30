@@ -2770,6 +2770,14 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                     _TRACE.record("otr", "fragments_arriving", "info",
                                   jid=peer, parts=held[1])
                 return
+            if not body.startswith(_fragment.OTR_PREFIX):
+                # J9 (docs/SECURITY_ISSUES.md): only OTR frames are ever split
+                # (both clients fragment nothing else). Anything else rebuilt
+                # from pieces got past MAX_DIRECT_BODY above -- 350 pieces made
+                # a 2 MB "message" -- and is dropped, as an oversized one is.
+                _TRACE.record("otr", "fragments_not_a_frame", "warning",
+                              jid=peer, chars=len(body))
+                return
 
         try:
             if getattr(self, "_payload_meta", False):

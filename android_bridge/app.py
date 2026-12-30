@@ -710,6 +710,11 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         except Exception:
             return "unknown"
 
+    #: The largest received message shown (J9): four times the plaintext
+    #: stanza cap, for a long encrypted paste; a quarter of what the chat
+    #: keeps per conversation (InMemoryMessageStore.MAX_CONVERSATION_CHARS).
+    MAX_RECEIVED_CHARS = 256 * 1024
+
     #: Bounds on the outbox: lines per contact, and characters per line.
     OUTBOX_MAX = 100
     #: The handshake ETA before any has been measured (I2P, two tunnels).
@@ -1758,6 +1763,15 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             reply_to = tlv.get("reply", "")
         elif not otr_in and meta is not None:
             reply_to = getattr(meta, "reply", "") or ""
+        if len(body) > self.MAX_RECEIVED_CHARS:
+            # J9: a message this large is not shown or stored -- a cap the
+            # plaintext path has (MAX_DIRECT_BODY) and the decrypted one
+            # lacked; one such message could make the chat store too big to
+            # load again. The screen says a message was not kept.
+            _TRACE.record("otr", "message_too_large", "warning", jid=peer,
+                          chars=len(body))
+            self._emit(ErrorOccurred(peer=peer, code="message_too_large"))
+            return None
         self._emit(MessageReceived(peer=peer, body=body, timestamp=self._clock(),
                                    message_id=ref, reply_to=reply_to))
         if meta is not None and getattr(meta, "markable", False) and \
