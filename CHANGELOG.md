@@ -7,8 +7,8 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 ## Android 0.7.0-experimental.rc.240-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.239 (below) with six hardenings from an audit of what strangers can make
-the apps do. Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0 as before.
-Still `-experimental` and `-untested`: rc.218's group call fixes are not yet
+the apps do. Client 10.34.1 (J1, J4, J5) and desktop 0.18.1 (below); Rust
+core 0.17.0 as before, and nothing on the wire changes. Still `-experimental` and `-untested`: rc.218's group call fixes are not yet
 tried on devices, and the last full device checklist was run on rc.194.
 Maintenance round 12.
 
@@ -43,6 +43,19 @@ from each side with a contact (the handshake changed, J1); contacts'
 pictures and your own still show; in a secure group, a member who invites
 you back is still offered and works (J6). Otherwise as rc.239, rc.236 and
 rc.235 say.
+
+## Desktop 0.18.1 — 2026-12-30 — pre-release
+
+With Android rc.240 and client 10.34.1 (above): the desktop runs the same
+chat code and engine, so J1, J2, J3 and J6 apply to it as written there.
+Still pre-release; the last full device checklist was run on rc.194.
+
+- Messages from somebody not in your contacts are kept up to the same
+  limits, with the same one-line notice (J2); a conversation keeps at most
+  about a million characters.
+- Pictures are fetched only from people you asked to see (J3), and an
+  "invited back" into a secure group only from one of its members (J6).
+  Device test: as rc.240's note says, from the desktop.
 
 ## Android 0.7.0-experimental.rc.239-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
