@@ -233,7 +233,12 @@ android {
             // NOTICE reaches the APK from here. Generated rather than
             // committed under src/, for the same reason the Python sources
             // are: a second copy in the tree goes stale and nothing fails.
-            assets.srcDir(noticeAssetDir)
+            // The directory itself, not its Provider: AGP 9 refuses a Provider
+            // in the source-set API ("You cannot add Provider instances to the
+            // Android SourceSet API"), and the ordering a Provider would carry
+            // is declared explicitly below (merge*Assets and lint dependOn
+            // syncNoticeAsset).
+            assets.srcDir(noticeAssetDir.get().asFile)
             // i2pd and its reseed certificates: built from pinned source by
             // .github/scripts/build-i2pd-android.sh (the `i2pd` CI job). A
             // local build without them still works; the app then needs an

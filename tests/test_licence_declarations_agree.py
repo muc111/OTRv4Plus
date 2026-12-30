@@ -479,7 +479,9 @@ class TestTheNoticeActuallyReachesTheArtifact:
     def test_notice_is_copied_into_the_apk_assets(self, build_script):
         assert "syncNoticeAsset" in build_script
         assert 'include("NOTICE")' in build_script
-        assert "assets.srcDir(noticeAssetDir)" in build_script
+        # The directory, resolved: AGP 9 refuses a Provider in a source set
+        # (2026-12-30); the order is carried by the dependsOn below.
+        assert "assets.srcDir(noticeAssetDir.get().asFile)" in build_script
 
     def test_the_copy_is_ordered_before_the_asset_merge(self, build_script):
         """The same class of bug the Python source sync hit: Gradle will not
