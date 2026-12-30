@@ -4,6 +4,37 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.242-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.241 (below) with the last finding of the same audit, and two CI
+hardenings. Client 10.34.2 and desktop 0.18.3 (below); Rust core 0.17.0 as
+before, and nothing on the wire changes. Still `-experimental` and
+`-untested`: rc.218's group call fixes are not yet tried on devices, and the
+last full device checklist was run on rc.194. Maintenance round 12.
+
+- **Starting an encrypted chat no longer tells a stranger you are online**
+  (docs/SECURITY_ISSUES.md J7). The app answered anybody's "start an
+  encrypted chat" at once, from your device -- which told them you were
+  online right then. Now it answers at once only contacts who can see your
+  presence. From anybody else, their conversation says "Wants to start an
+  encrypted chat. It starts when you reply." (with one notification), and
+  nothing goes back until you reply. Also in the desktop and terminal apps;
+  the terminal says how to start it (/otr).
+- CI: only main and dev publish an APK, and only their builds can see the
+  release signing key, once you add one (M2).
+
+Device test note: a first encrypted chat with somebody NOT in your
+contacts, from each side -- when they start it, the note appears and your
+reply starts it; when you start it, it starts at once. A contact who sees
+your presence: starts at once, as before. Otherwise as rc.241 and rc.240
+say.
+
+## Desktop 0.18.3 — 2026-12-30 — pre-release
+
+With Android rc.242 and client 10.34.2 (above): the same rule for a
+stranger's encrypted chat (J7), in the engine host and the shared chat
+code. Still pre-release; the last full device checklist was run on rc.194.
+
 ## Android 0.7.0-experimental.rc.241-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.240 (below) with one more hardening from the same audit. Client 10.34.1
