@@ -4,6 +4,22 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Desktop 0.17.3 — 2026-12-30 — pre-release
+
+Desktop only: the Android app stays rc.233 (client 10.33.4, Rust core
+0.16.5), and no APK is published for this. Still pre-release; the last full
+device checklist was run on rc.194. Maintenance round 9.
+
+- **The viewer could be made to delete the user's own files** on a machine
+  shared with another account (docs/SECURITY_ISSUES.md V2). Without a login
+  session directory the viewer keeps its decrypted copy in /dev/shm, under a
+  name another account could create first, as a link to one of the user's
+  folders. The viewer emptied that folder before and after each file, and
+  Wipe & Exit deleted it. Now the viewer uses the directory only when it is a
+  real directory of the user's own, made private first, and nothing ever
+  follows a link out of it. Device test: open a received picture on the
+  desktop, close it, then Wipe & Exit, as before.
+
 ## Android 0.7.0-experimental.rc.233-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 Client 10.33.4, Rust core 0.16.5 and desktop 0.17.2 unchanged. Still
