@@ -70,6 +70,9 @@ Rust/fuzz/corpus/
 Rust/fuzz/artifacts/
 Rust/fuzz/coverage/
 Rust/audit/target/
+# The timing tests' build, kept apart because it uses the core's profile
+# (acvp.yml: CARGO_TARGET_DIR=target-timing). 244 MB when built.
+Rust/audit/target-timing/
 
 # Gradle's own state for the Android project (was committed once).
 /android/.gradle/
