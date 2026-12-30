@@ -102,3 +102,11 @@ jobs:
       # add a lint; fix the code, do not silence the lint without a reason.
       - name: Clippy (core and group chat)
         run: cargo clippy --release --locked --all-targets --features mls -- -D warnings
+
+      # The MLS crate's own targets, its tests among them, as Rust/build.sh
+      # checks them before every install. The step above lints the crate's
+      # library only, as a dependency; on 2026-12-30 a lint in a new MLS test
+      # passed here and failed every installer job.
+      - name: Clippy (the MLS crate's own targets, as build.sh runs it)
+        working-directory: Rust/mls
+        run: cargo clippy --release --locked --all-targets --all-features -- -D warnings
