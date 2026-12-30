@@ -404,19 +404,27 @@ The Gradle builds verify every dependency they download against a committed
 checksum list: `desktop/gradle/verification-metadata.xml` for the desktop and
 `android/gradle/verification-metadata.xml` for the APK (strict, added by
 `.github/scripts/gradle.sh`; docs/SECURITY_ISSUES.md C2). So a Gradle
-dependency upgrade, Dependabot's included, has to refresh the list in the same
-change. For Android: remove the file, and each Gradle job writes the checksums
-it saw, and the `checksums` job prints the merged file in its log; review it
-and commit it, and the next run verifies against it. An entry added by hand
-must be checked against the checksum its repository publishes, and say so in
-its `origin`.
+dependency upgrade, Dependabot's included, has to refresh the list, in two
+pushes (C7). First the version change with a committed
+`gradle/verification-metadata.refresh` (in `android/`, `desktop/` or both;
+its text says what is being upgraded): each Gradle job then ADDS the
+checksums of what it downloads to the committed list instead of verifying,
+Android's `checksums` job prints the merged file in its log, and the desktop
+job prints its own. That run is never published (android.yml's release job
+refuses a refresh, an uncommitted list and an unpinned Gradle). Review the
+new entries, then push the lists with the markers removed: that run is
+verified, and its APK is the one published, under the rc bump. An entry added
+by hand must be checked against the checksum its repository publishes, and
+say so in its `origin`.
 
 Gradle itself is pinned too: `android/gradle/wrapper/gradle-wrapper.properties`
 carries the distribution's `distributionSha256Sum`, the value Gradle publishes
 beside the release, and `.github/workflows/gradle-wrapper.yml` fails unless
 the two agree (C6). Moving to another Gradle means changing both lines in one
 commit, the checksum copied from that workflow's output or from Gradle's
-published `.sha256`, never computed from a download alone.
+published `.sha256`, never computed from a download alone: dispatch
+`gradle-wrapper.yml` with `candidate` set to the new version and it prints
+the published value, so the push that moves Gradle already pins it.
 
 ### Upgrading PyO3
 

@@ -102,3 +102,19 @@ def test_without_git_a_present_file_is_verified_against(tmp_path):
                           capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip().endswith("--dependency-verification strict")
+
+
+def test_a_refresh_marker_adds_to_the_committed_list(tmp_path):
+    """A dependency upgrade (C7): with the list committed AND a refresh
+    marker committed, the run writes (adding the new artifacts' checksums
+    to the committed list) instead of verifying, and leaves the result for
+    the checksums job. android.yml never publishes such a run."""
+    project = _project(tmp_path)
+    (project / "gradle").mkdir()
+    (project / "gradle" / "verification-metadata.xml").write_text("<verification-metadata/>\n")
+    (project / "gradle" / "verification-metadata.refresh").write_text("Kotlin 2.5\n")
+    subprocess.run(GIT + ["add", "gradle"], cwd=project, check=True)
+    subprocess.run(GIT + ["commit", "-q", "-m", "upgrade"], cwd=project, check=True)
+    args = _args(project, "./gradlew", ":app:assembleRelease")
+    assert args == "ARGS: :app:assembleRelease --write-verification-metadata sha256"
+    assert (project / "build" / "verification-metadata.written.xml").read_text() == "<written/>\n"

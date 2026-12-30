@@ -34,10 +34,19 @@ LOG="${GRADLE_LOG:-$(mktemp)}"
 # git says is untracked was written by an earlier run of this job (configure
 # runs Gradle three times) and is not a reference yet. Any other file that is
 # there is verified against, also when git cannot say: fail closed.
+#
+# A dependency upgrade (2026-12-30, docs/SECURITY_ISSUES.md C7): a committed
+# gradle/verification-metadata.refresh makes each run ADD the checksums of
+# what it downloads to the committed list instead of verifying, so the
+# review is of the new entries alone. Such a run is never published
+# (android.yml's release job); the next push commits the reviewed list and
+# removes the marker, and is verified again.
 WRITING=0
 if [ "${1:-}" = "./gradlew" ]; then
     META=gradle/verification-metadata.xml
-    if [ ! -f "$META" ]; then
+    if [ -f gradle/verification-metadata.refresh ]; then
+        WRITING=1
+    elif [ ! -f "$META" ]; then
         WRITING=1
     elif git rev-parse --is-inside-work-tree >/dev/null 2>&1 &&
          ! git ls-files --error-unmatch "$META" >/dev/null 2>&1; then

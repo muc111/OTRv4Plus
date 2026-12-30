@@ -2466,3 +2466,43 @@ bring back the old MAC.
 - On the devices: every phone and computer must run rc.235 / client 10.34.0
   or later to talk to each other.
 
+## C7 — A build that wrote its dependency checksums could be published
+
+**Status: RESOLVED (found and fixed 2026-12-30, preparing the toolchain
+upgrades the owner approved that day).**
+
+### What was wrong
+
+android.yml's Gradle jobs verify every downloaded artifact against
+`android/gradle/verification-metadata.xml` (C2) and run a Gradle pinned by its
+SHA-256 (C6). But the documented way to take a dependency upgrade was to
+remove the list, so that the jobs wrote it afresh, trusting whatever they
+downloaded; and the release job, which publishes the APK on every push to
+dev and main, did not look at any of that. The run that wrote the checksums
+would have published its APK, built from dependencies nobody had checked,
+as the next rc; a Gradle upgrade pushed without its pin likewise.
+
+### The fix
+
+- The release job publishes only when the checksum list is committed, no
+  refresh marker is committed and `distributionSha256Sum` is pinned; any
+  other run builds and tests as before and says why it was not published.
+- An upgrade no longer removes the list: a committed
+  `gradle/verification-metadata.refresh` makes the jobs add the new
+  artifacts' checksums to it (`.github/scripts/gradle.sh`; the desktop
+  workflow likewise), so the review is of the additions, and every checksum
+  already there stays in place.
+- `gradle-wrapper.yml` reads the SHA-256 Gradle publishes for a candidate
+  version when dispatched, so a Gradle upgrade is pushed already pinned.
+- docs/DEVELOPMENT.md describes the two pushes.
+
+### Regression gate
+
+`tests/test_c7_only_verified_builds_are_published.py` (the gate checks all
+three conditions; every step after it is conditional on it; the desktop
+honours the marker; the candidate step reads the published value and checks
+its input) and
+`tests/test_android_gradle_dependency_verification.py::test_a_refresh_marker_adds_to_the_committed_list`.
+Checked by mutation: with the publish step unconditional, or the marker
+ignored, a test fails.
+

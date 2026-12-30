@@ -1015,17 +1015,47 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # docs/SECURITY_ISSUES.md C7 (2026-12-30): only a build that verified
+      # what it downloaded is published. While the checksum list is not
+      # committed, or a refresh marker asks the Gradle jobs to add to it,
+      # they WRITE checksums instead of checking them; and without a
+      # distributionSha256Sum the Gradle the jobs ran was not checked either.
+      # Such a run is for reading what it wrote (the `checksums` job,
+      # gradle-wrapper.yml); its APK is not published, and the rc stays for
+      # the push that commits what was read.
+      - name: Only a verified build is published (C2, C6, C7)
+        id: verified
+        run: |
+          set -euo pipefail
+          publish=true
+          if ! git ls-files --error-unmatch android/gradle/verification-metadata.xml >/dev/null 2>&1; then
+            echo "::warning::android/gradle/verification-metadata.xml is not committed: this run wrote checksums instead of verifying them. Not published."
+            publish=false
+          fi
+          if [ -e android/gradle/verification-metadata.refresh ]; then
+            echo "::warning::android/gradle/verification-metadata.refresh is committed: this run added checksums instead of verifying them. Not published."
+            publish=false
+          fi
+          if ! grep -Eq '^distributionSha256Sum=[0-9a-f]{64}$' android/gradle/wrapper/gradle-wrapper.properties; then
+            echo "::warning::gradle-wrapper.properties pins no distributionSha256Sum: the Gradle this run used was not checked. Not published."
+            publish=false
+          fi
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.verified.outputs.publish == 'true'
         with:
           name: apk-debug
           path: apk
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: steps.verified.outputs.publish == 'true'
         with:
           name: apk-release
           path: apk-release
 
       - name: The screenshots, when the screens job made them
+        if: steps.verified.outputs.publish == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         continue-on-error: true
         with:
@@ -1033,6 +1063,7 @@ jobs:
           path: screens
 
       - name: Publish the rolling experimental prerelease
+        if: steps.verified.outputs.publish == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github/scripts/publish-experimental-apk.sh

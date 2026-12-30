@@ -23,6 +23,11 @@ on:
   pull_request:
     paths: *wrapper
   workflow_dispatch:
+    inputs:
+      candidate:
+        description: "A Gradle version to read the published SHA-256 of, for an upgrade (e.g. 9.9.4); nothing is changed"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -57,3 +62,19 @@ jobs:
             exit 1
           fi
           echo "the pin is the published value"
+
+      # An upgrade's pin is read here, never computed from a download (C6):
+      # dispatched with a candidate version, this prints the SHA-256 Gradle
+      # publishes for it, to be committed with the new distributionUrl in
+      # one push, so no build ever runs an unpinned Gradle.
+      - name: The published SHA-256 of a candidate Gradle
+        if: github.event_name == 'workflow_dispatch' && inputs.candidate != ''
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]] || { echo "::error::not a Gradle version: $CANDIDATE"; exit 1; }
+          url="https://services.gradle.org/distributions/gradle-$CANDIDATE-bin.zip"
+          published="$(curl -fsSL --proto '=https' --tlsv1.2 "$url.sha256" | tr -d '[:space:]')"
+          [[ "$published" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::no SHA-256 published for $url"; exit 1; }
+          echo "::notice::Gradle publishes, for gradle-$CANDIDATE-bin.zip: distributionSha256Sum=$published"
