@@ -1578,6 +1578,19 @@ to be measured: SMP's modular exponentiation under the release profile with
 the dudect harness (`Rust/audit/tests/timing_dudect.rs`). If the measurement
 shows a leak, the per-package override above is the remedy.
 
+### Measured (2026-12-30, round 8)
+
+`smp_mod_exp_fixed_vs_random_exponent` in `Rust/audit/tests/timing_dudect.rs`
+times crypto-bigint's `FixedMontyForm::pow` over the SMP prime, the call
+`mod_exp` makes, with a zero exponent against random ones (3000 samples, max
+|t| over dudect's crops; above about 4.5 would suggest a dependence on the
+exponent). Its control, textbook square-and-multiply timed the same way,
+must show. On x86-64, built as the core is (overflow checks on, LTO, one
+codegen unit): max |t| = 2.1 and 1.3 in two runs; with overflow checks off,
+0.6; the control 103.5 and 185.8. No sign that the time depends on the
+secret exponent, in either build. Evidence, not proof. The ACVP job now runs
+the same step on ARM64 too, the phones' architecture, as the core is built.
+
 ## D3 — The MLS suite's ML-KEM DeriveKeyPair is not draft-ietf-hpke-pq's
 
 **Status: DECIDED (2026-12-29; the owner delegated the decision on 2026-12-29: 'select most secure options for answers and proceed'): the construction is kept. Interoperability
