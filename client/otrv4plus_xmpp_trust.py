@@ -216,13 +216,15 @@ class TrustMixin:
 
     def _report_refusal(self, peer):
         """The engine refused this handshake because the contact's app runs
-        an older protocol (before v3, the deniable handshake)."""
+        an older protocol: before v3, the deniable handshake, or a v3 build
+        from before the K1 fix (2026-12-30), whose DAKE2 MAC does not cover
+        DAKE1 (docs/SECURITY_ISSUES.md K1)."""
         take = getattr(self.otr, "take_refusal", None)
         code = take(peer) if take is not None else None
         if code == "old_protocol":
             print("[trust] HANDSHAKE REFUSED (old_protocol): %s runs an older "
-                  "protocol (before v3, the deniable handshake). Both sides need "
-                  "this version or newer." % peer)
+                  "protocol than this version's handshake. Both sides need this "
+                  "version or newer." % peer)
 
     def trust_reset(self, peer):
         """Deliberately drop a pin so the next contact re-pins (`/trust-reset`).

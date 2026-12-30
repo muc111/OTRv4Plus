@@ -51,7 +51,7 @@ CODES: Dict[str, Tuple[str, str]] = {
     "identity_unavailable": ("identity", "this account's stored identity would not open; it is not replaced (F3)"),
     "trust_unavailable": ("identity", "this account's saved contact keys would not open; they are not replaced (P1)"),
     "dake_send_failed": ("otr", "the key exchange message could not be sent"),
-    "old_protocol": ("otr", "handshake refused: the contact's app does not run protocol v3 (deniable handshake)"),
+    "old_protocol": ("otr", "handshake refused: the contact's app runs an older protocol (before v3's deniable handshake, or v3 before the K1 fix)"),
     "encrypt_failed": ("otr", "the message could not be encrypted"),
     "decrypt_failed": ("otr", "an incoming message could not be decrypted"),
     "not_encrypted": ("otr", "the conversation is not encrypted"),
