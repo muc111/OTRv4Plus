@@ -402,12 +402,12 @@ PSF licence notice must appear in the app's attribution screen.
 | Chaquopy Gradle plugin + runtime | 16.0.0 | **MIT** | bundled (plugin + runtime in APK) | **Yes** |
 | Android Gradle Plugin | 9.5.3 | Apache-2.0 | build tool, not shipped | Yes |
 | Kotlin stdlib / compiler | 2.5.0 | Apache-2.0 | stdlib bundled | Yes |
-| AndroidX Core KTX | 1.20.0 | Apache-2.0 | bundled | Yes |
+| AndroidX Core KTX | 1.15.0 | Apache-2.0 | bundled | Yes |
 | AndroidX Lifecycle | 2.8.7 | Apache-2.0 | bundled | Yes |
 | AndroidX Activity Compose | 1.9.3 | Apache-2.0 | bundled | Yes |
-| Jetpack Compose (BOM) | 2026.12.00 | Apache-2.0 | bundled | Yes |
+| Jetpack Compose (BOM) | 2025.02.00 | Apache-2.0 | bundled | Yes |
 | Compose Material 3 | via BOM | Apache-2.0 | bundled | Yes |
-| Navigation Compose | 2.10.2 | Apache-2.0 | bundled | Yes |
+| Navigation Compose | 2.8.9 | Apache-2.0 | bundled | Yes |
 | kotlinx-coroutines | 1.8.1 / 1.9.0 | Apache-2.0 | bundled / test | Yes |
 | JUnit 4 | 4.13.2 | **EPL-1.0** | **test only, not shipped** | Yes |
 | Hamcrest Core | 1.3 | BSD-3-Clause | test only | Yes |

@@ -2510,8 +2510,8 @@ ignored, a test fails.
 
 **Status: DECIDED 2026-12-30 (the owner: "Fix"): taken once CI has built and
 tested them, through C7's refresh runs (never published) and then a verified
-run that is. #25, #27 and #28 TAKEN in rc.236; #31 next; #29 and #32 held.
-Not yet tested on devices.**
+run that is. #25, #27 and #28 TAKEN in rc.236; #31 held until rc.236 has
+been tested on devices; #29 and #32 held. Not yet tested on devices.**
 
 Each of these Dependabot pull requests failed only at dependency
 verification: their new artifacts had no checksums yet. None was a fix for a
@@ -2545,8 +2545,17 @@ known vulnerability in this build, except as noted.
   Gradle's build cache, which `tests/test_desktop_build_cache_off.py` holds
   for as long as the desktop's Kotlin is older than the fix.
 - **#31, AndroidX (Compose BOM 2026.12.00, core 1.20.0, navigation 2.10.2):
-  next**, by the same refresh and verified pushes. These libraries likely
-  require compileSdk 36, which AGP 9.5 supports; targetSdk stays 35.
+  held until the owner has tested rc.236 on devices** (decided 2026-12-30,
+  round 10). Its refresh run (a78d7f4, reverted) showed what it brings:
+  sixteen libraries that refuse compileSdk 36 (twelve need 37, eight of
+  them 37.1), and with the BOM, Compose UI 1.7.8 -> 1.13.1, Material 3 1.3.1
+  -> 1.5.0 and Lifecycle 2.8.7 -> 2.11.0. That changes how the screens
+  behave, which no CI job can judge, and the Releases page keeps one APK:
+  publishing it would remove rc.236, the build the owner is to test K1, P4
+  and the toolchain with, and leave no easy way back if a screen
+  misbehaved. No security fix rides on it. Once rc.236 has been tried, it
+  goes the same way as #25/#27/#28, with compileSdk 37.1 (targetSdk 35)
+  and its own CHANGELOG note to compare the screens with rc.236.
   Chaquopy 17.2.0 runs under AGP 9 (its maintainer reports 17.0 works with
   AGP 9.0.0 and Gradle 9.1.0; chaquo/chaquopy issue 1096), and the app's
   top-level `kotlin { compilerOptions }` block holds. The app uses none of
