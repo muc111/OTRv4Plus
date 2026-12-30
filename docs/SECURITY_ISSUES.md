@@ -2767,3 +2767,46 @@ limits 9 fail, without the store's bound 3. The 511 other chat tests pass.
   conversation (`keysPublished`); that path deletes history by design and
   is left as it is.
 
+## J3 — Anybody could make the app fetch and decode pictures
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12).
+Android and desktop (the engine host's transport). Not yet tested on
+devices.**
+
+### What was wrong
+
+`AvatarMixin._on_avatar_metadata` acted on every avatar notice (XEP-0084
+metadata). A contact's notices reach us because the user subscribed to that
+contact; anybody else can put the same notice in a message of their own, and
+it was taken all the same:
+
+* each notice from a new address was a fetch through the server (an IQ to
+  wherever the sender says, and a background task waiting for the answer)
+  and, when answered, a PNG decoded in pure Python;
+* each address added an entry to the table of avatars wanted, which only a
+  successful fetch emptied -- a sender who never answers leaves every entry
+  there, and fresh addresses cost nothing;
+* up to 512 decoded pictures (256 x 256 RGBA, 256 KB each) were kept, so a
+  crowd of strangers could hold over 100 MB of the phone's memory;
+* a stranger could show any face beside their name in the conversation
+  list.
+
+### The fix
+
+A notice is acted on only if it comes from this account or from somebody the
+user asked to see: our subscription request pending, or granted ("to",
+"both") -- the same test P4 uses (`_asked_to_see`), which reads the roster
+without adding anyone to it. Anything else is dropped before it is looked
+at further.
+
+### Regression gate
+
+`tests/test_j3_avatars_only_from_contacts.py` (8 tests): a stranger's notice
+fetches nothing and leaves nothing behind; checking does not put the
+stranger on the roster; a contact we see ("to", "both") or asked to see
+(pending) is fetched; somebody who only sees us ("from") is not; our own
+account is; 2000 notices from fresh addresses fetch nothing and leave the
+table empty. Mutation-checked: without the gate 3 fail. The older transport
+tests in `tests/test_avatar_safety.py` now announce from a contact. The 774
+avatar, transport, presence and bridge tests pass.
+

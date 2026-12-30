@@ -58,7 +58,18 @@ class AvatarMixin:
 
     def _on_avatar_metadata(self, msg) -> None:
         """A contact announced an avatar. Fetched only if acceptable (PNG,
-        within the size limits); see android_bridge.avatar."""
+        within the size limits); see android_bridge.avatar.
+
+        ONLY FROM SOMEBODY THE USER ASKED TO SEE, or from this account (J3,
+        docs/SECURITY_ISSUES.md). The server sends a contact's avatar
+        notices because the user subscribed to that contact; anybody else
+        can put the same notice in a message of their own. Taken from
+        anyone, every stranger's notice was a fetch through the server and a
+        picture decoded in Python, and each address one more entry in a
+        table nothing emptied -- a stream of them from fresh addresses cost
+        the phone memory, battery and traffic without end, and let a
+        stranger show any face beside their name. `_asked_to_see` is P4's
+        test, read without adding anyone to the roster."""
         try:
             jid = str(msg["from"]).split("/", 1)[0].lower()
             meta = next(msg.xml.iter(self._AVATAR_META + "metadata"), None)
@@ -67,6 +78,10 @@ class AvatarMixin:
             infos = [dict(el.attrib) for el in
                      meta.iter(self._AVATAR_META + "info")][:16]
         except Exception:
+            return
+        profile = getattr(self, "_profile", None)
+        own = str(getattr(profile, "jid", "") or "").split("/", 1)[0].strip().lower()
+        if jid != own and not self._asked_to_see(jid):
             return
         wanted = self._avatars.note_metadata(jid, infos)
         if wanted:

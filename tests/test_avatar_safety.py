@@ -346,10 +346,18 @@ class TestTheTransport:
             async def publish_avatar_metadata(self, items, timeout=None):
                 self.published.append(("meta", items[0]["type"]))
 
+        class Roster(dict):
+            def has_jid(self, jid):
+                return jid in self
+
         t = T.XmppTransport.__new__(T.XmppTransport)
         t._avatars = A.AvatarBook()
         plugin = Plugin()
-        t._client = types.SimpleNamespace(plugin={"xep_0084": plugin})
+        # Bob is a contact whose presence we see: only such a contact's
+        # notices are fetched (J3, tests/test_j3_avatars_only_from_contacts.py).
+        t._client = types.SimpleNamespace(
+            plugin={"xep_0084": plugin},
+            client_roster=Roster({"bob@x.i2p": {"subscription": "both"}}))
         return t, plugin, asyncio
 
     def _announce(self, t, infos):
