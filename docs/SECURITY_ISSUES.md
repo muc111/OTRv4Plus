@@ -2847,3 +2847,32 @@ gets none and is not put on the roster; "from" and "both" get exactly one;
 get none. Against the old client 4 fail; with a gate that answers any roster
 entry 1 fails. 762 terminal-client, presence and docs tests pass.
 
+## J5 — The terminal client kept every subscription request
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 12).
+Terminal XMPP client only: the apps have had this limit since P5.**
+
+### What was wrong
+
+`PresenceMixin._on_subscribe` stored every subscription request in
+`_pending_subscriptions` and printed two lines for it. Anybody can send these,
+from as many addresses as they like, and a server re-sends pending ones at
+every sign-in: a flood grew the table without end and buried the terminal
+under prompts. The command hint also printed the address unsanitised.
+
+### The fix
+
+One entry and one notice per address (a repeat replaces the stored stanza
+and says nothing). Past `PENDING_SUBSCRIPTION_LIMIT` (64, the apps'
+`SUBSCRIPTION_REPORT_LIMIT`) addresses a request is left pending on the
+server and one line says so, once, until an answer makes room. Both printed
+lines are sanitised.
+
+### Regression gate
+
+`tests/test_j5_terminal_subscription_flood.py` (4 tests): the limit equals
+the apps'; 1000 requests leave 64 held and 129 lines; fifty repeats from one
+address print once; answering one makes room, and the note comes once per
+fill. Against the old handler 3 fail. 526 terminal-client and subscription
+tests pass.
+

@@ -920,8 +920,10 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         self._smp_display_hints = set()
         self._frag_seq = 0         # monotonic id for outbound fragment sets
 
-        # Security: subscription approval queue; no auto-approval.
+        # Security: subscription approval queue; no auto-approval. Bounded
+        # (J5): see PresenceMixin._on_subscribe.
         self._pending_subscriptions = {}  # peer -> presence stanza
+        self._subscriptions_held_back = 0
 
         # Security: session-local block list.
         self._blocked = set()

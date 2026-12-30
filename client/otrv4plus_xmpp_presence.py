@@ -122,12 +122,37 @@ class PresenceMixin:
     # Presence handling
     # -------------------------------------------------------------------------
 
+    #: Most subscription requests held at once (J5): the apps' limit,
+    #: android_bridge.transport.SUBSCRIPTION_REPORT_LIMIT (P5).
+    PENDING_SUBSCRIPTION_LIMIT = 64
+
     def _on_subscribe(self, presence):
-        """Gate subscription requests; never auto-approve."""
+        """Gate subscription requests; never auto-approve.
+
+        BOUNDED (J5, docs/SECURITY_ISSUES.md). Anybody can send these, from
+        as many addresses as they like, and every one was kept and printed
+        twice: a flood grew the table without end and buried the terminal.
+        Now one entry and one notice per address (a server re-sends pending
+        requests at each sign-in, RFC 6121 section 3.1.3, and a repeat says
+        nothing new); past PENDING_SUBSCRIPTION_LIMIT addresses a request is
+        left pending on the server, and one line says so until there is room
+        again."""
         peer = presence["from"].bare
+        if peer in self._pending_subscriptions:
+            self._pending_subscriptions[peer] = presence
+            return
+        if len(self._pending_subscriptions) >= self.PENDING_SUBSCRIPTION_LIMIT:
+            if not self._subscriptions_held_back:
+                print(f"[sub] {self.PENDING_SUBSCRIPTION_LIMIT} subscription requests "
+                      "are waiting; more stay on the server until some are "
+                      "answered (/pending lists them, /deny answers one).")
+            self._subscriptions_held_back += 1
+            return
+        self._subscriptions_held_back = 0
         self._pending_subscriptions[peer] = presence
+        shown = _sanitise(peer, 3072)      # whole, so the command can be typed
         print(f"[sub] {_sanitise(peer, 128)} requests subscription.")
-        print(f"[sub] Type  /accept {peer}  to approve or  /deny {peer}  to reject.")
+        print(f"[sub] Type  /accept {shown}  to approve or  /deny {shown}  to reject.")
 
     def _on_subscribed(self, presence):
         peer = presence["from"].bare
