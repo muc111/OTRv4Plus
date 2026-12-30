@@ -11,8 +11,11 @@ third-party actions ran on movable refs: dtolnay/rust-toolchain on its
 repository's own runs (each job log names the commit), with the ref kept
 in a comment for whoever updates them.
 
-GitHub's own actions (`actions/...`) stay on major-version tags: a residual,
-recorded in docs/SECURITY_ISSUES.md (C1).
+GitHub's own actions (`actions/...`), C1's residual, are pinned the same way
+since 2026-12-30, at their current majors (checkout and setup-python v7,
+cache and setup-java v6, upload-artifact v7, download-artifact v8), to the
+commits GitHub's runners resolved those tags to in this repository's runs.
+So every action, whoever publishes it, runs at a fixed commit.
 """
 import glob
 import os
@@ -38,12 +41,20 @@ def test_there_are_workflows_and_actions_to_check():
     assert any(ref.startswith("dtolnay/rust-toolchain@") for _, _, ref, _ in _uses())
 
 
-def test_every_third_party_action_is_pinned_to_a_commit():
+def test_every_action_is_pinned_to_a_commit():
     loose = []
     for name, n, ref, rest in _uses():
-        if ref.startswith(("./", "docker://")) or ref.split("/", 1)[0] == "actions":
-            continue
+        if ref.startswith("./"):
+            continue                       # this repository's own, at this commit
         # The comment says which tag or branch the commit came from.
         if not PINNED.match(ref) or not rest.strip().startswith("#"):
             loose.append("%s:%d %s%s" % (name, n, ref, rest))
-    assert not loose, "third-party actions on a movable ref, or without a comment: %s" % loose
+    assert not loose, "actions on a movable ref, or without a comment: %s" % loose
+
+
+def test_githubs_own_actions_are_checked_too():
+    """The gate reads GitHub's own actions as well: there are some, and
+    each is pinned (C1's residual, resolved)."""
+    own = [(name, n, ref) for name, n, ref, _ in _uses() if ref.split("/", 1)[0] == "actions"]
+    assert len(own) >= 80, "only %d of GitHub's own actions found: the parse is wrong" % len(own)
+    assert all(PINNED.match(ref) for _, _, ref in own)

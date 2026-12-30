@@ -1775,8 +1775,9 @@ stays, and the next release or any advisory is reviewed the same way.
 
 ## C1 — Third-party CI actions ran on movable tags and branches
 
-**Status: RESOLVED (2026-12-29), with a residual: GitHub's own actions are
-still referenced by major-version tag.**
+**Status: RESOLVED (2026-12-29). Its residual, GitHub's own actions on
+major-version tags, resolved 2026-12-30 (maintenance round 8): every action
+runs at a fixed commit.**
 
 ### What was wrong
 
@@ -1798,16 +1799,37 @@ still come from rustup's channels, as before.
 
 ### Regression gate
 
-`tests/test_ci_third_party_actions_pinned.py`: every action whose owner is
-not `actions` must be referenced by a 40-character commit with a comment.
-Checked by mutation: putting `@stable` back fails it.
+`tests/test_ci_third_party_actions_pinned.py`: every action, GitHub's own
+included since round 8, must be referenced by a 40-character commit with a
+comment. Checked by mutation: putting `@stable` back fails it, and so does
+`actions/checkout@v7`.
 
-### Residual
+### Residual, resolved (2026-12-30)
 
 `actions/checkout`, `setup-python`, `cache`, `setup-java`, `upload-artifact`
-and `download-artifact` are on major tags, so GitHub could change the code
-under them. Pinning them too would be the same change; their major-version
-upgrades wait on D4's decision (Dependabot #24).
+and `download-artifact` were on major tags (v4 and v5), so GitHub could
+change the code under them. With D4 decided (gradle/actions stays at 4.4.3),
+they moved to their current majors and were pinned the same way, to the
+commits GitHub's runners resolved the tags to in this repository's runs of
+Dependabot #36 (each job log names them):
+
+| Action | Major | Commit |
+|---|---|---|
+| actions/checkout | v7 | 3d3c42e5aac5ba805825da76410c181273ba90b1 |
+| actions/setup-python | v7 | 6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 |
+| actions/cache (and cache/save, cache/restore) | v6 | 55cc8345863c7cc4c66a329aec7e433d2d1c52a9 |
+| actions/setup-java | v6 | d1374f8ac74474200d16ef8ecee22c7ae7a51880 |
+| actions/upload-artifact | v7 | cf430e030ddbb5b0abf93d22962f4752f3646cd9 |
+| actions/download-artifact | v8 | 9000827ccba6bdab643e8b6fd33ac0654aef8333 |
+
+Their release notes (in Dependabot #36) list no change to an input these
+workflows use. The majors move the actions to Node.js 24 (Node.js 20 is
+end-of-life) and to ES modules. `download-artifact` 8 now fails a download
+whose digest does not match what the server recorded, where 4 only warned:
+stricter, which is wanted. `checkout` 7 refuses to check out a pull
+request's code in a `pull_request_target` workflow unless told to; none
+here is one. Dependabot keeps proposing updates; it rewrites the commit and
+the comment together.
 
 ## C2 — The Android build verified none of its Gradle dependencies
 
