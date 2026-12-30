@@ -4,6 +4,27 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.239-untested — 2026-12-30 — release candidate: production, not yet independently audited
+
+rc.238 (below) with two hardenings from an audit of the Android app.
+Client 10.34.0, Rust core 0.17.0 and desktop 0.18.0 as before. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194.
+Maintenance round 11.
+
+- **No other app can slip its own screen into this one**
+  (docs/SECURITY_ISSUES.md V3). On some phones another installed app could
+  have a look-alike screen, a fake sign-in asking for your password, say,
+  appear when you open this app from its icon ("task hijacking"). The app
+  no longer shares the setting that made that possible.
+- **The contact-request limit also holds across reconnections** (P5): the
+  app keeps at most 64 open requests at a time, however many times it
+  reconnects; answering one makes room.
+
+Device test note: open the app from its icon, from Recents and from a
+message notification. Each should return to the one app you had open,
+never a second copy of it. Otherwise as rc.236 and rc.235 say.
+
 ## Android 0.7.0-experimental.rc.238-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.237 (below) with one hardening. Client 10.34.0, Rust core 0.17.0 and
