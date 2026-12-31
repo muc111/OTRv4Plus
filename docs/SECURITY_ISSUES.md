@@ -4075,6 +4075,26 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J20 — A NickServ password goes to whoever holds the nick NickServ
+
+**Status: MITIGATED (2026-12-31, maintenance round 21; client 10.34.20):
+the user is told before the password is asked for, and SASL is the
+recommended login. The terminal IRC client.**
+
+`--login` and `--register` send the password as `PRIVMSG NickServ
+:IDENTIFY ...` (or `REGISTER`). On a network whose services hold the nick
+"NickServ" that reaches NickServ; while the services are down, or on a
+network without them, anybody can take the nick and receive the password.
+`--sasl` sends it to the server alone (SASL PLAIN inside the connection).
+Changing the login itself -- `NICKSERV IDENTIFY`, `nick@services.server`,
+or checking that NickServ is a network service before sending -- depends
+on what the network's server and services support, and cannot be tried on
+Irc2P from here; so the login is unchanged and the user is told, before
+the password is asked for (`NICKSERV_WARNING`) and in `--help`, where it
+goes and that `--sasl` does not have the problem.
+`tests/test_irc_nickserv_login_warns.py` (4); removing the warning fails
+it.
+
 ## J19 — Anyone in an IRC channel could write to the user's terminal
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 21;

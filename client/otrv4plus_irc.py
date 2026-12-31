@@ -2774,6 +2774,16 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
             self.add_message("system", colorize("⚠ Wipe incomplete", "yellow"))
 
 
+#: Said before a NickServ password is asked for (J20). The password goes in a
+#: PRIVMSG to the nick NickServ: services hold that nick on a network that
+#: runs them, but while they are down, or where there are none, whoever took
+#: it receives the password. SASL sends it to the server alone.
+NICKSERV_WARNING = ("Note: NickServ login sends your password in a message to "
+                    "the nick NickServ. If this network's services are down, "
+                    "whoever took that nick receives it. --sasl sends it only "
+                    "to the server.")
+
+
 def parse_args() -> OTRConfig:
     """Parse command line arguments"""
     config = OTRConfig()
@@ -2794,7 +2804,9 @@ Connection:
 
 Authentication:
       --sasl                 SASL login (prompts for nick + password)
-      --login                NickServ login (prompts for nick + password)
+      --login                NickServ login (prompts for nick + password;
+                             the password goes to whoever holds the nick
+                             NickServ: prefer --sasl)
 
 Debug:
   -d, --debug                Enable debug output
@@ -2871,6 +2883,7 @@ Type /help mode for IRC user modes (+g, +i, etc).
         if not config.nickserv_nick:
             print("Error: nick required for --login")
             sys.exit(1)
+        print(NICKSERV_WARNING)
         config.nickserv_pass = getpass.getpass("NickServ password: ")
         if not config.nickserv_pass:
             print("Error: password required for --login")
@@ -2883,6 +2896,7 @@ Type /help mode for IRC user modes (+g, +i, etc).
         if not config.nickserv_nick:
             print("Error: nick required for --register")
             sys.exit(1)
+        print(NICKSERV_WARNING)
         config.nickserv_pass = getpass.getpass("Choose password: ")
         if not config.nickserv_pass:
             print("Error: password required for --register")
