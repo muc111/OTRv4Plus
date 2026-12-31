@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import org.otrv4plus.android.connection.ConnectProblem
 import org.otrv4plus.desktop.AppModel
+import org.otrv4plus.desktop.JavaImage
 import org.otrv4plus.desktop.SignInForm
 
 /**
@@ -183,6 +184,9 @@ fun ConnectScreen(model: AppModel) {
 }
 
 
+/** A server's CAPTCHA larger than this many pixels is not decoded (the engine caps it at 256 KiB). */
+private const val CAPTCHA_PIXELS = 4L * 1024 * 1024
+
 /**
  * The server's CAPTCHA, shown inline on the Connect screen. The image is the
  * bytes the server sent over the connection already open
@@ -200,8 +204,14 @@ private fun CaptchaBlock(
     val bitmap = remember(captcha.imageBase64) {
         runCatching {
             val bytes = java.util.Base64.getDecoder().decode(captcha.imageBase64)
-            org.jetbrains.skia.Image.makeFromEncoded(bytes)
-                .toComposeImageBitmap()
+            // The server has proved nothing yet, and Android decodes this in
+            // an isolated process: here PNG and GIF, what CAPTCHAs are, go to
+            // the JDK's Java readers, never Skia's native code (I8).
+            if (JavaImage.handles(bytes)) {
+                JavaImage.decode(bytes, CAPTCHA_PIXELS)?.toComposeImageBitmap()
+            } else {
+                org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
+            }
         }.getOrNull()
     }
     Text("Create the account", style = MaterialTheme.typography.titleSmall)

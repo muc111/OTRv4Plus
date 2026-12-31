@@ -3980,3 +3980,59 @@ are called; brands past the `ftyp` box not read; every command names its
 reader, ffmpeg's as input options before `-i`.
 `tests/test_i7_desktop_converters_name_their_reader.py`: `Avatars` reaches
 a tool only through `ConvertibleImage`.
+
+## I8 — The desktop decoded a server's CAPTCHA and received PNGs with an old libpng
+
+**Status: RESOLVED for PNG and GIF (hardened 2026-12-31, maintenance round
+15); OPEN for JPEG and WebP until the desktop's Compose is upgraded (D6).
+The desktop app.**
+
+### What was wrong
+
+The desktop decodes pictures with Skia, which Compose bundles (Skiko
+0.8.18, held with Compose: D6 #29/#32), in its own process: a registration
+CAPTCHA (PNG, JPEG or GIF, at most 256 KiB, from a server that has proved
+nothing yet), a received picture opened in the viewer (JPEG, PNG, GIF or
+WebP, from an SMP-verified contact), and that picture's header for the
+Metadata tab. Android decodes all of these in ImageDecodeService's
+isolated process; the desktop has no such process. Skiko 0.8.18's Skia is
+a 2024 build, so its libpng is older than 1.6.56, which fixed a
+use-after-free in png_set_tRNS and png_set_PLTE (CVE-2026-33416, High),
+code every decoder runs on a palette or transparency chunk. (CVE-2026-33636,
+in the ARM Neon palette code, does not apply: the desktop ships for x86-64
+only. CVE-2026-25646, in png_set_quantize, is not code Skia calls.) The
+exact libpng inside Skiko 0.8.18 could not be read here: Maven Central
+refuses this session.
+
+### The fix
+
+`desktop/.../JavaImage.kt`: PNG and GIF, told by their first bytes, are
+decoded by the JDK's own readers (`com.sun.imageio.plugins.png` and
+`.gif`, written in Java; a plugin on the class path is never chosen),
+the size read from the header alone and refused past the limit unread,
+subsampled to at most 16 MP, and kept in memory (ImageIO's default stream
+for an InputStream caches it in a temporary file, which a received picture
+must never reach). The CAPTCHA (refused past 4 MP), the viewer and the
+Metadata tab's size take this path first; JPEG and WebP still go to Skia.
+
+### Still open
+
+JPEG (libjpeg-turbo) and WebP (libwebp) inside Skiko 0.8.18 are as old as
+its libpng. The JDK's own JPEG reader is native code too, so moving JPEG
+would not take native code out of the path. Both are fixed by the Compose
+upgrade D6 holds (#29/#32), or by decoding in a separate process the
+desktop could sandbox; until then a JPEG CAPTCHA, and a JPEG or WebP a
+verified contact sent and the user opened, reach native code in the
+desktop's process.
+
+### Regression gate
+
+`desktop/src/test/kotlin/org/otrv4plus/desktop/JavaImageTest.kt` (5):
+PNG and GIF read in Java; the JDK's readers are the ones registered; JPEG,
+WebP and anything else are not taken; a 100,000 x 100,000 claim and a real
+picture past the limit refused; subsampling within the limit at the
+smallest step. Leaving out the refusal, the subsampling or GIF fails it.
+`tests/test_i8_desktop_decodes_png_and_gif_in_java.py`: every Skia decode
+of outside data comes after `JavaImage.handles` declined the bytes (the
+app's own icon is the one other), and JavaImage keeps to the JDK's readers
+and memory.

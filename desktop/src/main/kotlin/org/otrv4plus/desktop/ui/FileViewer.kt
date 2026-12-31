@@ -62,6 +62,7 @@ import org.otrv4plus.android.crypto.HiddenData
 import org.otrv4plus.android.crypto.MetadataChoice
 import org.otrv4plus.android.crypto.PdfScan
 import org.otrv4plus.android.crypto.SafeView
+import org.otrv4plus.desktop.JavaImage
 import java.io.File
 
 /**
@@ -247,6 +248,16 @@ private fun ImageBody(path: String) {
                 val file = File(path)
                 if (file.length() > HiddenData.MAX_SCAN_BYTES * 2L) return@runCatching Pair(null, "too large to preview")
                 val bytes = file.readBytes()
+                if (JavaImage.handles(bytes)) {
+                    // PNG and GIF: the JDK's Java readers, never Skia's native code (I8).
+                    val (w, h) = JavaImage.size(bytes) ?: return@runCatching Pair(null, "could not be decoded")
+                    if (w.toLong() * h > MAX_PREVIEW_PIXELS) {
+                        return@runCatching Pair(null, "too large to preview ($w × $h)")
+                    }
+                    val image = JavaImage.decode(bytes, MAX_PREVIEW_PIXELS)
+                        ?: return@runCatching Pair(null, "could not be decoded")
+                    return@runCatching Pair(image.toComposeImageBitmap(), null)
+                }
                 val codec = org.jetbrains.skia.Codec.makeFromData(org.jetbrains.skia.Data.makeFromBytes(bytes))
                 if (codec.width.toLong() * codec.height > MAX_PREVIEW_PIXELS) {
                     return@runCatching Pair(null, "too large to preview (${codec.width} × ${codec.height})")
@@ -371,7 +382,11 @@ internal fun readViewerFacts(path: String, name: String, kind: SafeView.Kind,
     if (kind == SafeView.Kind.IMAGE) {
         val whole = file.length() <= HiddenData.MAX_SCAN_BYTES
         val bytes = if (whole) file.readBytes() else file.inputStream().use { it.readNBytes(1 shl 20) }
-        runCatching {
+        if (JavaImage.handles(bytes)) {
+            // Even a header is read by Java for PNG and GIF (I8): libpng
+            // handles the palette and transparency chunks there.
+            JavaImage.size(bytes)?.let { (w, h) -> width = w; height = h }
+        } else runCatching {
             val codec = org.jetbrains.skia.Codec.makeFromData(org.jetbrains.skia.Data.makeFromBytes(bytes))
             width = codec.width.takeIf { it > 0 }
             height = codec.height.takeIf { it > 0 }
