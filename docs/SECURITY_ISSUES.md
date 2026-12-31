@@ -4075,6 +4075,27 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J29 — The WeeChat plugin printed a peer's decrypted text as it came
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 24; the
+WeeChat plugin `client/weechat_otrv4plus.py`, script version 1.3. Not in
+the APK.)**
+
+The IRC client cleans a decrypted message before it reaches the terminal
+(`_sanitise`), and so do the XMPP client and the apps (J18, J27). The
+WeeChat plugin printed it raw with `weechat.prnt`, which reads a line
+break as a new line and the text before a tab on it as that line's
+speaker. One encrypted message could therefore print lines "from" the user
+or from the plugin itself -- a fake `✅ SMP verified`, a fake key change --
+and its WeeChat colour codes and terminal escapes went through too. An
+error's text, which can carry the peer's bytes, was printed raw as well.
+
+The decrypted text now goes through the client's shared sanitiser (no
+escapes or controls, line breaks as spaces) and tabs become spaces, so a
+message is one line under its sender's name; the error text is cleaned
+and capped. `tests/test_weechat_no_plaintext_after_otr.py` runs the
+plugin's own decrypt path; the old plugin fails three of its cases.
+
 ## J28 — The IRC client sent its login passwords over a connection without TLS
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 24;

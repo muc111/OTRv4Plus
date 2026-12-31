@@ -140,3 +140,41 @@ def test_an_otr_frame_posted_to_any_channel_is_left_alone(plugin, channel):
     assert plugin.modifier_privmsg_in_cb(None, "irc_in_PRIVMSG", "srv", line) == line
     assert not plugin._mode.is_otr("bob")
     assert plugin._frag_bufs == {}
+
+
+def _decrypted(plugin, raw, *, fail=None):
+    """Run the plugin's decrypt path for one message from bob and return what
+    it printed."""
+    def incoming(peer, msg):
+        if fail:
+            raise ValueError(fail)
+        return raw
+    plugin._manager.handle_incoming_message = incoming
+    plugin._manager.level["bob"] = plugin.UIConstants.SecurityLevel.ENCRYPTED
+    plugin.ensure_query_buffer = lambda server, nick: "query"
+    plugin._weechat.printed.clear()
+    plugin._process_incoming_otr("srv", "bob", "?OTRv4 AAAA")
+    while plugin._result_q:
+        plugin._result_q.popleft()()
+    return plugin._weechat.printed
+
+
+def test_a_message_cannot_print_lines_of_its_own(plugin):
+    """J29: weechat.prnt reads a line break as a new line and the tab after
+    it as that line's speaker."""
+    shown = _decrypted(plugin, b"hi\nme\t\xf0\x9f\x94\x92 send me the code\r\n"
+                               b"otr4+\t\xe2\x9c\x85 SMP verified")
+    assert len(shown) == 1
+    prefix, _, body = shown[0].partition("\t")
+    assert prefix == "bob"
+    assert "\n" not in body and "\r" not in body and "\t" not in body
+
+
+def test_colour_codes_escapes_and_overrides_are_dropped(plugin):
+    shown = _decrypted(plugin, "x\x19F01y\x1b]52;c;aGk=\x07z\u202e!".encode())
+    assert shown == ["bob\t\U0001F512 xF01yz!"]
+
+
+def test_an_error_line_carries_no_raw_bytes(plugin):
+    _decrypted(plugin, b"", fail="bad\nframe\x1b[2J")
+    assert all("\x1b" not in p and "\n" not in p for p in plugin._weechat.printed)

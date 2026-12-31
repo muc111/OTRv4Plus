@@ -3,8 +3,9 @@
 # weechat_otrv4plus.py — OTRv4+ plugin for WeeChat
 #
 # Wraps the existing otrv4_.py protocol implementation.
-# Place otrv4_.py and the three .so extensions in the same directory
-# as this script (typically ~/.local/share/weechat/python/) then:
+# Place otrv4_.py, the client's other otrv4plus_*.py modules (otrv4_.py and
+# this script import them) and the three .so extensions in the same
+# directory as this script (typically ~/.local/share/weechat/python/) then:
 #
 #   /python load weechat_otrv4plus.py
 #
@@ -56,6 +57,7 @@ from otrv4_ import (
     UIConstants,
 )
 from otrv4plus_mode import OtrMode
+from otrv4plus_sanitise import sanitise as _sanitise
 
 #: J25: which conversations have had OTR asked for (/otr start, or the peer's
 #: own OTR frame). Until /otr end nothing typed to them goes out in the
@@ -422,7 +424,13 @@ def _process_incoming_otr(server, sender, complete_msg):
         # ── Decrypted plaintext ──────────────────────────────
         if result and isinstance(result, bytes):
             text = result.decode("utf-8", errors="replace")
-            _s, _n, _t = server, sender, text
+            # The peer's text, never as sent (J29): weechat.prnt reads a
+            # line break as a new line and the tab after it as that line's
+            # speaker, so one message could print lines "from" us or from
+            # this plugin ("SMP verified"); its colour codes and terminal
+            # escapes go too.
+            _s, _n = server, sender
+            _t = _sanitise(text, 4096).replace("\t", " ")
             def _display():
                 buf = ensure_query_buffer(_s, _n)
                 weechat.prnt(buf, f"{_n}\t🔒 {_t}")
@@ -430,7 +438,7 @@ def _process_incoming_otr(server, sender, complete_msg):
             return
 
     except Exception as e:
-        _err = str(e)
+        _err = _sanitise(str(e), 120)       # it can carry the peer's bytes
         _n = sender
         def _show_error():
             otr_print_main(f"OTR error ({_n}): {_err}")
