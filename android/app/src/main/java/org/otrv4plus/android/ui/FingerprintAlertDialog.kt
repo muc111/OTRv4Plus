@@ -82,6 +82,7 @@ fun FingerprintAlertDialog(
             }
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(onClick = onAcknowledge) { Text("I understand") }
         },
     )

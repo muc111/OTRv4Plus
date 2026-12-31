@@ -271,6 +271,7 @@ internal fun VerificationPrompt(
             }
         },
         confirmButton = {
+            SensitiveWindow()
             // Disabled rather than failing after a round trip: the engine
             // refuses below the minimum and this says so before the wait.
             TextButton(
@@ -357,6 +358,7 @@ internal fun BlockDialog(name: String, report: Boolean, onReport: (Boolean) -> U
             }
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(onClick = { onBlock(if (report) "spam" else "") }) {
                 Text("Block", color = MaterialTheme.colorScheme.error)
             }

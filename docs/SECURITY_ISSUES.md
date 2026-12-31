@@ -2272,7 +2272,8 @@ our app or screen recording"):
 
 In `MainActivity.onCreate`, before any screen is drawn:
 - Android 14+: the decor view, the root of every screen, is marked
-  accessibility-data-sensitive. Only services that declare themselves
+  accessibility-data-sensitive (a dialog, sheet or menu marks its own
+  window: the follow-up below). Only services that declare themselves
   assistive tools (`isAccessibilityTool`: TalkBack, Switch Access, Voice
   Access, Braille) can read or act on it; any other service sees nothing.
 - Android 12+: `Window.setHideOverlayWindows(true)`, with the normal
@@ -2284,6 +2285,25 @@ In `MainActivity.onCreate`, before any screen is drawn:
   Compose's text-input interceptor: the keyboard is asked to learn and keep
   nothing (Gboard's incognito mode).
 
+### Follow-up: dialogs, sheets and menus (2026-12-31)
+
+The decor view's mark reaches only the activity's own window. A dialog, a
+bottom sheet and a dropdown menu are windows of their own: they take
+FLAG_SECURE from the activity (Compose's `SecureFlagPolicy.Inherit`, the
+default) and overlays stay hidden while the activity's window is shown, but
+the data-sensitive mark did not reach them. A service that is not an
+assistive tool could read what they show and what is typed into them: the
+SMP question and answer, a shared place's coordinates, a contact's address
+in "Add contact", the account's password on the connect screen, the names
+in a group invitation. Android offers no hook that reaches every window an
+app opens (a dialog's window must keep the window manager the system gave
+it), so each marks its own: `SensitiveWindow()`
+(`android/app/src/main/java/org/otrv4plus/android/ui/SensitiveWindow.kt`)
+marks the root of the window it is composed in, on Android 14+, before the
+window's first frame. It is called first in the content of every
+`AlertDialog`, `Dialog`, `ModalBottomSheet` and `DropdownMenu` in the app,
+48 of them. TalkBack and the other assistive tools still read them.
+
 ### Regression gate
 
 `tests/test_android_screen_privacy.py`: the three window controls are set
@@ -2291,7 +2311,13 @@ before the first screen, each behind the Android version that has it; the
 permission is declared; every `setContent` in the app wraps
 `PrivateKeyboard`, which sets the flag; no other activity draws a screen.
 Checked by mutation: one screen unwrapped fails it, and so do overlays left
-shown.
+shown. The follow-up adds: every call in the app that opens a window of its
+own (`AlertDialog`, `Dialog`, `ModalBottomSheet`, `DropdownMenu`,
+`BasicAlertDialog`, the picker dialogs, `Popup`) contains
+`SensitiveWindow()`, found by a scanner that skips comments and strings;
+and `SensitiveWindow` marks the window's root, not its own view, behind
+Android 14. Removing one call, marking the view instead of the root, or
+dropping the version gate fails one each.
 
 ### Residuals
 

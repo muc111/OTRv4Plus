@@ -58,6 +58,7 @@ fun WipeAndExitDialog(onWipe: (Boolean) -> Unit, onDismiss: () -> Unit,
             }
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(
                 onClick = {
                     onDismiss()

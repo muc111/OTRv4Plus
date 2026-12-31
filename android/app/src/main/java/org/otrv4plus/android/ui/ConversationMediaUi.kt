@@ -124,6 +124,7 @@ internal fun TransferBar(model: ChatViewModel, jid: String, group: Boolean = fal
             title = { Text("Hidden information") },
             text = { Text(pending.question) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { model.answerMetadata(strip = true) }) {
                     Text(MetadataChoice.STRIP)
                 }
@@ -377,6 +378,7 @@ internal fun CallBar(model: ChatViewModel, jid: String) {
             title = { Text("Microphone") },
             text = { Text(MicPermission.RATIONALE) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     explain = false
                     launcher.launch(Manifest.permission.RECORD_AUDIO)
@@ -394,6 +396,7 @@ internal fun CallBar(model: ChatViewModel, jid: String) {
             title = { Text("Microphone") },
             text = { Text(MicPermission.PERMANENTLY_DENIED) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     settings = false
                     context.startActivity(
@@ -537,6 +540,7 @@ fun IncomingFileDialog(model: ChatViewModel) {
                 offer.filename, offer.size))
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(onClick = { model.acceptTransfer(offer.transferId) }) {
                 Text("Accept")
             }

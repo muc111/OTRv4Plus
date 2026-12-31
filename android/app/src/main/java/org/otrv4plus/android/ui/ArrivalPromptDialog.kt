@@ -18,7 +18,7 @@ fun ArrivalPromptDialog(name: String, onView: () -> Unit, onNotNow: () -> Unit) 
         onDismissRequest = onNotNow,
         title = { Text("New message") },
         text = { Text("A new message from $name is waiting. View it?") },
-        confirmButton = { TextButton(onClick = onView) { Text("View") } },
+        confirmButton = { SensitiveWindow(); TextButton(onClick = onView) { Text("View") } },
         dismissButton = { TextButton(onClick = onNotNow) { Text("Not now") } },
     )
 }

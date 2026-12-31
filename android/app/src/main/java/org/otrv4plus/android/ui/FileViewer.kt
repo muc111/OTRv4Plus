@@ -141,6 +141,7 @@ fun FileViewerDialog(
     Dialog(onDismissRequest = onClose,
            properties = DialogProperties(usePlatformDefaultWidth = false,
                                          decorFitsSystemWindows = false)) {
+        SensitiveWindow()
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize()
                        .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -205,6 +206,7 @@ fun FileViewerDialog(
             title = { Text(FileExport.TITLE) },
             text = { Text(FileExport.warning(name)) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     confirmSave = false
                     saver.launch(FileExport.safeName(name))
@@ -220,6 +222,7 @@ fun FileViewerDialog(
             text = { Text(listOfNotNull(SafeView.handoffWarning(name),
                                         PdfScan.handoffNote(pdfFindings)).joinToString(" ")) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     confirmHandoff = false
                     path?.let { handOff(context, it, name, kind ?: SafeView.Kind.UNSUPPORTED) }

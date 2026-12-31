@@ -294,6 +294,7 @@ internal fun ConversationMenu(model: ChatViewModel, jid: String, onOpenProfile: 
             }
             DropdownMenu(expanded = model.conversationMenu,
                          onDismissRequest = { model.conversationMenu = false }) {
+                SensitiveWindow()
                 if (onOpenProfile != null) {
                     DropdownMenuItem(text = { Text("Profile") },
                                      onClick = { model.conversationMenu = false; onOpenProfile(jid) })
@@ -328,7 +329,7 @@ internal fun MakeDeniableDialog(model: ChatViewModel, jid: String) {
         onDismissRequest = { model.askDeniable = null },
         title = { Text(text.TITLE) },
         text = { Text(text.BODY) },
-        confirmButton = { TextButton(onClick = { model.makeChatDeniable(jid) }) { Text(text.CONFIRM) } },
+        confirmButton = { SensitiveWindow(); TextButton(onClick = { model.makeChatDeniable(jid) }) { Text(text.CONFIRM) } },
         dismissButton = { TextButton(onClick = { model.askDeniable = null }) { Text("Cancel") } },
     )
 }
@@ -582,6 +583,7 @@ internal fun MessageActions(message: Message, model: ChatViewModel,
                  .padding(horizontal = 6.dp))
         DropdownMenu(expanded = model.actionsFor == message.id,
                      onDismissRequest = { model.actionsFor = null }) {
+            SensitiveWindow()
             Row(Modifier.padding(horizontal = 8.dp)) {
                 QUICK_REACTIONS.forEach { emoji ->
                     TextButton(onClick = { model.react(message, emoji) },

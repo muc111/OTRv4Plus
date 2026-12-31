@@ -153,6 +153,7 @@ internal fun RoomPeopleSheet(model: ChatViewModel, room: String,
     var query by rememberSaveable(room) { mutableStateOf("") }
     val me = model.ownJid()
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        SensitiveWindow()
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(org.otrv4plus.android.chat.RoomPeople.summary(people),
                  style = MaterialTheme.typography.titleMedium)
@@ -290,6 +291,7 @@ internal fun GroupInviteDialog(model: ChatViewModel, room: String, onDone: () ->
             }
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(enabled = ticked.isNotEmpty(), onClick = {
                 model.inviteManyToGroup(room, ticked.toList())
                 onDone()
@@ -338,6 +340,7 @@ internal fun GroupMembersSheet(model: ChatViewModel, jid: String,
     var removing by remember(jid) { mutableStateOf<List<String>>(emptyList()) }
     val failed = roster.failed(members, verify.members)
     ModalBottomSheet(onDismissRequest = onDismiss) {
+        SensitiveWindow()
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text(roster.summary(members, verify.members), style = MaterialTheme.typography.titleMedium)
             if (verify.canStart && failed.isNotEmpty()) {
@@ -410,6 +413,7 @@ internal fun GroupMembersSheet(model: ChatViewModel, jid: String,
             title = { Text(if (removing.size == 1) "Remove this member?" else "Remove who failed?") },
             text = { Text(roster.removeConfirm(removing)) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     if (removing == failed && removing.size > 1) model.removeFailedGroupMembers(jid)
                     else removing.forEach { model.removeGroupMember(jid, it) }
@@ -594,6 +598,7 @@ internal fun GroupPassphrasePrompt(model: ChatViewModel, jid: String, starting: 
                 }
             },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     model.startGroupVerify(jid, passphrase)
                     passphrase = ""
@@ -640,6 +645,7 @@ internal fun GroupEndButtons(model: ChatViewModel, jid: String) {
                 Text(org.otrv4plus.android.chat.GroupText.endConfirm(delete, jid))
             },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     if (delete) model.deleteSecureGroup(jid) else model.leaveSecureGroup(jid)
                     asking = ""
@@ -680,6 +686,7 @@ internal fun EntryRequestDialog(model: ChatViewModel, request: org.otrv4plus.and
             }
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(onClick = { model.answerEntryRequest(request.room, request.requester, true) }) {
                 Text(text.ENTRY_ACCEPT)
             }

@@ -11,7 +11,9 @@ drawn:
   every screen: only services that declare themselves assistive tools
   (TalkBack, Switch Access, Voice Access, Braille) can read or act on what is
   shown; any other accessibility service, the usual way stalkerware reads a
-  messenger, sees nothing.
+  messenger, sees nothing. A dialog, a bottom sheet and a dropdown menu are
+  windows of their own, which the decor view's mark does not reach: each
+  marks its own window (SensitiveWindow.kt), first thing in its content.
 - Hidden overlays (Android 12+, HIDE_OVERLAY_WINDOWS): no other app's
   floating window over ours, so no fake prompt and no stolen taps.
 - A private keyboard request on every text field
@@ -27,6 +29,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 APP = os.path.join(ROOT, "android", "app", "src", "main")
 ACTIVITY = os.path.join(APP, "java", "org", "otrv4plus", "android", "MainActivity.kt")
 KEYBOARD = os.path.join(APP, "java", "org", "otrv4plus", "android", "ui", "PrivateKeyboard.kt")
+SENSITIVE_WINDOW = os.path.join(APP, "java", "org", "otrv4plus", "android", "ui", "SensitiveWindow.kt")
+SOURCES = os.path.join(APP, "java")
 MANIFEST = os.path.join(APP, "AndroidManifest.xml")
 
 
@@ -70,6 +74,121 @@ def test_every_screen_asks_the_keyboard_not_to_learn():
     assert "InterceptPlatformTextInput" in keyboard
     assert "outAttributes.imeOptions or" in keyboard
     assert "EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING" in keyboard
+
+
+# -- windows of their own: dialogs, bottom sheets, dropdown menus ---------------
+
+#: Compose calls that open a window of their own.
+OWN_WINDOWS = ("AlertDialog", "Dialog", "ModalBottomSheet", "DropdownMenu",
+               "BasicAlertDialog", "DatePickerDialog", "TimePickerDialog", "Popup")
+
+
+def _code_only(src):
+    """src with comments and string literals blanked (lengths kept), so a
+    name in a comment or a string is not a call and a brace in a string is
+    not a block."""
+    out, i, n = list(src), 0, len(src)
+
+    def blank(a, b):
+        for k in range(a, b):
+            if out[k] != "\n":
+                out[k] = " "
+    while i < n:
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+        elif src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            blank(i, j)
+            i = j
+        elif src.startswith('"""', i):
+            j = src.find('"""', i + 3)
+            j = n if j < 0 else j + 3
+            blank(i + 3, j - 3)
+            i = j
+        elif src[i] == '"':
+            j, depth = i + 1, 0
+            while j < n:
+                if src[j] == "\\":
+                    j += 2
+                    continue
+                if src.startswith("${", j):
+                    depth, j = depth + 1, j + 2
+                    continue
+                if src[j] == "}" and depth:
+                    depth, j = depth - 1, j + 1
+                    continue
+                if src[j] == '"' and not depth:
+                    break
+                j += 1
+            blank(i + 1, min(j, n))
+            i = j + 1
+        else:
+            i += 1
+    return "".join(out)
+
+
+def _close(code, at, opening, closing):
+    depth = 0
+    for j in range(at, len(code)):
+        if code[j] == opening:
+            depth += 1
+        elif code[j] == closing:
+            depth -= 1
+            if depth == 0:
+                return j
+    raise AssertionError("unbalanced %s at %d" % (opening, at))
+
+
+def _window_calls():
+    """(file, line, name, the call's source with its trailing lambda)."""
+    pattern = re.compile(r"(?<![A-Za-z0-9_.])(%s)\s*\(" % "|".join(OWN_WINDOWS))
+    for folder, _dirs, files in os.walk(SOURCES):
+        for name in files:
+            if not name.endswith(".kt"):
+                continue
+            path = os.path.join(folder, name)
+            src = _read(path)
+            code = _code_only(src)
+            for m in pattern.finditer(code):
+                if re.search(r"fun\s+$", code[max(0, m.start() - 12):m.start()]):
+                    continue
+                end = _close(code, m.end() - 1, "(", ")")
+                rest = code[end + 1:]
+                if rest.lstrip(" \t").startswith("{"):
+                    end = _close(code, end + 1 + (len(rest) - len(rest.lstrip(" \t"))), "{", "}")
+                yield (os.path.relpath(path, SOURCES), src.count("\n", 0, m.start()) + 1,
+                       m.group(1), code[m.start():end + 1])
+
+
+def test_every_window_of_its_own_marks_itself_sensitive():
+    """The decor view's mark reaches only the activity's window. Each
+    dialog, bottom sheet and menu marks its own, or an accessibility
+    service that is not an assistive tool reads what it shows."""
+    calls = list(_window_calls())
+    assert len(calls) >= 40, len(calls)
+    unmarked = ["%s:%d %s" % (path, line, name) for path, line, name, call in calls
+                if "SensitiveWindow()" not in call]
+    assert not unmarked, unmarked
+
+
+def test_sensitive_window_marks_the_window_root_behind_android_14():
+    src = _code_only(_read(SENSITIVE_WINDOW))
+    assert re.search(r"SideEffect\s*\{\s*if \(Build\.VERSION\.SDK_INT >= "
+                     r"Build\.VERSION_CODES\.UPSIDE_DOWN_CAKE\)\s*\{\s*"
+                     r"view\.rootView\.setAccessibilityDataSensitive\("
+                     r"View\.ACCESSIBILITY_DATA_SENSITIVE_YES\)", src)
+    assert "val view = LocalView.current" in src
+
+
+def test_the_scanner_sees_a_call_and_skips_comments_and_strings():
+    code = _code_only('// AlertDialog(\nval s = "Dialog(x"\nAlertDialog(a = { b("}") })\n')
+    assert code.count("AlertDialog(") == 1 and "Dialog(x" not in code
+    assert _close(code, code.index("AlertDialog(") + len("AlertDialog"), "(", ")") \
+        == code.rindex(")")
 
 
 def test_no_other_activity_draws_a_screen():

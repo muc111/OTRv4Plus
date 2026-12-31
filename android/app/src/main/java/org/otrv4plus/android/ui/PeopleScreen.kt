@@ -135,6 +135,7 @@ fun PeopleScreen(
             title = { Text("Create the Welcome room?") },
             text = { Text(OnlineUsers.WELCOME_CREATE_WARNING) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { confirmWelcome = false; model.createWelcomeRoom() }) {
                     Text("Create")
                 }
@@ -207,6 +208,7 @@ private fun PersonDetails(
             }
         },
         confirmButton = {
+            SensitiveWindow()
             Row {
                 TextButton(onClick = onProfile) { Text("Profile") }
                 TextButton(onClick = onChat) { Text("Open chat") }

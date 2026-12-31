@@ -421,6 +421,7 @@ private fun ConnectHeader(
                 Text("⋮", style = MaterialTheme.typography.titleLarge)
             }
             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                SensitiveWindow()
                 // Reaches the server and stops: no sign-in, no account,
                 // no password. Needs only the address.
                 DropdownMenuItem(
@@ -668,6 +669,7 @@ private fun ForgetSavedKeys(onForget: () -> Unit) {
                 )
             },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { confirming = false; onForget() }) { Text("Forget them") }
             },
             dismissButton = {
@@ -755,6 +757,7 @@ private fun ServerIdentityWarning(
                 )
             },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { confirming = false; onTrust() }) {
                     Text("Trust it")
                 }

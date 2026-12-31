@@ -187,6 +187,7 @@ fun LocationSheet(model: ChatViewModel) {
             }
         },
         confirmButton = {
+            SensitiveWindow()
             Button(onClick = { cancel[0]?.invoke(); model.sendLocation() },
                    enabled = allowed && model.locationPin != null) { Text("Send") }
         },
@@ -201,6 +202,7 @@ fun LocationSheet(model: ChatViewModel) {
             text = { Text("Location permission was refused. It can be allowed in Settings, " +
                           "or type a Plus Code instead.") },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     settings = false
                     context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -239,6 +241,7 @@ fun LocationCard(pin: Location.Pin) {
             title = { Text("Open in another app?") },
             text = { Text(Location.OPEN_WARNING) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     confirmOpen = false
                     runCatching {

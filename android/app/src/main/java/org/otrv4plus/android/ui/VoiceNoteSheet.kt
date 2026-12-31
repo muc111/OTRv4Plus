@@ -146,6 +146,7 @@ fun VoiceNoteSheet(model: ChatViewModel, jid: String) {
             }
         },
         confirmButton = {
+            SensitiveWindow()
             when (sheet) {
                 is VoiceSheet.Choosing, is VoiceSheet.Failed ->
                     Button(onClick = { record() }) { Text("Record") }
@@ -171,6 +172,7 @@ fun VoiceNoteSheet(model: ChatViewModel, jid: String) {
             title = { Text("Microphone") },
             text = { Text(MicPermission.RATIONALE) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     explain = false
                     launcher.launch(Manifest.permission.RECORD_AUDIO)
@@ -185,6 +187,7 @@ fun VoiceNoteSheet(model: ChatViewModel, jid: String) {
             title = { Text("Microphone") },
             text = { Text(MicPermission.PERMANENTLY_DENIED) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     settings = false
                     context.startActivity(

@@ -311,6 +311,7 @@ private fun EncryptedGroupsSection(
             title = { Text("Delete this group for everyone?") },
             text = { Text(org.otrv4plus.android.chat.GroupText.endConfirm(true, group)) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     model.deleteSecureGroup(group)
                     deleting = null
@@ -516,6 +517,7 @@ private fun RoomDialogs(
                          "be undone.")
             },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = {
                     model.deleteRoom(target)
                     onDismissDelete()
@@ -557,6 +559,7 @@ private fun RoomDialogs(
                 }
             },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(enabled = entered.isNotBlank() && busy == null,
                            onClick = { model.submitPassword(entered) }) {
                     Text("Enter")
@@ -582,6 +585,7 @@ private fun RoomDialogs(
                 }
             },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(enabled = busy == null,
                            onClick = { model.askToJoin(room) }) { Text("Ask to join") }
             },

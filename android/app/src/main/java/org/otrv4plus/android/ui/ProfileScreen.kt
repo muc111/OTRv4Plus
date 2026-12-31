@@ -229,6 +229,7 @@ fun ProfileScreen(
 private fun FullScreenPicture(picture: ImageBitmap, onClose: () -> Unit) {
     Dialog(onDismissRequest = onClose,
            properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        SensitiveWindow()
         Box(
             Modifier.fillMaxSize().background(Color.Black)
                 .clickable(onClickLabel = "Close", onClick = onClose),
@@ -305,6 +306,7 @@ private fun IdentitySection(model: ChatViewModel, own: Boolean, jid: String,
             title = { Text(org.otrv4plus.android.chat.ProfileIdentity.CONFIRM_TITLE) },
             text = { Text(org.otrv4plus.android.chat.ProfileIdentity.CONFIRM_BODY) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { confirming = false; model.confirmFingerprint(jid) }) {
                     Text(org.otrv4plus.android.chat.ProfileIdentity.CONFIRM_BUTTON)
                 }
@@ -321,6 +323,7 @@ private fun IdentitySection(model: ChatViewModel, own: Boolean, jid: String,
             title = { Text(org.otrv4plus.android.chat.ProfileIdentity.RESET_TITLE) },
             text = { Text(org.otrv4plus.android.chat.ProfileIdentity.RESET_BODY) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { resetting = false; model.resetTrust(jid) }) {
                     Text(org.otrv4plus.android.chat.ProfileIdentity.RESET_BUTTON)
                 }
@@ -367,6 +370,7 @@ private fun ModerationSection(model: ChatViewModel, jid: String) {
             title = { Text("Ban permanently?") },
             text = { Text(text.confirm(jid)) },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { confirmBan = false; model.moderate(jid, "ban", 0) }) {
                     Text("Ban", color = MaterialTheme.colorScheme.error)
                 }
@@ -380,6 +384,7 @@ private fun ModerationSection(model: ChatViewModel, jid: String) {
             title = { Text("Lift the ban?") },
             text = { Text("$jid can sign in again straight away.") },
             confirmButton = {
+                SensitiveWindow()
                 TextButton(onClick = { confirmUnban = false; model.moderate(jid, "unban") }) {
                     Text("Unban")
                 }

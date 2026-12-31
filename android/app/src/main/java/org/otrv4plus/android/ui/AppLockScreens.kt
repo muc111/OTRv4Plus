@@ -273,6 +273,7 @@ private fun PassphraseDialog(
             }
         },
         confirmButton = {
+            SensitiveWindow()
             Button(enabled = !busy, onClick = {
                 busy = true
                 error = null

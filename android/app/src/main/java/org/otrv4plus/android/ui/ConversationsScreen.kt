@@ -251,6 +251,7 @@ private fun ChatsMenu(
             Text("\u22EE", style = MaterialTheme.typography.titleLarge)
         }
         DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            SensitiveWindow()
             if (onChooseTheme != null) {
                 DropdownMenuItem(text = { Text("Theme") },
                                  onClick = { menuOpen = false; onChooseTheme() })
@@ -410,6 +411,7 @@ private fun ThemeDialog(
             }
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(onClick = { onDismiss() }) { Text("Done") }
         },
     )
@@ -924,7 +926,7 @@ private fun NewChatDialog(model: ChatViewModel, onStart: (String) -> Unit, onDis
                      modifier = Modifier.padding(top = 8.dp))
             }
         },
-        confirmButton = {},
+        confirmButton = { SensitiveWindow() },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -949,6 +951,7 @@ private fun DeleteChatDialog(
         title = { Text(ChatDeletion.confirmTitle(kind, name)) },
         text = { Text(ChatDeletion.confirmBody(kind)) },
         confirmButton = {
+            SensitiveWindow()
             Column(horizontalAlignment = Alignment.End) {
                 if (canLeave) {
                     TextButton(
@@ -990,6 +993,7 @@ private fun GroupRoomPasswordPrompt(model: ChatViewModel, room: String) {
             }
         },
         confirmButton = {
+            SensitiveWindow()
             TextButton(enabled = password.isNotEmpty(),
                        onClick = { model.acceptGroupInvite(room, password); password = "" }) {
                 Text("Join")
