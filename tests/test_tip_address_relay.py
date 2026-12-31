@@ -321,15 +321,79 @@ class TestAmounts:
 
     def test_a_good_amount_does_reach_the_uri(self, pair, monkeypatch):
         """The other half: rejecting everything would pass the test above
-        and lose the feature."""
+        and lose the feature. The amount that reaches it is the one WE asked
+        about (J23)."""
         seen = []
         monkeypatch.setattr(tip, "render_qr",
                             lambda a, amount="": seen.append(amount))
         alice, _ = pair
+        alice.mgr.request("bob", "0.5")
         alice.mgr.handle_tlv("bob", json.dumps({
             "cmd": "address_response", "address": ADDRESS, "amount": "0.5",
         }).encode())
         assert seen == ["0.5"]
+
+
+class TestJ23TheAnswerCannotSetWhatIsPaid:
+    """docs/SECURITY_ISSUES.md J23. The peer being paid wrote the amount in
+    their answer, and it went into the QR and URI a wallet pre-fills from;
+    an answer nobody asked for looked like one; an "address" with URI
+    characters became URI parameters; C1 and bidirectional controls in it
+    could make it read differently on screen from the one kept."""
+
+    @staticmethod
+    def _answer(alice, address=ADDRESS, amount="0.5"):
+        alice.mgr.handle_tlv("bob", json.dumps({
+            "cmd": "address_response", "address": address, "amount": amount,
+        }).encode())
+
+    def test_the_qr_carries_what_we_asked_not_what_they_answered(self, pair, monkeypatch):
+        seen = []
+        monkeypatch.setattr(tip, "render_qr", lambda a, amount="": seen.append(amount))
+        alice, _ = pair
+        alice.mgr.request("bob", "0.5")
+        self._answer(alice, amount="50")
+        assert seen == ["0.5"]
+        assert alice.said("you asked about 0.5 XMR; their answer says 50 XMR")
+
+    def test_an_answer_nobody_asked_for_carries_no_amount_and_says_so(self, pair, monkeypatch):
+        seen = []
+        monkeypatch.setattr(tip, "render_qr", lambda a, amount="": seen.append(amount))
+        alice, _ = pair
+        self._answer(alice, amount="0.5")
+        assert seen == [""]
+        assert alice.said("you did not ask bob for an address")
+
+    def test_what_we_asked_is_used_once(self, pair, monkeypatch):
+        seen = []
+        monkeypatch.setattr(tip, "render_qr", lambda a, amount="": seen.append(amount))
+        alice, _ = pair
+        alice.mgr.request("bob", "0.5")
+        self._answer(alice)
+        self._answer(alice)                     # a second, unasked answer
+        assert seen == ["0.5", ""]
+
+    @pytest.mark.parametrize("address", ["4AB?tx_amount=999", "4AB&recipient_name=x",
+                                         "4AB#frag", "4\u0410B"])
+    def test_an_address_that_is_not_letters_and_digits_gets_no_qr_or_uri(
+            self, pair, monkeypatch, address):
+        seen = []
+        monkeypatch.setattr(tip, "render_qr", lambda a, amount="": seen.append(a))
+        alice, _ = pair
+        alice.mgr.request("bob", "0.5")
+        self._answer(alice, address=address)
+        assert seen == []
+        assert not alice.said("monero:")
+        assert alice.mgr.received["bob"]["address"] == address    # still opaque
+        assert alice.said(address) and alice.said("no QR or URI")
+
+    def test_c1_and_bidirectional_controls_are_stripped(self, pair):
+        alice, bob = pair
+        bob.mgr.set_address("4BB\u202eCC\x9bDD\u2066EE")
+        alice.mgr.request("bob", "0.5")
+        bob.deliver(alice)
+        alice.deliver(bob)
+        assert alice.mgr.received["bob"]["address"] == "4BBCCDDEE"
 
 
 class TestTheThreeWaysToPay:
@@ -343,19 +407,19 @@ class TestTheThreeWaysToPay:
     """
 
     def test_all_three_are_present_with_an_amount(self):
-        block = tip.format_address_block("bob", ADDRESS, "0.01")
+        block = tip.format_address_block("bob", ADDRESS, "0.01", asked="0.01")
         assert "scan this" in block                       # 1. QR
         assert ADDRESS in block                           # 2. address
         assert tip.monero_uri(ADDRESS, "0.01") in block   # 3. URI
 
     def test_the_uri_carries_the_amount(self):
-        block = tip.format_address_block("bob", ADDRESS, "0.01")
+        block = tip.format_address_block("bob", ADDRESS, "0.01", asked="0.01")
         assert "monero:" + ADDRESS + "?tx_amount=0.01" in block
 
     def test_the_amount_is_a_labelled_field_not_only_prose(self):
         """It used to appear once, inside the header sentence. Someone
         skimming for what to send should find it labelled."""
-        block = tip.format_address_block("bob", ADDRESS, "0.01")
+        block = tip.format_address_block("bob", ADDRESS, "0.01", asked="0.01")
         assert "amount: 0.01 XMR" in block
 
     def test_no_amount_means_no_uri_line(self):
@@ -379,7 +443,7 @@ class TestTheThreeWaysToPay:
         terminal and the last thing on screen is a caveat. What you want to
         select should still be visible."""
         segno = pytest.importorskip("segno")
-        block = tip.format_address_block("bob", ADDRESS, "0.01")
+        block = tip.format_address_block("bob", ADDRESS, "0.01", asked="0.01")
         lines = block.split("\n")
         qr_row = max(i for i, l in enumerate(lines) if "\u2588" in l)
         # The BARE address line, not any line that merely contains the
@@ -394,7 +458,7 @@ class TestTheThreeWaysToPay:
     def test_the_caveat_is_the_last_line(self):
         """The line that says this client sends no money is the one that
         must survive a scroll."""
-        block = tip.format_address_block("bob", ADDRESS, "0.01")
+        block = tip.format_address_block("bob", ADDRESS, "0.01", asked="0.01")
         assert block.rstrip().split("\n")[-1].startswith(
             "[tip] this client sends nothing")
 
@@ -402,7 +466,7 @@ class TestTheThreeWaysToPay:
         """The failure that would matter most: a QR encoding one address and
         the text showing another."""
         segno = pytest.importorskip("segno")
-        block = tip.format_address_block("bob", ADDRESS, "0.01")
+        block = tip.format_address_block("bob", ADDRESS, "0.01", asked="0.01")
         uri = tip.monero_uri(ADDRESS, "0.01")
         assert uri.startswith("monero:" + ADDRESS)
         assert uri in block
@@ -420,7 +484,7 @@ class TestTheThreeWaysToPay:
             return real_import(name, *args, **kwargs)
 
         monkeypatch.setattr(builtins, "__import__", no_segno)
-        block = tip.format_address_block("bob", ADDRESS, "0.01")
+        block = tip.format_address_block("bob", ADDRESS, "0.01", asked="0.01")
         assert ADDRESS in block
         assert tip.monero_uri(ADDRESS, "0.01") in block
         assert "segno package is not installed" in block

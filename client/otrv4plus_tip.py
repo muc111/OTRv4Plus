@@ -20,7 +20,12 @@ WHAT IT DOES NOT DO
   characters, and this module does not know that. It is user data, carried
   verbatim. Validating it would mean encoding an opinion about Monero's
   address format, which is the kind of opinion that goes stale at a hard fork
-  and starts rejecting valid addresses.
+  and starts rejecting valid addresses. Two things short of that (J23): its
+  control and format characters are removed before it is kept or shown, and
+  only an address of letters and digits -- as every wallet address is -- goes
+  into a QR or a `monero:` URI; anything else is shown as text alone.
+* The amount in the QR and URI is the one this client asked about, never the
+  peer's answer (J23): the peer is the one being paid.
 * Nothing is checked about whether the address belongs to the peer. It is
   the string their client was configured with. What the OTRv4+ session gives
   you is that it came from the peer whose fingerprint you pinned and whose
@@ -113,7 +118,10 @@ def _clean(text: str, limit: int) -> str:
     for ch in str(text):
         if ch in "\r\n\t":
             out.append(" ")
-        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F or not ch.isprintable():
+            # C0, DEL, and since J23 the C1 controls and the format
+            # characters (bidirectional overrides among them): one could
+            # make an address on screen read differently from the one kept.
             continue
         else:
             out.append(ch)
@@ -140,8 +148,9 @@ def monero_uri(address: str, amount: str = "") -> str:
     """The `monero:` URI a wallet scanner understands.
 
     Built by concatenation and nothing else. `urllib.parse.quote` would be
-    the reflex, but the address is base58 and the amount has already been
-    matched against `_AMOUNT_RE`, so both are URI-safe by construction --
+    the reflex, but format_address_block calls this only for an address of
+    ASCII letters and digits (J23), and the amount has already been matched
+    against `_AMOUNT_RE`, so both are URI-safe by construction --
     and importing urllib here would put a network-capable module one typo
     away from a file whose whole claim is that it has none.
     """
@@ -181,7 +190,7 @@ def render_qr(address: str, amount: str = "") -> Optional[str]:
 
 
 def format_address_block(peer: str, address: str, amount: str = "",
-                         note: str = "") -> str:
+                         note: str = "", asked: Optional[str] = None) -> str:
     """The block shown when a peer's address arrives.
 
     Three ways to use it, because a wallet may support any one of them:
@@ -204,31 +213,50 @@ def format_address_block(peer: str, address: str, amount: str = "",
     """
     lines = ["\U0001f510 [tip] %s's Monero address:" % peer]
 
-    # The amount reaches the URI only if it is a plain decimal. A peer can
-    # put anything in that field and it must not go into a string a wallet's
-    # URI parser will read.
-    uri_amount = amount if _AMOUNT_RE.match(amount or "") else ""
-    qr = render_qr(address, uri_amount)
+    # J23: the amount in the QR and URI is the one WE asked about (`asked`),
+    # never the peer's: the peer is the one being paid, and their answer
+    # could otherwise pre-fill a larger sum in the wallet. An answer nobody
+    # asked for carries no amount at all. Either way it must be a plain
+    # decimal: it goes into a string a wallet's URI parser will read.
+    if asked is None:
+        lines.append("\u26a0\ufe0f [tip] you did not ask %s for an address: this "
+                     "came on its own. Check with them before paying." % peer)
+    uri_amount = asked if asked is not None and _AMOUNT_RE.match(asked) else ""
+    if uri_amount and amount and amount != uri_amount:
+        lines.append("\u26a0\ufe0f [tip] you asked about %s XMR; their answer says "
+                     "%s XMR. The QR and the URI carry %s." % (uri_amount, amount, uri_amount))
+    # Nor does an address go into the QR or a URI unless it is letters and
+    # digits, as every wallet address is: it is never validated beyond that
+    # (see the module docstring), but "4AB?tx_amount=999" is not an address,
+    # it is a parameter in waiting. It is still shown, as text.
+    uri_safe = address.isascii() and address.isalnum()
+    if not uri_safe:
+        lines.append("\u26a0\ufe0f [tip] this address has characters no wallet "
+                     "address has, so there is no QR or URI for it: check it with them.")
+    qr = render_qr(address, uri_amount) if uri_safe else None
     if qr:
         lines.append("\U0001f4f8 scan this, or copy the text below:")
         lines.append(qr)
-    else:
+    elif uri_safe:
         # No install advice: segno is in no lock this client installs from,
         # and a bare `pip install` takes whatever PyPI holds that day (M7).
         lines.append("[tip] no QR code here: the optional segno package is not installed")
 
     lines.append("\U0001f4ec address:")
     lines.append("   %s" % address)
-    if uri_amount:
+    if uri_amount and uri_safe:
         # Only worth a line when it carries something the bare address does
         # not. `monero:<address>` with no parameters is just the address
         # again, in a form fewer wallets accept.
         lines.append("\U0001f517 payment URI (keeps the amount):")
         lines.append("   %s" % monero_uri(address, uri_amount))
-    if amount:
-        lines.append("\U0001f4b0 amount: %s XMR%s"
-                     % (amount, "" if uri_amount else
-                        "  (not a plain decimal — left out of the QR and URI)"))
+    if uri_amount:
+        lines.append("\U0001f4b0 amount: %s XMR (what you asked about)" % uri_amount)
+    elif amount:
+        why = ("not a plain decimal" if not _AMOUNT_RE.match(amount)
+               else "not what you asked about")
+        lines.append("\U0001f4b0 amount they name: %s XMR  (%s — left out of the QR "
+                     "and URI)" % (amount, why))
     if note:
         lines.append("\U0001f4dd note: %s" % note)
     lines.append("[tip] this client sends nothing — pay from your own "
@@ -262,6 +290,9 @@ class TipManager:
         #: peer -> {"amount", "note", "at"} for requests we could not answer
         #: because no address is configured. What `/tipreply` acts on.
         self.pending_requests: Dict[str, dict] = {}
+        #: peer -> the amount we asked them about (J23): what the QR and URI
+        #: carry when their address comes back, whatever their answer says.
+        self.asked: Dict[str, str] = {}
         self._load()
 
     # -- the SMP gate ---------------------------------------------------
@@ -310,6 +341,7 @@ class TipManager:
             raise TipError(
                 "could not send — no encrypted session with %s. Run /otr "
                 "first; a tip request is never sent in the clear." % peer)
+        self.asked[peer] = amount
         self._notify("\U0001f510 [tip] asked %s where to send %s XMR%s"
                      % (peer, amount, (" — " + note) if note else ""))
         return amount
@@ -427,7 +459,8 @@ class TipManager:
         note = _clean(str(payload.get("note", "")), MAX_NOTE_LEN)
         self.received[peer] = {"address": address, "amount": amount,
                                "at": time.time()}
-        self._notify(format_address_block(peer, address, amount, note))
+        self._notify(format_address_block(peer, address, amount, note,
+                                          asked=self.asked.pop(peer, None)))
 
     def _respond(self, peer: str, amount: str) -> None:
         payload = {"cmd": CMD_RESPONSE, "address": self.address}

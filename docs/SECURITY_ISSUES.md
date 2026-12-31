@@ -4075,6 +4075,42 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J23 — The peer being tipped set the amount the wallet was pre-filled with
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 23;
+client 10.34.22). The terminal XMPP client's tips (`client/otrv4plus_tip.py`).**
+
+`/tip <amount>` asks an SMP-verified contact where to send a Monero tip;
+their answer is shown with a QR code and a `monero:` URI a wallet pre-fills
+from. Four things in that answer were the payee's to decide:
+
+- **The amount.** The QR and URI carried the amount from the *answer* when
+  it was a plain decimal, not the one asked about, and nothing kept what
+  was asked. Asked about 0.5 XMR, the payee could answer 50, and a scanned
+  QR pre-filled 50.
+- **Whether it was asked for.** An answer with no request was shown exactly
+  as an answer is: "bob's Monero address", amount and all.
+- **URI parameters.** The address is deliberately never validated as a
+  Monero address, but it went into the URI and QR by concatenation as if it
+  were base58: `4AB?tx_amount=999` is a parameter in waiting.
+- **What it looks like.** `_clean` removed C0 controls and DEL but not C1
+  controls or bidirectional overrides, so the address on screen could read
+  differently from the one kept.
+
+Now the manager remembers the amount it asked each peer about (`asked`,
+used once) and the QR and URI carry that amount and no other; an answer
+that names a different one says so, and one nobody asked for carries no
+amount and says it came on its own. Only an address of ASCII letters and
+digits -- as every wallet address is -- goes into a QR or URI; any other is
+shown as text with a warning. `_clean` also drops what is not printable
+(C1, bidirectional and other format characters). The address is still
+opaque otherwise and round-trips unaltered. The payee is SMP-verified
+(the feature requires it), so this is a contact, or their compromised
+account, trying it on.
+`tests/test_tip_address_relay.py` `TestJ23TheAnswerCannotSetWhatIsPaid`
+(5 tests, 8 cases) and the updated `TestTheThreeWaysToPay`; the old module
+fails eight.
+
 ## J22 — The IRC client sent in the clear after an encrypted session ended, and /me always
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 22;
