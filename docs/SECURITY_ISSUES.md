@@ -3587,3 +3587,44 @@ installed `maturin==1.13.3` by version. All three now run `pip install
 tests/test_python_pins_agree.py requires exactly that of any workflow
 that installs maturin (a reverted line fails it).
 
+## M6 — The test job installed its tools, and pip itself, unpinned
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13). CI
+only: .github/workflows/python.yml's test job. Nothing it installs ships.**
+
+### What was wrong
+
+The job whose verdict every fix here rests on began with `pip install
+--upgrade pip`, installed the APK's closure by version with slixmpp's own
+dependencies unpinned, then `pip install segno hypothesis cryptography
+pytest pytest-timeout pyyaml pillow lupa` and argon2-cffi with no versions
+at all. A compromised release of any of them -- pytest above all -- could
+have made the suite pass whatever the code did.
+
+### The fix
+
+The job installs `--require-hashes -r client/requirements-terminal.txt -r
+tests/requirements-ci.txt` and nothing else from PyPI; pip is not upgraded.
+`tests/requirements-ci.txt` pins the test tools' whole closure, every PyPI
+file of each version by hash, each version two weeks old or more
+(hypothesis 6.177.0, lupa 2.8 and Pygments 2.21.0 rather than the newest),
+and packaging at the APK lock's 26.3. pillow 13.0.0 carries
+GHSA-rr9w-vmjp-9cg9 (CVE-2026-137940, ImageMath's integer division on a
+crafted TIFF) with no fixed release yet; it does not apply -- pillow here
+only decodes this suite's own scrubbed photos and ships in nothing -- and
+the lock says so. Installed together with hashes on Python 3.12 (the job's
+version): `pip check` clean, every tool imports.
+
+### Regression gate
+
+`tests/test_python_pins_agree.py`: the test job installs from both locks
+by hash, and every other pip install in that job installs a wheel the job
+built; the CI lock is one more pin source, so its versions agree with every
+other. `tests/test_prosody_moderation_module.py` finds lupa in the lock.
+
+### Residual
+
+The lint job installs reuse 6.3.0 and ruff 0.17.6 by version only;
+python-audit.yml installs pip-audit and research.yml cryptography the same
+way.
+

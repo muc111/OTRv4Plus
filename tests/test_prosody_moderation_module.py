@@ -3,6 +3,7 @@
 """prosody/mod_otrv4plus_moderation.lua against stubbed Prosody APIs
 (tests/lua/moderation_harness.lua). Needs `lupa`; skipped without it."""
 import os
+import re
 
 import pytest
 
@@ -61,7 +62,11 @@ def test_ci_can_run_this_file():
         workflow = fh.read()
     install = workflow[workflow.index("- name: Install what the suite imports"):
                        workflow.index("- name: Show what is actually installed")]
-    assert " lupa" in install.split("pip install")[-1]
+    # By hash since M6: the step installs tests/requirements-ci.txt, which
+    # must pin lupa.
+    assert "-r tests/requirements-ci.txt" in install.split("pip install")[-1]
+    with open(os.path.join(ROOT, "tests", "requirements-ci.txt")) as fh:
+        assert re.search(r"^lupa==", fh.read(), re.M)
 
 
 def test_the_installer_arms_xmpp_guard_maintenance_mode():

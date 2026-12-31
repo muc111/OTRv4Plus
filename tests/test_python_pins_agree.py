@@ -31,6 +31,8 @@ TERMINAL_LOCKS = [os.path.join(ROOT, "client", f)
                   for f in ("requirements-terminal.txt", "requirements-voice.txt")]
 #: maturin, by hash, for Rust/build.sh (M5): its version is MATURIN_VERSION's.
 MATURIN_LOCK = os.path.join(ROOT, "Rust", "requirements-maturin.txt")
+#: The Python test job's own tools, by hash (M6).
+CI_LOCK = os.path.join(ROOT, "tests", "requirements-ci.txt")
 #: The workflows that build the APK's core and test the engine, at the
 #: versions above (2026-12-30: maturin floated to the newest release, and
 #: the suite installed the APK's packages unpinned).
@@ -113,7 +115,7 @@ def test_a_version_named_anywhere_is_named_everywhere():
                 for p in QUBES_LOCKS]
     sources += [(os.path.relpath(p, ROOT), _quoted_pins(p)) for p in WORKFLOW_PINS]
     sources += [(os.path.relpath(p, ROOT), {n: v for n, (v, _) in _apk_pins(p).items()})
-                for p in TERMINAL_LOCKS + [MATURIN_LOCK]]
+                for p in TERMINAL_LOCKS + [MATURIN_LOCK, CI_LOCK]]
     for where, pins in sources:
         for name, version in pins.items():
             named.setdefault(name, {})[where] = version
@@ -157,7 +159,25 @@ def test_no_workflow_installs_maturin_unpinned():
 def test_the_workflows_pin_the_apks_packages_and_maturin():
     for path in WORKFLOW_PINS:
         assert "--require-hashes -r requirements-maturin.txt" in _read(path), path
-    assert {"pysocks", "slixmpp", "pyasn1", "pyasn1-modules"} <= set(_quoted_pins(WORKFLOW_PINS[1]))
+    # python.yml: the APK's closure and the test tools, both by hash (M6).
+    text = _read(WORKFLOW_PINS[1])
+    assert "pip install --require-hashes -r client/requirements-terminal.txt" in text
+    assert "-r tests/requirements-ci.txt" in text
+
+
+def test_the_test_job_fetches_nothing_unhashed():
+    """Every pip install in python.yml's test job either reads a hashed lock
+    or installs a wheel the job built itself (M6). (The lint job's reuse and
+    ruff are pinned by version: M6's residual.)"""
+    loose = []
+    text = _read(WORKFLOW_PINS[1])
+    job = text[text.index("- name: Build otrv4_core for the host"):]
+    for n, line in enumerate(job.splitlines(), 1):
+        if re.search(r"\bpip install\b", line) and not line.strip().startswith("#"):
+            if "--require-hashes" in line or re.search(r"\.whl\b", line):
+                continue
+            loose.append("%d: %s" % (n, line.strip()))
+    assert not loose, "unhashed pip installs in python.yml: %r" % loose
 
 
 def test_the_terminal_locks_list_every_hash_the_other_locks_pin():

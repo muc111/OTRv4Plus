@@ -166,11 +166,13 @@ jobs:
       # check a rule at all.
       - name: Install what the suite imports
         run: |
-          python -m pip install --upgrade pip
-          # The APK's closure, minus otrv4_core (built above), at the
-          # versions android/app/python-lock.txt ships, so the suite tests
-          # what a handset runs (tests/test_python_pins_agree.py).
-          pip install "PySocks==1.7.1" "slixmpp==1.17.0" "pyasn1==0.6.5" "pyasn1-modules==0.4.2" argon2-cffi
+          # Everything below by hash (M6, docs/SECURITY_ISSUES.md), from two
+          # locks: the terminal clients' (the APK's closure -- PySocks,
+          # slixmpp, pyasn1, pyasn1-modules at the versions
+          # android/app/python-lock.txt ships -- with slixmpp's own
+          # dependencies), and tests/requirements-ci.txt, the test tools
+          # below. Neither pip itself nor any of these is fetched unpinned:
+          # this job's verdict is what every fix here rests on.
           # Test-and-desktop only. These are answerable to a different
           # question from the list above: that one is what a handset must
           # have, this one is what a test needs in order to check a rule at
@@ -206,8 +208,9 @@ jobs:
           #                    install script writes is still Lua. Without
           #                    it three test files skipped here, and a test
           #                    of the install script went stale unseen.
-          pip install segno hypothesis cryptography pytest pytest-timeout \
-                      pyyaml pillow lupa
+          #   argon2-cffi      an older test's independent Argon2.
+          pip install --require-hashes -r client/requirements-terminal.txt \
+                                       -r tests/requirements-ci.txt
 
       - name: Show what is actually installed
         # Printed because "which environment was this" is the first question
