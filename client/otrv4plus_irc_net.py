@@ -5,6 +5,7 @@ reconnecting, and keeping OTR sessions and the nick across a reconnect.
 
 A mixin of OTRv4IRCClient (otrv4plus_irc.py); the methods moved here
 unchanged."""
+import codecs
 import secrets
 import socket
 import struct
@@ -404,6 +405,11 @@ class IrcNetMixin:
         never silently terminates without telling the user what happened.
         """
         buf = ""
+        # One decoder for the connection, not one per chunk: a character
+        # whose UTF-8 bytes straddle two reads (an accent or an emoji in a
+        # burst of lines) is completed by the next read instead of becoming
+        # two replacement marks.
+        decode = codecs.getincrementaldecoder("utf-8")(errors="replace").decode
         self.debug("recv loop started")
         while self.running and not self.shutdown_flag:
             try:
@@ -423,7 +429,7 @@ class IrcNetMixin:
                     self.connected = False
                     self.running = False
                     break
-                buf += chunk.decode("utf-8", errors="replace")
+                buf += decode(chunk)
                 if len(buf) > 65536:
                     self.debug("recv buffer overflow - truncating")
                     buf = buf[-32768:]
