@@ -4,6 +4,26 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.258-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.257 (below), with every copy marked private. Client 10.34.11, desktop
+0.18.14 and Rust core 0.17.0 as before, and nothing on the wire changes.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not
+yet tried on devices, and the last full device checklist was run on
+rc.194. Maintenance round 15.
+
+- **Copying part of a message is now as private as Copy**
+  (docs/SECURITY_ISSUES.md I9). Copy in a message's menu already marked
+  the copy private, so Android's copy preview hid it and keyboards kept no
+  history of it. Selecting text in a message and choosing Copy did not:
+  the preview showed it, and a keyboard's clipboard history could keep it.
+  Now every copy in the app is marked. Pasting works as before.
+
+Device test note (Android 13 or later): long-press a message, select some
+of its words and choose Copy; the copy preview at the bottom of the screen
+shows it hidden, and it still pastes. If you use Gboard, its clipboard
+should not list it.
+
 ## Android 0.7.0-experimental.rc.257-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.256 (below), with the phone's own log kept clean of what other people
