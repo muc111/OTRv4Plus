@@ -114,7 +114,12 @@ WELCOME_RESEND_EVERY = 120.0
 WELCOME_MAX_SENDS = 20
 MAX_MEMBERS_PER_ADD = 16
 
-_ROOM_RE = re.compile(r"^[^\s@/|]{1,128}@[^\s@/|]{1,120}$")
+#: A room's address. Besides whitespace, `@`, `/` and `|`, no control
+#: character (C0, DEL, C1) and no bidirectional control: no valid address
+#: has one, and an invitation's room is shown to the user -- a right-to-left
+#: override in it could make one room's address read as another's.
+_ROOM_CHAR = r"[^\s@/|\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]"
+_ROOM_RE = re.compile(r"^%s{1,128}@%s{1,120}$" % (_ROOM_CHAR, _ROOM_CHAR))
 _FP_RE = re.compile(r"^[0-9a-f]{128}$")
 
 

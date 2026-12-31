@@ -4174,6 +4174,15 @@ values (away, chat, dnd, xa). Anything else now reads "available".
 (Only from a contact the user asked to see: J10.) The same test file (now
 6); the old code fails the new test.
 
+And at the source, for both apps and the terminal: a secure group's room
+address (`android_bridge/groups.py` `_ROOM_RE`, which every invitation and
+fingerprint announcement passes) refused whitespace, `@`, `/` and `|` but
+not C1 controls or bidirectional controls -- a right-to-left override in an
+invitation's room could make one room's address read as another's in the
+invitation dialog. No valid address holds one, and such an invitation is
+now refused as malformed. `tests/test_group_room_address_has_no_controls.py`
+(7); the old pattern fails five.
+
 ## J17 — One line in an IRC channel made every OTRv4+ client there start a handshake
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 20;
