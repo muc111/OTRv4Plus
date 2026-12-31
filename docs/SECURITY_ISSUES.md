@@ -3924,3 +3924,59 @@ CI never runs this on a phone) starts the loop on the default stack with
 a `thread_stack_default` trace rather than not at all; a test makes
 `stack_size` refuse and checks the loop still runs.
 
+
+## I7 — The desktop let the image tools decide how to read the user's chosen picture
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 15). The desktop
+app's own-picture choice.**
+
+### What was wrong
+
+A picture ImageIO cannot read (WebP, HEIC, AVIF, JPEG XL) is converted by
+an image tool already on the computer: ImageMagick (`magick`, `convert`),
+`dwebp` or `ffmpeg`. Each was handed the file as it was, and the chooser
+takes any file. ImageMagick and ffmpeg choose a reader from a file's
+contents or name, and some readers follow instructions: ImageMagick's SVG
+and MVG can draw other files into the picture (`text:`, other images),
+PostScript runs in Ghostscript, an ffmpeg playlist (HLS, concat) reads
+other files. The result is the user's picture, published to every contact
+who sees their presence. A picture somebody sent, saved and chosen as one's
+own is exactly such a file.
+
+How far it reached depends on the tools' versions and their policy files.
+Tried on Ubuntu 24.04's ImageMagick 6.9.12 and ffmpeg 6.1.1: MVG is read
+only when named explicitly (`MVG:` drew the other file; a `.mvg` or a
+`.webp` name did not), ffmpeg refuses a playlist without its own
+extension, and SVG went to `rsvg-convert`. Other builds differ (ImageMagick
+7 ships an open policy, and SVG is read by name or content everywhere), and
+the decoders themselves -- libwebp's CVE-2023-4863 among them -- are what a
+crafted file attacks first. Not reached: a contact's picture, which the
+engine's bounded decoder reads and the desktop builds from pixels.
+
+### The fix
+
+`desktop/.../ConvertibleImage.kt`: only WebP (`RIFF....WEBP`), HEIF/HEIC
+and AVIF (an `ftyp` box whose brands say so, read within the box's own
+size) and JPEG XL (its codestream or container signature) go to a tool,
+told by their first bytes, never their name. Every command names its
+reader: ImageMagick's coder prefix (`WEBP:`, `HEIC:`, `AVIF:`, `JXL:`),
+`dwebp` for WebP alone, ffmpeg's demuxer with `-protocol_whitelist file`
+and a `file:` input. Anything else (SVG, MVG, PostScript, playlists,
+video) is refused before a tool runs; the user sees "That picture could
+not be read." The result is still squared, scaled to 96 px and re-encoded
+from pixels, as before.
+
+Run for real here: a WebP, an AVIF, a HEIC (libheif with libde265) and a
+JPEG XL convert through the new commands (`convert` for the first three,
+ffmpeg for WebP, AVIF and JPEG XL); MVG, SVG and a disguised `.heic` are
+refused before any tool.
+
+### Regression gate
+
+`desktop/src/test/kotlin/org/otrv4plus/desktop/ConvertibleImageTest.kt`
+(4): each format told by its first bytes; drawing instructions, SVG,
+PostScript, playlists, MP4, AVI and nothing at all refused whatever they
+are called; brands past the `ftyp` box not read; every command names its
+reader, ffmpeg's as input options before `-i`.
+`tests/test_i7_desktop_converters_name_their_reader.py`: `Avatars` reaches
+a tool only through `ConvertibleImage`.

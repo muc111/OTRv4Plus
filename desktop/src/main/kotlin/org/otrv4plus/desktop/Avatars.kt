@@ -43,9 +43,10 @@ object Avatars {
      * Our own picture as a small PNG, from any image file. Owner
      * (2026-10-16): "we should be able to select any image format and it
      * should convert for our limits". ImageIO reads PNG, JPEG, GIF, BMP and
-     * TIFF; anything else (WebP, HEIC/HEIF, AVIF, ...) is converted by an
-     * image tool already on this computer, if there is one ([CONVERTERS]).
-     * The engine then fits the result to its size limit (avatar.fit).
+     * TIFF; WebP, HEIC/HEIF, AVIF and JPEG XL are converted by an image tool
+     * already on this computer, if there is one ([ConvertibleImage]). Other
+     * formats (SVG and the like, which are programs as much as pictures) are
+     * refused. The engine then fits the result to its size limit (avatar.fit).
      */
     fun ownPng(file: File): ByteArray? {
         val decoded = runCatching { readWithImageIO(file) }.getOrNull()
@@ -72,25 +73,20 @@ object Avatars {
             }
         }
 
-    /**
-     * Tools tried, in order, for a format ImageIO cannot read. Each writes
-     * one PNG frame (at most 512 px) to stdout; no shell, the path is one
-     * argument. They only ever read the user's own file.
-     */
-    private val CONVERTERS: List<(String) -> List<String>> = listOf(
-        { p -> listOf("magick", "$p[0]", "-auto-orient", "-thumbnail", "512x512", "png:-") },
-        { p -> listOf("convert", "$p[0]", "-auto-orient", "-thumbnail", "512x512", "png:-") },
-        { p -> listOf("dwebp", "-quiet", p, "-png", "-o", "-") },
-        { p -> listOf("ffmpeg", "-v", "error", "-i", p, "-frames:v", "1",
-                      "-vf", "scale='min(512,iw)':-2", "-f", "image2pipe", "-c:v", "png", "-") },
-    )
-
     private const val CONVERT_SECONDS = 30L
     private const val CONVERT_MAX_BYTES = 32 * 1024 * 1024
 
+    /**
+     * A format ImageIO cannot read goes to an image tool already on this
+     * computer -- but only a raster format told by its first bytes, with the
+     * tool's reader named, never the tool's own guess ([ConvertibleImage]:
+     * a file of drawing instructions could make it read other files into
+     * the picture that is then published). Anything else is refused.
+     */
     private fun readWithConverter(file: File): BufferedImage? {
-        for (command in CONVERTERS) {
-            val png = runCatching { run(command(file.absolutePath)) }.getOrNull() ?: continue
+        val kind = ConvertibleImage.kind(file) ?: return null
+        for (command in ConvertibleImage.commands(file.absolutePath, kind)) {
+            val png = runCatching { run(command) }.getOrNull() ?: continue
             val image = runCatching { ImageIO.read(java.io.ByteArrayInputStream(png)) }.getOrNull()
             if (image != null && image.width > 0 && image.height > 0) return image
         }
