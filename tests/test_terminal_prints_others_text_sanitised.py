@@ -103,3 +103,28 @@ def test_an_otr_errors_text_is_printed_clean(monkeypatch):
     errors = [p for p in printed if p.startswith("[otr error]")]
     assert len(errors) == 1
     _one_clean_line_each(errors)
+
+
+# -- a file offer's name (base64 inside the session: any byte, ESC included) ---------
+
+def test_an_offered_files_name_is_printed_clean_when_listed_and_accepted(monkeypatch):
+    import types
+
+    import otrv4plus_xmpp_files as files
+    printed = []
+    monkeypatch.setattr(files, "print", lambda *a, **k: printed.append(" ".join(map(str, a))))
+    name = "harmless\x1b]52;c;ZWNobyBwd25lZAo=\x07\x1b[2J\u202egpj.exe"
+    offer = types.SimpleNamespace(transfer_id=b"\xab" * 16, filename=name,
+                                  human_size=lambda: "1 KB")
+    t = types.SimpleNamespace(peer=ALICE, accepted=False, offer=offer)
+    accepted = []
+    mgr = types.SimpleNamespace(incoming={"ab" * 16: t}, outgoing={},
+                                find_incoming=lambda prefix: t,
+                                accept=lambda tid, ratchet: accepted.append(tid))
+    host = types.SimpleNamespace(_groups=None, _file_manager=mgr,
+                                 _file_transfer_ratchet=lambda peer: object())
+    files.FilesMixin._cmd_transfer(host, "")
+    files.FilesMixin._cmd_transfer(host, "accept abab")
+    assert accepted and len(printed) == 2
+    _one_clean_line_each(printed)
+    assert all("\x1b" not in line and "harmless" in line for line in printed)

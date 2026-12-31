@@ -4137,6 +4137,17 @@ built (what is shown; a field's variable and what is sent back are the
 server's own). `tests/test_xmpp_admin_forms.py`
 `TestTheServersTextIsShownClean` (2); the old code fails both.
 
+And a 1:1 file offer's name: every line that announces an offer showed it
+through `sanitise_filename`, but `/file` (the list) and `/file accept`
+printed the name as the peer wrote it. That name travels base64-encoded
+inside the session, so unlike anything in XML it can hold ESC itself: a
+contact could offer a file whose announced name looked harmless and have
+an escape sequence (OSC 52, the clipboard) written to the terminal when
+the user listed or accepted it. Both go through `sanitise_filename` now;
+the apps already received the sanitised name (`android_bridge/files.py`).
+`tests/test_terminal_prints_others_text_sanitised.py` (now 5); the old
+code fails the new test.
+
 ## J17 — One line in an IRC channel made every OTRv4+ client there start a handshake
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 20;

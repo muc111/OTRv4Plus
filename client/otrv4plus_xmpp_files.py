@@ -755,9 +755,11 @@ class FilesMixin:
                 return
             for key, t in mgr.incoming.items():
                 state = "receiving" if t.accepted else "offered to you"
+                # The offered name as the peer wrote it: base64 inside the
+                # session, so it can hold any byte, ESC included.
                 print("  in   %s  %s  %s  %s"
-                      % (key[:8], t.offer.filename, t.offer.human_size(),
-                         state))
+                      % (key[:8], _filetransfer.sanitise_filename(t.offer.filename),
+                         t.offer.human_size(), state))
             for key, t in mgr.outgoing.items():
                 state = "sending" if t.accepted else "awaiting accept"
                 print("  out  %s  %s  %s  %s"
@@ -782,7 +784,8 @@ class FilesMixin:
                           % _sanitise(transfer.peer, 128))
                     return
                 mgr.accept(transfer.offer.transfer_id, ratchet)
-                print("[file] accepting %s" % transfer.offer.filename)
+                print("[file] accepting %s"
+                      % _filetransfer.sanitise_filename(transfer.offer.filename))
             elif action == "decline":
                 mgr.decline(mgr.find_incoming(argument).offer.transfer_id)
             else:
