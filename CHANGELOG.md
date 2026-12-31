@@ -4,6 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.247-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.246 (below) with one more hardening, to how the terminal app is
+installed; the Android app itself behaves exactly as in rc.246. Client
+10.34.7; desktop 0.18.6 and Rust core 0.17.0 as before, and nothing on the
+wire changes. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 13.
+
+- **The terminal app's add-on Python packages are now checked before they
+  are installed** (docs/SECURITY_ISSUES.md M4). Setting it up on Termux, or
+  building it with build.sh (which the desktop installer runs too), fetched
+  some of them at whatever version was newest that day, without checking
+  them against anything -- on Termux, all of them. Every one now has a fixed
+  version and a fingerprint the download must match, the same versions the
+  Android app ships. One package that nothing used is no longer installed.
+
+Device test note: on Termux, the first start after updating runs the
+set-up once more and moves the Python packages to the fixed versions (a
+few minutes, building some of them); chat and calls as before. Otherwise as
+rc.246 says.
+
 ## Android 0.7.0-experimental.rc.246-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.245 (below) with one more hardening of the terminal app; the Android app

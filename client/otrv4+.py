@@ -649,7 +649,7 @@ class NetworkConstants:
 
 
 
-VERSION = "OTRv4+ 10.34.6"
+VERSION = "OTRv4+ 10.34.7"
 
 #: SMP passphrase length bounds, shared by both clients.
 #:
