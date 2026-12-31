@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "client"))
 
-from android_bridge import app_calls  # noqa: E402
+from android_bridge import app_calls, log_hygiene  # noqa: E402
 
 SECRET_LINE = "[voice-bind] role=caller x448=0123456789ab peer bob@example.i2p"
 
@@ -35,6 +35,9 @@ def phone(monkeypatch):
     saved = sys.stdout
     yield
     sys.stdout = saved
+    # A release build on the phone also installs the log hygiene (I10):
+    # leave the test process's logging as it found it.
+    log_hygiene.remove()
 
 
 def _set_debug_logging(on):
