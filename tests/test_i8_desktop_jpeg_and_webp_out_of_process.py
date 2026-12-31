@@ -150,7 +150,7 @@ def test_the_sandbox_cuts_off_the_network_the_home_and_the_environment():
 
 INSTALL_PACKAGES = {
     "debian": ("libjpeg-turbo-progs", "webp", "bubblewrap"),
-    "arch": ("libjpeg-turbo", "libwebp", "bubblewrap"),
+    "arch": ("libjpeg-turbo", "libwebp-utils", "bubblewrap"),    # Arch's libwebp has no dwebp
     "fedora": ("libjpeg-turbo-utils", "libwebp-tools", "bubblewrap"),
     "suse": ("libjpeg-turbo", "libwebp-tools", "bubblewrap"),
     "void": ("libjpeg-turbo-tools", "libwebp-tools", "bubblewrap"),

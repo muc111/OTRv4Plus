@@ -26,7 +26,8 @@
 #               libopus0 pulseaudio-utils libnotify-bin libjpeg-turbo-progs
 #               webp bubblewrap
 #       pacman: git python base-devel curl opus libpulse libnotify
-#               libjpeg-turbo libwebp bubblewrap, and rust if cargo is missing
+#               libjpeg-turbo libwebp-utils bubblewrap, and rust if cargo is
+#               missing
 #       dnf:    git python3 python3-devel gcc opus pulseaudio-utils libnotify
 #               libjpeg-turbo-utils libwebp-tools bubblewrap
 #       zypper: git python3 python3-devel gcc libopus0 pulseaudio-utils
@@ -255,7 +256,7 @@ case "$family" in
         # missing (not when rustup is installed: the two packages conflict).
         # -S and never -Sy: fresh package lists without the upgrade are a
         # partial upgrade.
-        base=(git python base-devel curl opus libpulse libnotify libjpeg-turbo libwebp bubblewrap)
+        base=(git python base-devel curl opus libpulse libnotify libjpeg-turbo libwebp-utils bubblewrap)
         command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || base+=(rust)
         jdk=(jdk21-openjdk) ;;
     fedora|suse)

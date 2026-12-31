@@ -4134,7 +4134,7 @@ work. The CAPTCHA is decoded off the window's thread
 (`captchaBitmap`, in `produceState`), so a slow tool cannot freeze the
 window. The installer brings the tools and bubblewrap on every system it
 installs for (apt: libjpeg-turbo-progs webp bubblewrap; pacman:
-libjpeg-turbo libwebp bubblewrap; dnf: libjpeg-turbo-utils libwebp-tools
+libjpeg-turbo libwebp-utils bubblewrap; dnf: libjpeg-turbo-utils libwebp-tools
 bubblewrap; zypper: libjpeg-turbo libwebp-tools bubblewrap; xbps:
 libjpeg-turbo-tools libwebp-tools bubblewrap), and CI checks each; on
 Qubes the chat template installs them and the desktop package recommends

@@ -174,7 +174,8 @@ can be left running after that. It:
      libopus0 pulseaudio-utils libnotify-bin libjpeg-turbo-progs webp
      bubblewrap`;
    * pacman: `git python base-devel curl opus libpulse libnotify
-     libjpeg-turbo libwebp bubblewrap`, and `rust` if `cargo` is missing. It never runs `pacman -Sy` (a partial
+     libjpeg-turbo libwebp-utils bubblewrap`, and `rust` if `cargo` is
+     missing. It never runs `pacman -Sy` (a partial
      upgrade): if pacman cannot download a package, update the system with
      `sudo pacman -Syu` and run it again;
    * dnf: `git python3 python3-devel gcc opus pulseaudio-utils libnotify

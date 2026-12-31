@@ -40,7 +40,8 @@ REAL = ("dirname", "grep", "readlink", "printf", "basename")
 BASE = {
     "apt": "git python3 python3-venv python3-dev build-essential curl libopus0 "
            "pulseaudio-utils libnotify-bin libjpeg-turbo-progs webp bubblewrap",
-    "pacman": "git python base-devel curl opus libpulse libnotify libjpeg-turbo libwebp bubblewrap",
+    "pacman": "git python base-devel curl opus libpulse libnotify libjpeg-turbo libwebp-utils "
+              "bubblewrap",
     "dnf": "git python3 python3-devel gcc opus pulseaudio-utils libnotify "
            "libjpeg-turbo-utils libwebp-tools bubblewrap",
     "zypper": "git python3 python3-devel gcc libopus0 pulseaudio-utils libnotify-tools "
