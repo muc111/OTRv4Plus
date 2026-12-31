@@ -4,6 +4,22 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.268-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.267 (below), with two small hardenings. Client 10.34.18 and desktop
+0.18.21; Rust core 0.17.0 as before, and nothing on the wire changes.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not
+yet tried on devices, and the last full device checklist was run on
+rc.194. Maintenance round 20.
+
+- rc.267's fix for private messages through rooms now recognises the room
+  however its address is capitalised (docs/SECURITY_ISSUES.md J15).
+- The Welcome room's list of people is capped at 2,000, so neither the
+  server nor a flood of joins can grow it without end (J16).
+
+Device test note: nothing to do beyond rc.267's (rooms and groups work as
+before); the Welcome room's People list shows as before.
+
 ## Android 0.7.0-experimental.rc.267-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.266 (below), with one fix for rooms and groups. Client 10.34.17 and
@@ -469,6 +485,13 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.21 — 2026-12-31 — pre-release
+
+With Android rc.268 and client 10.34.18 (above): a joined room is
+recognised however its address is capitalised (J15), and the Welcome
+room's list of people is capped at 2,000 (J16). Still pre-release; the last
+full device checklist was run on rc.194.
 
 ## Desktop 0.18.20 — 2026-12-31 — pre-release
 
