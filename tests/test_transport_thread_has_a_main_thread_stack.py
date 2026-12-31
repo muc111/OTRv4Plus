@@ -72,3 +72,31 @@ def test_on_androids_thread_stack_a_deep_parse_is_an_exception_not_a_crash():
                           text=True, timeout=120)
     assert done.returncode == 0, (done.returncode, done.stderr[-400:])
     assert "stack 8192 outcome RecursionError setting 1048576" in done.stdout, done.stdout
+
+
+def test_a_python_that_cannot_size_threads_still_starts_the_loop(monkeypatch):
+    """threading.stack_size raises RuntimeError where the platform cannot
+    set it: the loop must start on the default stack, not fail -- no
+    connection at all would be worse."""
+    import threading
+
+    from android_bridge import trace
+    from android_bridge.settings import ConnectionProfile
+
+    calls = []
+
+    def refusing(*args):
+        calls.append(args)
+        raise RuntimeError("setting stack size not supported")
+
+    monkeypatch.setattr(threading, "stack_size", refusing)
+    trace.TRACE.clear()
+    t = transport.XmppTransport(ConnectionProfile(jid="a@example.test", server="example.test"),
+                                "pw", on_payload=lambda *a: None, on_presence=lambda *a: None)
+    loop = t._ensure_loop()
+    try:
+        assert loop.is_running()
+        assert calls == [(transport.TRANSPORT_STACK_BYTES,)], "tried once, nothing to put back"
+        assert [e["event"] for e in trace.TRACE.events()].count("thread_stack_default") == 1
+    finally:
+        loop.call_soon_threadsafe(loop.stop)

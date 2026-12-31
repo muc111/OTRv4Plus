@@ -790,12 +790,20 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             # has 1 MiB, which ran out first: a segmentation fault, where
             # with room the same input raises RecursionError, which the
             # handlers catch. The setting is the process's, so it is put
-            # back once this thread exists.
-            previous = threading.stack_size(TRANSPORT_STACK_BYTES)
+            # back once this thread exists. A Python that cannot size its
+            # threads raises RuntimeError (ValueError for a size it will
+            # not take): the thread then starts as before, rather than not
+            # at all -- no connection would be worse than the default stack.
+            try:
+                previous = threading.stack_size(TRANSPORT_STACK_BYTES)
+            except (RuntimeError, ValueError):
+                previous = None
+                _TRACE.record("transport", "thread_stack_default", "warning")
             try:
                 thread.start()
             finally:
-                threading.stack_size(previous)
+                if previous is not None:
+                    threading.stack_size(previous)
             if not ready.wait(timeout=10):
                 raise TransportError("loop_start_failed",
                                      "the transport's event loop did not start")

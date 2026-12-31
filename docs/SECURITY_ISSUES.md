@@ -3912,5 +3912,9 @@ default; the code passes a value both times.)
 `tests/test_transport_thread_has_a_main_thread_stack.py` runs it in a
 child process with every new thread at 1 MiB, as on Android: the loop
 thread's stack is 8 MiB, the parse raises, the setting is restored; left
-out or not restored, it fails.
+out or not restored, it fails. A Python that cannot size its threads
+(`RuntimeError`; Android's libc can, `_POSIX_THREAD_ATTR_STACKSIZE`, but
+CI never runs this on a phone) starts the loop on the default stack with
+a `thread_stack_default` trace rather than not at all; a test makes
+`stack_size` refuse and checks the loop still runs.
 
