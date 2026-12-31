@@ -4,6 +4,19 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.249-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.248 (below), built the same way with one more check: the tool that
+compiles the APK's own encryption core is now checked by fingerprint in the
+build itself (docs/SECURITY_ISSUES.md M5, follow-up), as it already is in
+build.sh. The Android app behaves exactly as in rc.248. Client 10.34.8,
+desktop 0.18.6 and Rust core 0.17.0 as before, and nothing on the wire
+changes. Still `-experimental` and `-untested`: rc.218's group call fixes
+are not yet tried on devices, and the last full device checklist was run on
+rc.194. Maintenance round 13.
+
+Device test note: nothing new; as rc.248 says.
+
 ## Android 0.7.0-experimental.rc.248-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.247 (below) with the same check for the tool that builds the terminal
