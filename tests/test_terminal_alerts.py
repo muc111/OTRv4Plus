@@ -206,7 +206,7 @@ def test_a_1to1_file_offer_is_answered_with_y_or_n():
     assert c._quick_answer().pending() is None
 
 
-def test_received_files_can_be_opened_and_voice_notes_played():
+def test_received_files_can_be_opened_and_voice_notes_played(monkeypatch):
     """The terminal cannot draw an image or play audio itself, so /open and
     /play hand a received file to the OS (termux-open / termux-media-player on
     Termux, xdg-open on Linux). This pins that a completed transfer is
@@ -221,6 +221,7 @@ def test_received_files_can_be_opened_and_voice_notes_played():
     X = pytest.importorskip("otrv4plus_xmpp")
     from xmpp_double import bare_client
 
+    monkeypatch.setenv("OTRV4PLUS_FILE_DIR", tempfile.mkdtemp())
     c = bare_client(X.OTRv4PlusXMPP)
     d = tempfile.mkdtemp()
     pic = os.path.join(d, "cat.png")
@@ -245,12 +246,18 @@ def test_received_files_can_be_opened_and_voice_notes_played():
     opened = []
     c._hand_to_os = lambda path, audio: (opened.append((path, audio)) or (True, "x"))
 
+    # A copy named by its content (J33), with the same bytes.
+    def handed(expect_suffix, original, audio):
+        path, was_audio = opened[-1]
+        assert path.endswith(expect_suffix) and was_audio is audio
+        assert open(path, "rb").read() == open(original, "rb").read()
+
     c._cmd_open("aa")                      # the picture, by id prefix
-    assert opened[-1] == (pic, False)
+    handed("aaaaaaaa.png", pic, False)
     c._cmd_play("")                        # the newest voice note
-    assert opened[-1] == (note, True)
+    handed("bbbbbbbb.ogg", note, True)
     c._cmd_open("cat")                     # by filename fragment
-    assert opened[-1] == (pic, False)
+    handed("aaaaaaaa.png", pic, False)
 
     # A file no longer on disk is reported, never opened.
     os.remove(pic)
@@ -295,7 +302,7 @@ def test_sealed_received_file_opens_via_a_transient_view_and_export_writes_it(
 
     def fake_open_file(_dek, src, dst):
         with open(dst, "wb") as f:
-            f.write(b"PLAINTEXT-PNG")
+            f.write(b"\x89PNG\r\n\x1a\nPLAIN")
         return 13
     monkeypatch.setattr(ft, "at_rest_dek", lambda: object())
     monkeypatch.setattr(ft, "_core", types.SimpleNamespace(otrv_open_file=fake_open_file))
@@ -314,11 +321,11 @@ def test_sealed_received_file_opens_via_a_transient_view_and_export_writes_it(
     assert opened, "nothing was opened"
     view = opened[-1]
     assert view != container, "the sealed container was handed to the viewer"
-    assert ".views" in view and view.endswith("cat.png")
-    assert pathlib.Path(view).read_bytes() == b"PLAINTEXT-PNG"      # decrypted copy
+    assert ".views" in view and view.endswith("cccccccc.png")    # named by content (J33)
+    assert pathlib.Path(view).read_bytes() == b"\x89PNG\r\n\x1a\nPLAIN"  # decrypted copy
     # The persistent received directory holds only the sealed container.
     assert pathlib.Path(container).read_bytes() == b"SEALED"
 
     dest = os.path.join(root, "exported.png")
     c._cmd_export("cc " + dest)
-    assert pathlib.Path(dest).read_bytes() == b"PLAINTEXT-PNG"      # the deliberate plaintext-out
+    assert pathlib.Path(dest).read_bytes() == b"\x89PNG\r\n\x1a\nPLAIN"  # the deliberate plaintext-out

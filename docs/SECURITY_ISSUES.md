@@ -4075,6 +4075,30 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J33 — /open handed the OS a received file under its sender's name
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25;
+client 10.34.25, rc.275). The terminal XMPP client.**
+
+The terminal cannot draw a picture or play a sound, so `/open` and `/play`
+give a received file to the OS: `xdg-open` on Linux, `termux-open` or
+`termux-media-player` on Termux. Those pick the program by the file's NAME,
+and the copy handed over kept the name the sender chose. Only a verified
+contact can send a file, but one who meant harm could send `invoice.exe`
+or `notes.jar`: on a desktop with Wine or Java installed, `/open` ran it.
+
+The copy is named by its content now -- `<id>.<type>`, the type read from
+its first bytes (`sniff_extension`; "text" only without control bytes, as
+a program's header can be valid UTF-8) -- and only a picture, sound, video
+or PDF is handed over. Text is shown in the terminal, each line cleaned and
+capped: a desktop that guesses a file's type by its content can take text
+for a web page or an SVG and open a browser that fetches from the network,
+naming the user's address to whoever wrote it. Anything else (a program, an
+archive, the unknown) is refused with a line naming `/export`, which writes
+a copy to a path the user chooses.
+`tests/test_terminal_open_names_files_by_content.py` (7); the old client
+fails five.
+
 ## J32 — The terminal client's call notification named the caller by default
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25;

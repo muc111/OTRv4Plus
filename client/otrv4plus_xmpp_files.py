@@ -10,6 +10,7 @@ import otrv4plus_repo  # noqa: F401  (android_bridge importable from client/)
 import asyncio
 import otrv4plus_tasks as _tasks
 import os
+import shutil
 import time
 
 import otrv4plus_alerts as _alerts
@@ -602,25 +603,74 @@ class FilesMixin:
                 except OSError:
                     pass
 
+    #: What /open and /play hand to the OS (J33): content the client can name
+    #: by its first bytes as a picture, sound, video or PDF. Text is shown
+    #: here in the terminal, cleaned: a desktop that guesses by content can
+    #: take "text" for a web page and open a browser that fetches from the
+    #: network. Anything else -- a program, an archive, the unknown -- leaves
+    #: only through /export, to a path the user chose.
+    VIEWABLE = frozenset(("jpg", "png", "gif", "webp", "mp4", "mov", "mpg",
+                          "mp3", "ogg", "flac", "wav", "m4a", "pdf"))
+    TEXT_SHOWN = 64 * 1024
+    TEXT_LINES = 200
+
     def _materialise(self, row) -> "tuple[str | None, bool]":
         """A path a viewer can read for this received file, and whether it is a
-        transient copy to leave for Wipe/sweep. A sealed .otrv is decrypted to
-        a transient view in memory-then-disk; a plaintext file (an older build,
-        or a core without sealing) is used in place. None if it is gone."""
+        transient copy to leave for Wipe/sweep. None if it is gone.
+
+        Always a transient copy NAMED BY ITS CONTENT, "<id>.<type>", never by
+        the sender's name (J33): the OS opener picks its program by the name,
+        so a sender's "invoice.exe" or "notes.jar", handed over as it came,
+        ran under Wine or Java on a desktop that has them. A sealed .otrv is
+        decrypted into it; a plaintext file (an older build, or a core without
+        sealing) is copied."""
         path = row["path"]
         if not path or not os.path.exists(path):
             return None, False
-        if not path.endswith(_filetransfer.CONTAINER_SUFFIX):
-            return path, False                      # already plaintext
         self._sweep_views()                          # clear earlier views first
         try:
-            base = os.path.basename(path)[:-len(_filetransfer.CONTAINER_SUFFIX)] or "file"
-            dst = os.path.join(self._views_dir(), base)
-            _filetransfer._core.otrv_open_file(
-                _filetransfer.at_rest_dek(), path, dst)
-            return dst, True
+            dst = os.path.join(self._views_dir(), "%s.view" % row["id"])
+            if path.endswith(_filetransfer.CONTAINER_SUFFIX):
+                _filetransfer._core.otrv_open_file(
+                    _filetransfer.at_rest_dek(), path, dst)
+            else:
+                shutil.copyfile(path, dst)
+            with open(dst, "rb") as fh:
+                head = fh.read(32)
+            kind = _filetransfer.sniff_extension(head)
+            if kind == "txt" and any((b < 0x20 and b not in b"\t\n\r") or b == 0x7F
+                                     for b in head):
+                kind = "bin"            # a program's header can be valid UTF-8
+            named = os.path.join(self._views_dir(), "%s.%s" % (row["id"], kind))
+            os.replace(dst, named)
+            return named, True
         except Exception:
             return None, False
+
+    def _viewable(self, view: str, row) -> bool:
+        """J33: only content the client can name goes to the OS opener; text
+        is shown here instead, and anything else is refused."""
+        kind = os.path.splitext(view)[1][1:]
+        if kind in self.VIEWABLE:
+            return True
+        if kind == "txt":
+            self._show_text(view)
+        else:
+            print("[file] %s was not opened: it is not a picture, sound, video, "
+                  "PDF or text file. /export %s <path> writes a copy, if you "
+                  "trust it." % (_sanitise(row["name"], 80), row["id"]))
+        self._sweep_views()
+        return False
+
+    def _show_text(self, path: str) -> None:
+        """A received text file, shown in the terminal, every line cleaned."""
+        with open(path, "rb") as fh:
+            data = fh.read(self.TEXT_SHOWN + 1)
+        lines = data[:self.TEXT_SHOWN].decode("utf-8", errors="replace").splitlines()
+        for line in lines[:self.TEXT_LINES]:
+            print("[file] | " + _sanitise(line, 400))
+        if len(lines) > self.TEXT_LINES or len(data) > self.TEXT_SHOWN:
+            print("[file] | ... more: /export it to read the rest")
 
     def _show_metadata(self, path: str) -> None:
         """What the desktop viewer's Metadata tab shows for an image: whether
@@ -653,6 +703,8 @@ class FilesMixin:
             print("[file] %s is no longer available (wiped)."
                   % _sanitise(row["name"], 80))
             return
+        if not self._viewable(view, row):
+            return
         self._show_metadata(view)
         ok, how = self._hand_to_os(view, audio=row["voice"])
         if ok:
@@ -672,6 +724,8 @@ class FilesMixin:
         view, transient = self._materialise(row)
         if view is None:
             print("[voice] %s is no longer available." % _sanitise(row["name"], 80))
+            return
+        if not self._viewable(view, row):
             return
         ok, how = self._hand_to_os(view, audio=True)
         if ok:
