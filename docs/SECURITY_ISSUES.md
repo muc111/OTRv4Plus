@@ -4075,6 +4075,35 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J22 — The IRC client sent in the clear after an encrypted session ended, and /me always
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 22;
+client 10.34.21). The terminal IRC client.**
+
+Two ways what the user typed in an encrypted IRC conversation went out
+unencrypted:
+
+- When the peer QUIT, their session was torn down (`_on_peer_disconnected`)
+  and the conversation's next typed line went out as a plaintext PRIVMSG --
+  to whoever then held the nick, which on IRC anyone can take the moment
+  it is free. A red line said the session had ended; nothing stopped the
+  next one.
+- `/me` in a private conversation was always sent as a plaintext CTCP
+  ACTION, encrypted session or not, and shown in the encrypted panel as if
+  it were part of it.
+
+The IRC client now keeps the XMPP client's rule (`otrv4plus_mode.OtrMode`,
+which both are meant to share): a conversation is marked as OTR when the
+user runs `/otr` (before anything can fail) or the peer sends an OTR frame
+in a private message; the mark follows a peer's nick change and stays on
+the old nick too; only `/endotr` clears it. While it is marked and no
+session is up, a typed line or `/me` is not sent, and the conversation
+says why: `/otr <nick>` starts a new session, `/msg <nick> <text>` sends in
+the clear on purpose. With a session, `/me` goes encrypted like any line. A
+conversation that never asked for OTR, and channels, are as before.
+`tests/test_irc_no_plaintext_after_otr.py` (9); the old code of each of the
+three files fails its tests.
+
 ## J21 — After a restart a server could downgrade a pinned contact to plaintext
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 21;

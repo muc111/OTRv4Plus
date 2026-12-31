@@ -143,7 +143,7 @@ class Client:
         "_decline_smp_request", "_smp_verify", "_arm_secret_prompt",
         "_disarm_secret_prompt", "_panel_sec", "_active_peer",
         "_smp_session_ready", "_otr_panel", "_warn_inline_secret",
-        "_handle_trust_response",
+        "_handle_trust_response", "_refuse_plaintext_after_otr",
     )
 
     def __init__(self):

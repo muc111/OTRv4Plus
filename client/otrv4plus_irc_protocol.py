@@ -393,6 +393,12 @@ class IrcProtocolMixin:
             # A peer we are encrypted with just changed name.  The keys do
             # not follow, and the user has to be told rather than left
             # wondering why the new nick is a plaintext tab.
+            # J22: their wish for OTR does follow -- the new name gets no
+            # plaintext either, and the old one keeps the mark (someone else
+            # may take it).
+            _mode = getattr(self, "_otr_mode", None)
+            if _mode is not None and _mode.is_otr(sender):
+                _mode.request(new_nick)
             if sender != self.nick:
                 try:
                     if self.session_manager.has_session(sender):

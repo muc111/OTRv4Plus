@@ -53,6 +53,7 @@ from otrv4plus import (  # noqa: F401
     split_names_entry,
 )
 from otrv4plus_irc_net import IrcNetMixin
+from otrv4plus_mode import OtrMode
 from otrv4plus_irc_pacing import IrcPacingMixin
 from otrv4plus_irc_protocol import IrcProtocolMixin
 from otrv4plus_irc_ui import IrcUiMixin
@@ -155,6 +156,11 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
 
     def _init_state(self) -> None:
         """Complete __init__ attribute setup - called after threading.Event properties."""
+        # J22: which conversations have had OTR asked for (by /otr, or by the
+        # peer's own OTR frame). Until /endotr, nothing typed to them goes
+        # out in the clear -- not after their session ends, whoever then
+        # holds the nick. otrv4plus_mode, as the XMPP client uses it.
+        self._otr_mode = OtrMode()
         self.last_ping = time.time()
         self.connection_healthy = True
         self.connection_attempts = 0
@@ -783,6 +789,9 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
 
     def start_guided_otr_session(self, nick: str):
         """Kick off a DAKE handshake with nick."""
+        _mode = getattr(self, "_otr_mode", None)
+        if _mode is not None:
+            _mode.request(nick)
         if nick not in self.panel_manager.panels:
             self.panel_manager.add_panel(nick, "private")
         self._switch_panel(nick)
@@ -2024,6 +2033,11 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                     return
 
                 if "?OTRv4" in message:
+                    # The peer asked for OTR (J22): from here on nothing typed
+                    # to this nick goes out in the clear until /endotr.
+                    _mode = getattr(self, "_otr_mode", None)
+                    if _mode is not None:
+                        _mode.request(sender)
 
                     if hasattr(self, "_401_count"):
                         self._401_count.pop(sender, None)
@@ -2108,6 +2122,11 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
 
     def start_guided_otr_session(self, peer: str):
         """Start DAKE with peer by sending DAKE1."""
+        # Asked for here, before anything can fail (J22): a handshake that
+        # goes wrong must not leave this conversation sending in the clear.
+        _mode = getattr(self, "_otr_mode", None)
+        if _mode is not None:
+            _mode.request(peer)
         if (
             self.session_manager.has_session(peer)
             and self.session_manager.get_security_level(peer) != UIConstants.SecurityLevel.PLAINTEXT
@@ -2218,6 +2237,11 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
 
         elif cmd == "endotr" and len(parts) > 1:
             peer = parts[1]
+            # The one explicit end (J22): the user's own, so plaintext to this
+            # nick is theirs to send again.
+            _mode = getattr(self, "_otr_mode", None)
+            if _mode is not None:
+                _mode.clear(peer)
             try:
                 if hasattr(self.session_manager, "terminate_session"):
                     self.session_manager.terminate_session(peer, "user request")

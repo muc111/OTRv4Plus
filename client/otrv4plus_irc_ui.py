@@ -275,6 +275,26 @@ class IrcUiMixin:
         self.add_message("system", f"  OTR sess  : {len (self .session_manager .sessions )}")
         self.add_message("system", colorize("──────────────────────────────────────────", "cyan"))
 
+    def _refuse_plaintext_after_otr(self, target: str) -> bool:
+        """J22: True, and the user told why, when OTR was asked for with
+        [target] (otrv4plus_mode) but no session is up: what would go out is
+        plaintext -- after their session ended, to whoever now holds the
+        nick. /otr starts a new session; /msg sends in the clear on purpose;
+        /endotr makes the conversation plain again."""
+        if target[:1] in "#&+!" or self.session_manager.has_session(target):
+            return False                        # a channel, or encrypted now
+        _mode = getattr(self, "_otr_mode", None)
+        if _mode is None or not _mode.is_otr(target):
+            return False
+        self.add_message(
+            target,
+            colorize("⛔ Not sent: the encrypted conversation with this nick has "
+                     "ended, and it would go unencrypted. /otr %s starts a new one; "
+                     "/msg %s <text> sends in the clear on purpose." % (target, target),
+                     "red"),
+        )
+        return True
+
     def handle_chat_message(self, msg: str):
         """Send msg to active panel target, OTR-encrypted if session exists."""
         if not self.connected:
@@ -285,6 +305,8 @@ class IrcUiMixin:
             self.add_message("system", colorize("Switch to a chat panel first", "red"))
             return
         target = active.name
+        if self._refuse_plaintext_after_otr(target):
+            return
         if self.session_manager.has_session(target):
             enc = self.session_manager.encrypt_message(target, msg)
             if enc and self.send_otr_message(target, enc):
@@ -547,6 +569,14 @@ class IrcUiMixin:
             _t2 = self.panel_manager.active_panel or ""
             if _t2 and _t2 not in ("system", "debug"):
                 _mt = _sanitise(" ".join(parts[1:]), 490)
+                if _t2[:1] not in "#&+!" and (
+                        self.session_manager.has_session(_t2)
+                        or self._refuse_plaintext_after_otr(_t2)):
+                    # J22: in an encrypted conversation the action goes
+                    # encrypted, like any line; a CTCP ACTION is plaintext.
+                    if self.session_manager.has_session(_t2):
+                        self.handle_chat_message("/me " + _mt)
+                    return
                 self.send(f"PRIVMSG {_t2 } :\x01ACTION {_mt }\x01")
                 self.add_message(_t2, colorize(f"* {self .nick } {_mt }", "cyan"))
         elif cmd == "ctcp" and len(parts) > 2:
