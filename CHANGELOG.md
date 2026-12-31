@@ -4,6 +4,23 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.259-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.258 (below), with the terminal clients' advice tightened. Client
+10.34.11, desktop 0.18.14 and Rust core 0.17.0 as before, and nothing on
+the wire changes. Still `-experimental` and `-untested`: rc.218's group
+call fixes are not yet tried on devices, and the last full device
+checklist was run on rc.194. Maintenance round 15.
+
+- The terminal clients no longer suggest installing anything straight from
+  PyPI without checking it (docs/SECURITY_ISSUES.md M7): a group call with
+  no audio now points to `Rust/build.sh`, which installs the audio library
+  by its checksum, and `/tip` without a QR code just says the optional QR
+  library is not installed.
+
+Device test note: nothing on the phone changes; the APK carries these
+modules.
+
 ## Android 0.7.0-experimental.rc.258-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.257 (below), with every copy marked private. Client 10.34.11, desktop
