@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.246-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.245 (below) with one more hardening of the terminal app; the Android app
+itself behaves exactly as in rc.245. Client 10.34.6; desktop 0.18.6 and
+Rust core 0.17.0 as before, and nothing on the wire changes. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet tried
+on devices, and the last full device checklist was run on rc.194.
+Maintenance round 13.
+
+- **The terminal app no longer connects without its two safety checks**
+  (docs/SECURITY_ISSUES.md I6). It takes them from the same code the
+  Android app uses -- one refuses a server's booby-trapped or endless XML,
+  the other makes the server prove it knows your password -- and if that
+  code was missing it quietly went without both. Every documented way of
+  installing it includes them; without them it now refuses to start, and
+  says why.
+
+Device test note: nothing new on Android; as rc.245 says.
+
 ## Android 0.7.0-experimental.rc.245-untested — 2026-12-30 — release candidate: production, not yet independently audited
 
 rc.244 (below) with two more hardenings, found by sending both apps'
