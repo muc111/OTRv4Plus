@@ -4,6 +4,24 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.257-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.256 (below), with the phone's own log kept clean of what other people
+send. Desktop 0.18.14; client 10.34.11 and Rust core 0.17.0 as before, and
+nothing on the wire changes. Still `-experimental` and `-untested`:
+rc.218's group call fixes are not yet tried on devices, and the last full
+device checklist was run on rc.194. Maintenance round 15.
+
+- **Nothing a server or a contact sends ends up in the phone's system log**
+  (docs/SECURITY_ISSUES.md I10). When the chat library hit something it
+  could not read, it wrote the raw data to the log -- which can include
+  addresses and a stranger's unencrypted message -- and Android's log is
+  readable by some system apps and over USB debugging. In this release
+  build the log keeps only what kind of thing happened, never the data.
+  The diagnostics report is unchanged.
+
+Device test note: nothing to do differently. A debug build logs as before.
+
 ## Android 0.7.0-experimental.rc.256-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.255 (below) with the last of the crash fixes from rc.252's audit.
@@ -248,6 +266,22 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.14 — 2026-12-31 — pre-release
+
+With Android rc.257 (above). Still pre-release; the last full device
+checklist was run on rc.194.
+
+- **The system journal no longer records who you call, or what a server
+  sent** (docs/SECURITY_ISSUES.md I10). Started from the menu, the desktop
+  app's messages go to the system journal, which is kept on disk. The call
+  engine's progress lines ("calling <your contact>", "no answer from ...")
+  went there, and so did raw data the chat library could not read. The
+  engine's progress lines now go nowhere, and its log keeps only what kind
+  of thing happened. The diagnostics report is unchanged.
+
+Device test note: on the desktop, make a call, then check
+`journalctl --user -b | grep -i otrv4` shows no contact's address.
 
 ## Desktop 0.18.13 — 2026-12-31 — pre-release
 
