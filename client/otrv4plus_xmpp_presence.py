@@ -117,11 +117,15 @@ class PresenceMixin:
             return
 
     def _on_delivery_receipt(self, receipt):
-        """XEP-0184: fired when a peer acknowledges delivery of our message."""
+        """XEP-0184: fired when a peer acknowledges delivery of our message.
+
+        The id shown is the one the receipt names (our message's), and it is
+        sanitised: whoever sends the receipt writes it, and a character
+        reference in it is a real line break or control character."""
         try:
             peer = receipt["from"].bare
-            msg_id = receipt.get("id", "?")
-            print(f"[receipt] delivered to {_sanitise(peer, 128)} (id {msg_id})")
+            msg_id = receipt["receipt"] or "?"
+            print(f"[receipt] delivered to {_sanitise(peer, 128)} (id {_sanitise(msg_id, 128)})")
         except Exception:
             pass
 

@@ -4075,6 +4075,35 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J18 — The terminal client printed some of others' text raw
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 21;
+client 10.34.19). The terminal XMPP client.**
+
+The 1:1 path always sanitised a peer's decrypted text before printing it,
+but three places did not:
+
+- the secure-group module (`client/otrv4plus_groups.py`): a member's
+  decrypted message and identity, a plain room occupant's message, an
+  invitation's room name (`_ROOM_RE` excludes whitespace, not C1
+  controls), member identities in its status lines;
+- a delivery receipt's id (`_on_delivery_receipt`), which any stranger
+  writes -- and which was the receipt stanza's own id, not the id of our
+  message the receipt names;
+- an OTR error's text, which may quote what the peer sent.
+
+An XML character reference (`&#10;`, `&#x9b;`) is a real line break or
+control character once parsed. So one message could start a line of its
+own -- a fake `[group ...] alice (verified): ...` under the room's
+"(NOT end-to-end encrypted)" line, or a fake `[plain] alice: ...` from a
+receipt -- or put a C1 control sequence (CSI, U+009B) on the terminal.
+Now every line the group module prints is sanitised whole
+(`otrv4plus_sanitise`: none of its own lines has a line break or a colour,
+so nothing of ours is lost), and the receipt's id (now the one it names)
+and the error text go through `_sanitise`.
+`tests/test_terminal_prints_others_text_sanitised.py` (4); the old code of
+each of the three files fails its tests.
+
 ## J17 — One line in an IRC channel made every OTRv4+ client there start a handshake
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 20;

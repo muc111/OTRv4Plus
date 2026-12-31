@@ -1762,7 +1762,8 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
                     self._otr_executor, self.otr.handle_incoming_message, peer, body)
                 meta = None
         except Exception as e:
-            print(f"[otr error] from {peer}: {e}")
+            # Sanitised: an error's text may quote what the peer sent.
+            print(f"[otr error] from {peer}: {_sanitise(e, 200)}")
             self._send_final_revelations()
             return
         # L1: a session this frame ended (the peer's DISCONNECTED, an error)

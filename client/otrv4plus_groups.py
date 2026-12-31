@@ -53,6 +53,7 @@ import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import otrv4plus_muc as _muc
+from otrv4plus_sanitise import sanitise as _sanitise_text
 from android_bridge.events import (ErrorOccurred, FileTransferChanged,
                                    GroupChanged, GroupInvite, KeysPublished,
                                    RoomMessageReceived, SecurityState,
@@ -166,11 +167,22 @@ class TermuxGroups:
     is the terminal's `print` (whose session log redacts message bodies).
     """
 
+    #: The longest line printed (a room message's own bound, MAX_ROOM_MESSAGE).
+    MAX_PRINTED = 1 << 20
+
     def __init__(self, host: Any, state_dir: Optional[str],
                  printer: Callable[..., None] = print, *, core: Any = None,
                  clock: Callable[[], float] = time.time):
         self.host = host
-        self._print = printer
+        # Every line printed here can carry others' text -- a member's
+        # message, an occupant's, a nickname, an invitation's room name --
+        # and none of ours has a line break or a colour of its own. So each
+        # goes out sanitised whole, as the 1:1 path sanitises a peer's text:
+        # a line break in a message must not start a line of its own (a fake
+        # "[group ...]" line under the "NOT end-to-end encrypted" one), nor
+        # a control character reach the terminal.
+        self._print = lambda *parts, **kw: printer(
+            *(_sanitise_text(p, self.MAX_PRINTED) for p in parts), **kw)
         self._clock = clock
         self.groups = SecureGroups(send_room=self._send_room,
                                    send_room_volatile=self._send_room_volatile,
