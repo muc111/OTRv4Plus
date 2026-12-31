@@ -81,13 +81,13 @@ jobs:
       # (docs/LICENCE_TEXTS.md). Pinned, so a new rule cannot fail a push.
       - name: REUSE compliance
         run: |
-          python3 -m pip install --quiet "reuse==6.3.0"
+          python3 -m pip install --quiet --require-hashes -r tests/requirements-lint.txt   # reuse 6.3.0, by hash (M6)
           reuse lint
       # Undefined names, dead imports and variables (ruff.toml says what and
       # why). Pinned, like reuse above.
       - name: Lint (pyflakes rules)
         run: |
-          python3 -m pip install --quiet "ruff==0.17.6"
+          python3 -m pip install --quiet --require-hashes -r tests/requirements-lint.txt   # ruff 0.17.6, by hash (M6)
           ruff check --no-cache .
 
   tests:

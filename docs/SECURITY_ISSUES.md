@@ -3622,9 +3622,17 @@ by hash, and every other pip install in that job installs a wheel the job
 built; the CI lock is one more pin source, so its versions agree with every
 other. `tests/test_prosody_moderation_module.py` finds lupa in the lock.
 
+### Follow-up: the lint job (2026-12-31)
+
+python.yml's lint job installed reuse 6.3.0 and ruff 0.17.6 by version
+only. Both steps now read `tests/requirements-lint.txt` with
+--require-hashes: their whole closure, every PyPI file by hash, each
+version two weeks old or more (python-debian 1.1.1 rather than the
+newest); installed with hashes on Python 3.12, `pip check` clean. The test
+of python.yml now covers every pip install in the file.
+
 ### Residual
 
-The lint job installs reuse 6.3.0 and ruff 0.17.6 by version only;
-python-audit.yml installs pip-audit and research.yml cryptography the same
-way.
+python-audit.yml installs pip-audit, and research.yml cryptography, by
+version only.
 
