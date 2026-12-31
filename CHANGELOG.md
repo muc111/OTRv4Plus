@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.254-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.253 (below) with one more safeguard behind rc.252's crash fixes. Desktop
+0.18.8; client 10.34.10 and Rust core 0.17.0 as before, and nothing on the
+wire changes. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 13.
+
+- **More room for the part of the app that reads what arrives**
+  (docs/SECURITY_ISSUES.md J14, defence in depth). rc.252 stopped two kinds
+  of message built thousands of layers deep from closing the app. Both
+  could do it only because that part ran with the small amount of working
+  memory Android gives a new task. It now has as much as the app's main
+  task, so anything similar not yet found is turned away as an error
+  instead of closing the app.
+
+Device test note: nothing to do differently; chat, groups and calls behave
+as in rc.253.
+
 ## Android 0.7.0-experimental.rc.253-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.252 (below) with the last of the installer fixes: the Android app
@@ -191,6 +210,13 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.8 — 2026-12-31 — pre-release
+
+With Android rc.254 (above): the engine host's network thread starts with
+a main thread's stack (J14, defence in depth). On Linux threads already
+had that much, so the desktop behaves as before. Still pre-release; the
+last full device checklist was run on rc.194.
 
 ## Desktop 0.18.7 — 2026-12-31 — pre-release
 
