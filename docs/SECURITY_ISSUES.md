@@ -4043,9 +4043,8 @@ a tool only through `ConvertibleImage`.
 
 ## I8 — The desktop decoded a server's CAPTCHA and received PNGs with an old libpng
 
-**Status: RESOLVED for PNG and GIF (hardened 2026-12-31, maintenance round
-15); OPEN for JPEG and WebP until the desktop's Compose is upgraded (D6).
-The desktop app.**
+**Status: RESOLVED (hardened 2026-12-31: PNG and GIF in maintenance round
+15; JPEG and WebP in round 18, desktop 0.18.18). The desktop app.**
 
 ### What was wrong
 
@@ -4083,15 +4082,56 @@ JDK's reader has no such setting, so it was tried: on OpenJDK 21.0.13, an
 to 400 MiB, RGB and palette both, decodes through JavaImage in
 milliseconds with a few MiB of heap -- none is inflated on decode.
 
-### Still open
+### Follow-up: JPEG and WebP in a separate, sandboxed process (desktop 0.18.18)
 
-JPEG (libjpeg-turbo) and WebP (libwebp) inside Skiko 0.8.18 are as old as
-its libpng. The JDK's own JPEG reader is native code too, so moving JPEG
-would not take native code out of the path. Both are fixed by the Compose
-upgrade D6 holds (#29/#32), or by decoding in a separate process the
-desktop could sandbox; until then a JPEG CAPTCHA, and a JPEG or WebP a
-verified contact sent and the user opened, reach native code in the
-desktop's process.
+Until this, JPEG (libjpeg-turbo) and WebP (libwebp) inside Skiko 0.8.18,
+as old as its libpng, decoded a JPEG CAPTCHA and any JPEG or WebP a
+verified contact or a group member sent and the user opened, in the
+desktop's own process. The JDK's own JPEG reader is native code too, so
+moving JPEG to it would not have taken native code out of the path.
+
+Now `ExternalImage`
+(`desktop/src/main/kotlin/org/otrv4plus/desktop/ExternalImage.kt`) hands
+them to the system's `djpeg -pnm` and `dwebp -pam`: the distribution's
+libjpeg-turbo and libwebp, with its security updates, in a process of
+their own. The picture goes in on stdin; the pixels come back on stdout as
+PNM or PAM, read strictly in Kotlin (8 bits, grey, RGB or RGBA, exactly as
+many bytes as the header says); the width and height are read here first,
+from the header, in Kotlin, and a picture past the limit is refused before
+anything runs. A larger one is scaled down by the tool while decoding
+(djpeg's M/8, dwebp's -scale). A tool that is slow (10 s), fails, or
+writes more than the pixels asked for shows nothing. The environment is
+empty, stderr discarded, the working directory `/`.
+
+Where bubblewrap works -- installed, user namespaces allowed, the tool
+under /usr -- the tool runs in its sandbox: every namespace new (no
+network), a new session (no TIOCSTI into a terminal), no capabilities,
+`/usr` read-only and nothing else of the system or the home directory, an
+empty environment. That is found once per format by decoding a 2 x 1
+probe; where it fails the tool still runs, as a separate process. So a
+decoder bug reaches neither the conversations in the app's memory nor,
+sandboxed, the user's files or the network.
+
+Nothing falls back to Skia: without `djpeg` or `dwebp` the preview says
+which tool is missing and from which library, and the other tabs still
+work. The CAPTCHA is decoded off the window's thread
+(`captchaBitmap`, in `produceState`), so a slow tool cannot freeze the
+window. The installer brings the tools and bubblewrap on every system it
+installs for (apt: libjpeg-turbo-progs webp bubblewrap; pacman:
+libjpeg-turbo libwebp bubblewrap; dnf: libjpeg-turbo-utils libwebp-tools
+bubblewrap; zypper: libjpeg-turbo libwebp-tools bubblewrap; xbps:
+libjpeg-turbo-tools libwebp-tools bubblewrap), and CI checks each; on
+Qubes the chat template installs them and the desktop package recommends
+them.
+
+Skia now decodes only the app's own icon, from its own jar.
+
+Residuals: without bubblewrap, or where user namespaces are refused, a
+decoder bug runs as the user, in a process of its own: it cannot read the
+app's memory where ptrace is limited to descendants (Yama's default on
+Ubuntu, Debian, Fedora and Arch), but it can read the user's files and
+reach the network. An animated WebP is not shown (dwebp reads one frame of
+none).
 
 ### Regression gate
 
@@ -4100,10 +4140,29 @@ PNG and GIF read in Java; the JDK's readers are the ones registered; JPEG,
 WebP and anything else are not taken; a 100,000 x 100,000 claim and a real
 picture past the limit refused; subsampling within the limit at the
 smallest step. Leaving out the refusal, the subsampling or GIF fails it.
-`tests/test_i8_desktop_decodes_png_and_gif_in_java.py`: every Skia decode
-of outside data comes after `JavaImage.handles` declined the bytes (the
-app's own icon is the one other), and JavaImage keeps to the JDK's readers
+`tests/test_i8_desktop_decodes_png_and_gif_in_java.py`: no Skia decode of
+outside data remains (the app's own icon is the one), the viewer and the
+CAPTCHA take the Java path first, and JavaImage keeps to the JDK's readers
 and memory.
+
+The follow-up: `desktop/src/test/kotlin/org/otrv4plus/desktop/ExternalImageTest.kt`
+(7): formats told by their first bytes; JPEG and WebP sizes from every
+kind of header (baseline and progressive JPEG, lossy, lossless and
+extended WebP) and none from a cut or broken one; PNM and PAM read
+strictly (short, long, 16-bit, the wrong tuple type, a field twice, too
+many pixels, an oversized number all refused); djpeg's and dwebp's scaling
+within the limit; a 60,000 x 60,000 claim refused before any tool runs;
+and real pictures decoded by the system's tools, scaled when asked, in the
+sandbox (CI installs the tools and sets OTRV4PLUS_EXPECT_SANDBOX).
+`tests/test_i8_desktop_jpeg_and_webp_out_of_process.py` (6): Skia decodes
+only the icon; the viewer, its facts and the CAPTCHA go to Java or the
+tools, the CAPTCHA off the window's thread; the tools run by path with an
+empty environment, a timeout and no shell; the sandbox's arguments are
+whole, and RUN HERE they leave only the loopback interface, no connection
+out, no environment, no home directory, a read-only /usr and a session of
+its own; the installer brings the tools on all five families and CI checks
+them. Dropping `--unshare-all`, `--new-session` or `--clearenv` fails two
+tests each.
 
 ## I9 — On the desktop, a copied message went into the clipboard history in plain text
 

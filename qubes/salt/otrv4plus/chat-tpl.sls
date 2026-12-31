@@ -18,6 +18,9 @@ chat-runtime:
       - xterm
       - openjdk-21-jre            # the desktop GUI (otrv4plus-desktop)
       - libnotify-bin             # notify-send: content-free notifications, shown by dom0
+      - libjpeg-turbo-progs       # djpeg: others' JPEG pictures, read in a separate process (I8)
+      - webp                      # dwebp: others' WebP pictures, likewise
+      - bubblewrap                # the sandbox djpeg and dwebp run in
       - gpgv
     - install_recommends: false
 

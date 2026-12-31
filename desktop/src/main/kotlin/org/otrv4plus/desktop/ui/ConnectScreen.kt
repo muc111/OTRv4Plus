@@ -41,6 +41,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import org.otrv4plus.android.connection.ConnectProblem
 import org.otrv4plus.desktop.AppModel
+import org.otrv4plus.desktop.ExternalImage
 import org.otrv4plus.desktop.JavaImage
 import org.otrv4plus.desktop.SignInForm
 
@@ -201,19 +202,13 @@ private fun CaptchaBlock(
     onCancel: () -> Unit,
 ) {
     var answer by remember { mutableStateOf("") }
-    val bitmap = remember(captcha.imageBase64) {
-        runCatching {
-            val bytes = java.util.Base64.getDecoder().decode(captcha.imageBase64)
-            // The server has proved nothing yet, and Android decodes this in
-            // an isolated process: here PNG and GIF, what CAPTCHAs are, go to
-            // the JDK's Java readers, never Skia's native code (I8).
-            if (JavaImage.handles(bytes)) {
-                JavaImage.decode(bytes, CAPTCHA_PIXELS)?.toComposeImageBitmap()
-            } else {
-                org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap()
-            }
-        }.getOrNull()
+    // Off the window's thread: a JPEG or WebP is read by another process.
+    val decoded by androidx.compose.runtime.produceState<CaptchaImage?>(null, captcha.imageBase64) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            CaptchaImage(captchaBitmap(captcha.imageBase64))
+        }
     }
+    val bitmap = decoded?.bitmap
     Text("Create the account", style = MaterialTheme.typography.titleSmall)
     Text(captcha.instructions.ifBlank {
              "Type the characters shown in the image to prove you are a person."
@@ -222,6 +217,8 @@ private fun CaptchaBlock(
     if (bitmap != null) {
         Image(bitmap = bitmap, contentDescription = "CAPTCHA challenge image",
               modifier = Modifier.height(96.dp))
+    } else if (decoded == null) {
+        Text("Reading the CAPTCHA image…", style = MaterialTheme.typography.bodySmall)
     } else {
         Text("The CAPTCHA image could not be shown. Cancel and create the " +
              "account on the server's web page instead.",
@@ -243,6 +240,23 @@ private fun CaptchaBlock(
         TextButton(onClick = onCancel) { Text("Cancel") }
     }
 }
+
+private class CaptchaImage(val bitmap: androidx.compose.ui.graphics.ImageBitmap?)
+
+/**
+ * The server's CAPTCHA, or null. The server has proved nothing yet, and
+ * Android decodes this in an isolated process: here PNG and GIF, what
+ * CAPTCHAs are, go to the JDK's Java readers, JPEG and WebP to the system's
+ * djpeg or dwebp in a separate process, and nothing to Skia's decoders (I8).
+ */
+internal fun captchaBitmap(base64: String): androidx.compose.ui.graphics.ImageBitmap? = runCatching {
+    val bytes = java.util.Base64.getDecoder().decode(base64)
+    if (JavaImage.handles(bytes)) {
+        JavaImage.decode(bytes, CAPTCHA_PIXELS)?.toComposeImageBitmap()
+    } else {
+        (ExternalImage.decode(bytes, CAPTCHA_PIXELS) as? ExternalImage.Result.Image)?.image?.toComposeImageBitmap()
+    }
+}.getOrNull()
 
 /** N1: shown under a SAM host that is not this machine. */
 internal const val SAM_ELSEWHERE_WARNING =

@@ -23,14 +23,17 @@
 # What it changes outside this clone (with sudo, or doas):
 #   - packages:
 #       apt:    git python3 python3-venv python3-dev build-essential curl
-#               libopus0 pulseaudio-utils libnotify-bin
-#       pacman: git python base-devel curl opus libpulse libnotify, and rust
-#               if cargo is missing
+#               libopus0 pulseaudio-utils libnotify-bin libjpeg-turbo-progs
+#               webp bubblewrap
+#       pacman: git python base-devel curl opus libpulse libnotify
+#               libjpeg-turbo libwebp bubblewrap, and rust if cargo is missing
 #       dnf:    git python3 python3-devel gcc opus pulseaudio-utils libnotify
+#               libjpeg-turbo-utils libwebp-tools bubblewrap
 #       zypper: git python3 python3-devel gcc libopus0 pulseaudio-utils
-#               libnotify-tools
+#               libnotify-tools libjpeg-turbo libwebp-tools bubblewrap
 #       xbps:   git python3 python3-devel base-devel curl opus
-#               pulseaudio-utils libnotify
+#               pulseaudio-utils libnotify libjpeg-turbo-tools libwebp-tools
+#               bubblewrap
 #     and curl if it is missing (dnf, zypper)
 #   - a JDK 21, if none is installed: openjdk-21-jdk, jdk21-openjdk,
 #     java-21-openjdk-devel or openjdk21. Fedora no longer packages it, so
@@ -225,44 +228,51 @@ raise SystemExit(not os.path.exists(os.path.join(s.get_config_var("LIBDIR") or "
     command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || command -v curl >/dev/null \
         || need+=("curl (or Rust 1.91+)")
     find_jdk || need+=("JDK 21")
-    [ "$family" != gentoo ] || hint=" On Gentoo: sudo emerge --noreplace dev-vcs/git dev-lang/python media-libs/opus media-libs/libpulse x11-libs/libnotify dev-java/openjdk-bin:21 net-vpn/i2pd"
+    [ "$family" != gentoo ] || hint=" On Gentoo: sudo emerge --noreplace dev-vcs/git dev-lang/python media-libs/opus media-libs/libpulse x11-libs/libnotify media-libs/libjpeg-turbo media-libs/libwebp sys-apps/bubblewrap dev-java/openjdk-bin:21 net-vpn/i2pd"
     if [ "${#need[@]}" -gt 0 ]; then
         list="$(printf ', %s' "${need[@]}")"
         die "this system's package manager is not one this script uses (apt, pacman, dnf, zypper, xbps), so nothing was installed. Install ${list#, }, then run this again.$hint"
     fi
-    echo "(no apt, pacman, dnf, zypper or xbps here: using what is installed. Calls also need libopus and parec/pacat, and I2P a router such as i2pd)"
+    echo "(no apt, pacman, dnf, zypper or xbps here: using what is installed. Calls also need libopus and parec/pacat, received JPEG and WebP pictures djpeg and dwebp (best with bubblewrap), and I2P a router such as i2pd)"
 }
 
 step "Installing what the build and the app need ($family)"
 # Python's development files (python3-dev, python3-devel) are libpython3.X.so,
 # which the Rust core links when build.sh runs its tests; Arch's python has
 # it. notify-send, which the app's notifications use: libnotify. parec and
-# pacat: pulseaudio-utils, or Arch's libpulse.
+# pacat: pulseaudio-utils, or Arch's libpulse. djpeg and dwebp read the JPEG
+# and WebP pictures others send, in a separate process, and bubblewrap
+# sandboxes them (docs/SECURITY_ISSUES.md I8): libjpeg-turbo's and libwebp's
+# tools, packaged under a different name on each system.
 case "$family" in
     debian)
         root apt-get update -qq
-        base=(git python3 python3-venv python3-dev build-essential curl libopus0 pulseaudio-utils libnotify-bin)
+        base=(git python3 python3-venv python3-dev build-essential curl libopus0 pulseaudio-utils libnotify-bin
+              libjpeg-turbo-progs webp bubblewrap)
         jdk=(openjdk-21-jdk) ;;
     arch)
         # Arch's Rust is current, so it comes from pacman when cargo is
         # missing (not when rustup is installed: the two packages conflict).
         # -S and never -Sy: fresh package lists without the upgrade are a
         # partial upgrade.
-        base=(git python base-devel curl opus libpulse libnotify)
+        base=(git python base-devel curl opus libpulse libnotify libjpeg-turbo libwebp bubblewrap)
         command -v cargo >/dev/null || [ -x "$HOME/.cargo/bin/cargo" ] || base+=(rust)
         jdk=(jdk21-openjdk) ;;
     fedora|suse)
         # curl only when it is missing: Fedora's curl-minimal provides it
         # too, and conflicts with curl.
         if [ "$family" = fedora ]; then
-            base=(git python3 python3-devel gcc opus pulseaudio-utils libnotify)
+            base=(git python3 python3-devel gcc opus pulseaudio-utils libnotify
+                  libjpeg-turbo-utils libwebp-tools bubblewrap)
         else
-            base=(git python3 python3-devel gcc libopus0 pulseaudio-utils libnotify-tools)
+            base=(git python3 python3-devel gcc libopus0 pulseaudio-utils libnotify-tools
+                  libjpeg-turbo libwebp-tools bubblewrap)
         fi
         command -v curl >/dev/null || base+=(curl)
         jdk=(java-21-openjdk-devel) ;;
     void)
-        base=(git python3 python3-devel base-devel curl opus pulseaudio-utils libnotify)
+        base=(git python3 python3-devel base-devel curl opus pulseaudio-utils libnotify
+              libjpeg-turbo-tools libwebp-tools bubblewrap)
         jdk=(openjdk21) ;;
 esac
 case "$family" in

@@ -62,8 +62,16 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' && github.ref != 'refs/heads/dev' }}
           gradle-version: "8.14.3"
 
+      # ExternalImageTest decodes real JPEG and WebP pictures with these, in
+      # bubblewrap's sandbox, as the app does (docs/SECURITY_ISSUES.md I8);
+      # without them its end-to-end test would be skipped.
+      - name: The tools that read others' JPEG and WebP, and their sandbox
+        run: sudo apt-get install -y -qq libjpeg-turbo-progs webp bubblewrap
+
       - name: Build and test
         working-directory: desktop
+        env:
+          OTRV4PLUS_EXPECT_SANDBOX: "1"
         # Verified against gradle/verification-metadata.xml once it is
         # committed; until then this run WRITES it (SHA-256 of every jar it
         # downloaded), for review and commit -- the offline Qubes build
@@ -166,6 +174,8 @@ jobs:
           .venv/bin/python -s -c "import desktop_bridge.host"
           # i2pd was installed and, being masked, left stopped, with a note.
           command -v i2pd || test -x /usr/sbin/i2pd
+          # The tools that read others' JPEG and WebP, and their sandbox (I8).
+          command -v djpeg && command -v dwebp && command -v bwrap
           grep -q 'i2pd.service is masked here' /tmp/install.log
           if systemctl is-active --quiet i2pd; then exit 1; fi
 
@@ -263,6 +273,11 @@ jobs:
           su - builder -c "cd '$GITHUB_WORKSPACE' && .venv/bin/python -s -c 'import desktop_bridge.host'"
           # The I2P router was installed (Fedora: from i2pd's COPR).
           command -v i2pd
+          # The tools that read others' JPEG and WebP pictures, and their
+          # sandbox (I8), each under its own package name here.
+          command -v djpeg
+          command -v dwebp
+          command -v bwrap
 
       - name: On Arch, the newer JDK stayed the default java
         if: matrix.image == 'archlinux:latest'

@@ -34,16 +34,13 @@ def _skia_decodes():
     return sorted(found)
 
 
-def test_every_skia_decode_of_outside_data_comes_after_javaimage():
+def test_no_skia_decode_of_outside_data_remains():
+    """Since the JPEG and WebP follow-up (desktop 0.18.18) Skia decodes only
+    the app's own icon, from its own jar: PNG and GIF go to JavaImage, JPEG
+    and WebP to the system's tools (ExternalImage, and
+    tests/test_i8_desktop_jpeg_and_webp_out_of_process.py)."""
     decodes = _skia_decodes()
-    # The app's own icon, from its own jar, is the one decode of our data.
-    outside = [(f, n) for f, n in decodes if f != "Main.kt"]
-    assert {f for f, _ in outside} == {os.path.join("ui", "FileViewer.kt"),
-                                       os.path.join("ui", "ConnectScreen.kt")}, decodes
-    for name, number in outside:
-        lines = _read(name).splitlines()
-        before = "\n".join(lines[max(0, number - 16):number - 1])
-        assert "JavaImage.handles(bytes)" in before, (name, number)
+    assert [f for f, _ in decodes] == ["Main.kt"], decodes
     main = _read("Main.kt")
     assert 'getResourceAsStream("/otrv4plus.png")' in main
 
@@ -51,13 +48,13 @@ def test_every_skia_decode_of_outside_data_comes_after_javaimage():
 def test_the_viewer_and_the_captcha_take_the_java_path_first():
     viewer = _read("ui", "FileViewer.kt")
     body = viewer[viewer.index("private fun ImageBody("):]
-    assert body.index("JavaImage.handles(bytes)") < body.index("Codec.makeFromData")
+    assert body.index("JavaImage.handles(bytes)") < body.index("ExternalImage.decode(bytes")
     assert "JavaImage.decode(bytes, MAX_PREVIEW_PIXELS)" in body
     facts = viewer[viewer.index("internal fun readViewerFacts("):]
-    assert facts.index("JavaImage.handles(bytes)") < facts.index("Codec.makeFromData")
+    assert facts.index("JavaImage.handles(bytes)") < facts.index("ExternalImage.size(bytes)")
     connect = _read("ui", "ConnectScreen.kt")
-    captcha = connect[connect.index("private fun CaptchaBlock("):]
-    assert captcha.index("JavaImage.handles(bytes)") < captcha.index("Image.makeFromEncoded")
+    captcha = connect[connect.index("internal fun captchaBitmap("):]
+    assert captcha.index("JavaImage.handles(bytes)") < captcha.index("ExternalImage.decode(bytes")
     assert "JavaImage.decode(bytes, CAPTCHA_PIXELS)" in captcha
 
 

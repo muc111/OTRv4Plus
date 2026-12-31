@@ -171,21 +171,31 @@ can be left running after that. It:
 
 1. installs the packages it needs:
    * apt: `git python3 python3-venv python3-dev build-essential curl
-     libopus0 pulseaudio-utils libnotify-bin`;
-   * pacman: `git python base-devel curl opus libpulse libnotify`, and
-     `rust` if `cargo` is missing. It never runs `pacman -Sy` (a partial
+     libopus0 pulseaudio-utils libnotify-bin libjpeg-turbo-progs webp
+     bubblewrap`;
+   * pacman: `git python base-devel curl opus libpulse libnotify
+     libjpeg-turbo libwebp bubblewrap`, and `rust` if `cargo` is missing. It never runs `pacman -Sy` (a partial
      upgrade): if pacman cannot download a package, update the system with
      `sudo pacman -Syu` and run it again;
-   * dnf: `git python3 python3-devel gcc opus pulseaudio-utils libnotify`,
-     and `curl` if it is missing;
+   * dnf: `git python3 python3-devel gcc opus pulseaudio-utils libnotify
+     libjpeg-turbo-utils libwebp-tools bubblewrap`, and `curl` if it is
+     missing;
    * zypper: `git python3 python3-devel gcc libopus0 pulseaudio-utils
-     libnotify-tools`, and `curl` if it is missing;
+     libnotify-tools libjpeg-turbo libwebp-tools bubblewrap`, and `curl` if
+     it is missing;
    * xbps: `git python3 python3-devel base-devel curl opus
-     pulseaudio-utils libnotify`;
+     pulseaudio-utils libnotify libjpeg-turbo-tools libwebp-tools
+     bubblewrap`;
    * anywhere else: nothing. It checks for git, Python and its development
      files, a C compiler, curl (or Rust) and JDK 21, and names any that are
      missing (on Gentoo, with the `emerge` line). Calls also need libopus
      and `parec`/`pacat`; `Rust/build.sh` says when they are missing.
+
+   `djpeg` and `dwebp` (libjpeg-turbo's and libwebp's tools) show the JPEG
+   and WebP pictures others send: the app runs them as separate programs,
+   inside bubblewrap's sandbox where it works, rather than decoding the
+   pictures itself (docs/SECURITY_ISSUES.md I8). Without them such a
+   picture's preview says which is missing; its other tabs still work.
 
    Python's development files (`python3-dev`, `python3-devel`) are there
    for `libpython3.X.so`, which the Rust core links when `Rust/build.sh`

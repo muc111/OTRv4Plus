@@ -62,6 +62,7 @@ import org.otrv4plus.android.crypto.HiddenData
 import org.otrv4plus.android.crypto.MetadataChoice
 import org.otrv4plus.android.crypto.PdfScan
 import org.otrv4plus.android.crypto.SafeView
+import org.otrv4plus.desktop.ExternalImage
 import org.otrv4plus.desktop.JavaImage
 import java.io.File
 
@@ -238,6 +239,11 @@ internal const val NOT_SHOWN_HERE =
 /** Pictures larger than this many pixels are not decoded for the preview. */
 private const val MAX_PREVIEW_PIXELS = 50_000_000L
 
+/** Why a JPEG or WebP is not shown when its decoder is not installed (I8). */
+internal fun missingDecoder(format: ExternalImage.Format): String =
+    "is not shown: ${format.name} pictures are read by ${format.tool} (from ${format.library}) " +
+        "in a separate process, and it is not installed"
+
 @Composable
 private fun ImageBody(path: String) {
     var bitmap by remember(path) { mutableStateOf<ImageBitmap?>(null) }
@@ -258,11 +264,14 @@ private fun ImageBody(path: String) {
                         ?: return@runCatching Pair(null, "could not be decoded")
                     return@runCatching Pair(image.toComposeImageBitmap(), null)
                 }
-                val codec = org.jetbrains.skia.Codec.makeFromData(org.jetbrains.skia.Data.makeFromBytes(bytes))
-                if (codec.width.toLong() * codec.height > MAX_PREVIEW_PIXELS) {
-                    return@runCatching Pair(null, "too large to preview (${codec.width} × ${codec.height})")
+                // JPEG and WebP: the system's djpeg or dwebp, in a separate
+                // process and a sandbox, never Skia's 2024 copies (I8).
+                when (val r = ExternalImage.decode(bytes, MAX_PREVIEW_PIXELS)) {
+                    is ExternalImage.Result.Image -> Pair(r.image.toComposeImageBitmap(), null)
+                    is ExternalImage.Result.TooLarge -> Pair(null, "too large to preview (${r.width} × ${r.height})")
+                    is ExternalImage.Result.Missing -> Pair(null, missingDecoder(r.format))
+                    ExternalImage.Result.Failed -> Pair(null, "could not be decoded")
                 }
-                Pair(org.jetbrains.skia.Image.makeFromEncoded(bytes).toComposeImageBitmap(), null)
             }.getOrElse { Pair(null, "could not be decoded") }
         }
         bitmap = result.first
@@ -386,10 +395,9 @@ internal fun readViewerFacts(path: String, name: String, kind: SafeView.Kind,
             // Even a header is read by Java for PNG and GIF (I8): libpng
             // handles the palette and transparency chunks there.
             JavaImage.size(bytes)?.let { (w, h) -> width = w; height = h }
-        } else runCatching {
-            val codec = org.jetbrains.skia.Codec.makeFromData(org.jetbrains.skia.Data.makeFromBytes(bytes))
-            width = codec.width.takeIf { it > 0 }
-            height = codec.height.takeIf { it > 0 }
+        } else {
+            // JPEG and WebP: read from the header here, in Kotlin (I8).
+            ExternalImage.size(bytes)?.let { (w, h) -> width = w; height = h }
         }
         val exif = ExifReader.read(bytes)
         FileFacts.position(exif.latLong)?.let(extra::add)

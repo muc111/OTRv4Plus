@@ -34,15 +34,19 @@ REAL = ("dirname", "grep", "readlink", "printf", "basename")
 
 # What each family installs first. Python's development files are there for
 # libpython3.X.so, which the Rust core's tests link (Arch's python has it);
-# notify-send (libnotify) for the app's notifications; parec/pacat for calls.
+# notify-send (libnotify) for the app's notifications; parec/pacat for calls;
+# djpeg and dwebp, sandboxed by bubblewrap, for others' JPEG and WebP (I8).
 # Then a JDK 21 if there is none, then i2pd if no router runs.
 BASE = {
     "apt": "git python3 python3-venv python3-dev build-essential curl libopus0 "
-           "pulseaudio-utils libnotify-bin",
-    "pacman": "git python base-devel curl opus libpulse libnotify",
-    "dnf": "git python3 python3-devel gcc opus pulseaudio-utils libnotify",
-    "zypper": "git python3 python3-devel gcc libopus0 pulseaudio-utils libnotify-tools",
-    "xbps": "git python3 python3-devel base-devel curl opus pulseaudio-utils libnotify",
+           "pulseaudio-utils libnotify-bin libjpeg-turbo-progs webp bubblewrap",
+    "pacman": "git python base-devel curl opus libpulse libnotify libjpeg-turbo libwebp bubblewrap",
+    "dnf": "git python3 python3-devel gcc opus pulseaudio-utils libnotify "
+           "libjpeg-turbo-utils libwebp-tools bubblewrap",
+    "zypper": "git python3 python3-devel gcc libopus0 pulseaudio-utils libnotify-tools "
+              "libjpeg-turbo libwebp-tools bubblewrap",
+    "xbps": "git python3 python3-devel base-devel curl opus pulseaudio-utils libnotify "
+            "libjpeg-turbo-tools libwebp-tools bubblewrap",
 }
 INSTALL = {
     "apt": "apt-get install -y",
