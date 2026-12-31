@@ -3448,3 +3448,32 @@ existing 0755 `logs` directory is closed; a chosen, existing 0644 file is
 made 0600 and appended to, its directory untouched. All three fail with
 the old opener.
 
+## I6 — Without android_bridge, the terminal client connected with neither stream guard
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 13). The
+terminal XMPP client.**
+
+### What was wrong
+
+The client takes its two stream guards from android_bridge: a DTD or an
+endless stanza refused before the XML parser reads it
+(`android_bridge/xmlguard.py`), and SCRAM that insists on the server's proof
+(`sasl_hardening.py`). When that package could not be imported, it fell back
+silently to neither, and connected. Every layout the docs describe ships
+android_bridge -- a clone (client/otrv4plus_repo.py puts the root on the
+path), the APK and the Qubes package -- so this was reachable only from a
+copy of client/ on its own; but it failed open, without a word.
+
+### The fix
+
+The import fallback stays, so a module that only borrows helpers from the
+client still imports; `main()` now refuses to connect without the guards,
+before it asks for a password, and says why.
+
+### Regression gate
+
+`tests/test_i6_terminal_refuses_to_connect_unguarded.py` (2): in this
+layout both guards are in place (`GuardedStream` is in the client's MRO);
+without them, `main()` exits naming android_bridge and never prompts for the
+password. Without the check the second fails.
+

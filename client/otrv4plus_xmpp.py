@@ -620,9 +620,14 @@ try:
     from android_bridge import sasl_hardening as _sasl_hardening
     from android_bridge.xmlguard import GuardedStream as _GuardedStream
     _sasl_hardening.apply()
+    _STREAM_GUARDED = True
 except ImportError:
+    _STREAM_GUARDED = False
+
     class _GuardedStream:  # type: ignore[no-redef]
-        """Without the android_bridge package there is no stream guard."""
+        """Without the android_bridge package there is no stream guard, and
+        main() refuses to connect (I6, docs/SECURITY_ISSUES.md). A module
+        that only borrows helpers from this one still imports."""
 
 try:
     from otrv4plus_log import ChannelLogManager as _ChannelLogManager
@@ -3685,6 +3690,15 @@ def main():
     _check_jid(args.jid, "--jid")
     _check_jid(args.peer, "--peer")
     _warn_if_domains_differ(args.jid, args.peer)
+    if not _STREAM_GUARDED:
+        # I6: fail closed, before the password is asked for. Every layout
+        # the docs describe ships android_bridge; a copy of client/ alone
+        # would otherwise connect without either guard, silently.
+        sys.exit("[xmpp] android_bridge is missing, and with it the stream "
+                 "guards (a DTD or an endless stanza refused; SCRAM that "
+                 "checks the server's proof). Run the client from a full "
+                 "clone or an installed package; it does not connect "
+                 "without them.")
 
     # An account on the project server's b32 is an account on its NAME: the
     # server hosts otrv4plus.i2p and answers host-unknown to a stream
