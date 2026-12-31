@@ -31,8 +31,9 @@ def test_the_lock_names_build_shs_version_with_its_hashes():
 def test_both_ways_build_sh_gets_maturin_check_the_hashes():
     text = _read(BUILD_SH)
     assert 'MATURIN_LOCK="$RUST_DIR/requirements-maturin.txt"' in text
-    assert 'pip install --ignore-installed --require-hashes -r "$MATURIN_LOCK"' in text
-    assert re.search(r'pip wheel -v --no-deps --require-hashes \\\n\s+--wheel-dir "\$MATURIN_CACHE/out" -r "\$MATURIN_LOCK"', text)
+    # Built with the locked tools since M7 (--no-build-isolation).
+    assert 'pip install --ignore-installed --require-hashes --no-build-isolation -r "$MATURIN_LOCK"' in text
+    assert re.search(r'pip wheel -v --no-deps --require-hashes --no-build-isolation \\\n\s+--wheel-dir "\$MATURIN_CACHE/out" -r "\$MATURIN_LOCK"', text)
 
 
 def test_no_pip_call_names_maturin_by_version_alone():

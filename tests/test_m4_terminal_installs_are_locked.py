@@ -70,12 +70,13 @@ def test_build_sh_installs_the_modules_only_from_the_locks():
     text = _read(BUILD_SH)
     assert 'TERMINAL_LOCK="$RUST_DIR/../client/requirements-terminal.txt"' in text
     assert 'VOICE_LOCK="$RUST_DIR/../client/requirements-voice.txt"' in text
-    assert '--require-hashes -r "$TERMINAL_LOCK"' in text
-    assert '--require-hashes -r "$VOICE_LOCK"' in text
+    # Built with the locked tools since M7 (--no-build-isolation).
+    assert '--require-hashes --no-build-isolation -r "$TERMINAL_LOCK"' in text
+    assert '--require-hashes --no-build-isolation -r "$VOICE_LOCK"' in text
     for line in text.splitlines():
         if re.search(r"-m pip install\b", line) and re.search(
                 r"slixmpp|PySocks|opuslib|aiodns|pycares", line, re.I):
-            assert "--require-hashes -r" in line, line.strip()
+            assert re.search(r"--require-hashes (?:--[a-z-]+ )*-r", line), line.strip()
 
 
 def test_build_sh_reinstalls_a_module_at_another_version():

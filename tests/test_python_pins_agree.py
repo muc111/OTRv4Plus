@@ -28,7 +28,8 @@ BUILD_SH = os.path.join(ROOT, "Rust", "build.sh")
 #: The terminal clients' hashed locks (M4, 2026-12-31): Rust/build.sh and the
 #: Termux set-up install the clients' modules from these and nothing else.
 TERMINAL_LOCKS = [os.path.join(ROOT, "client", f)
-                  for f in ("requirements-terminal.txt", "requirements-voice.txt")]
+                  for f in ("requirements-terminal.txt", "requirements-voice.txt",
+                            "requirements-build.txt")]
 #: maturin, by hash, for Rust/build.sh (M5): its version is MATURIN_VERSION's.
 MATURIN_LOCK = os.path.join(ROOT, "Rust", "requirements-maturin.txt")
 #: The Python test job's own tools, by hash (M6), and the lint job's.

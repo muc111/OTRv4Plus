@@ -487,10 +487,11 @@ remove_stale_pip_dirs() {
 }
 
 # Compile maturin into a wheel and move it to MATURIN_CACHE/wheel once it
-# validates. pip keeps build isolation (it fetches setuptools /
-# setuptools-rust into its own build environment), but TMPDIR and
-# CARGO_TARGET_DIR point at directories this script owns, so nothing lands in
-# Rust/target. The detailed output goes to a log; the screen gets progress.
+# validates. pip builds it with the locked setuptools and setuptools-rust in
+# the virtualenv (--no-build-isolation, M7; ensure_build_tools installs
+# them), and TMPDIR and CARGO_TARGET_DIR point at directories this script
+# owns, so nothing lands in Rust/target. The detailed output goes to a log;
+# the screen gets progress.
 build_maturin_wheel() {
     local attempt log
     local -a built=()
@@ -514,7 +515,7 @@ build_maturin_wheel() {
                -u CARGO_BUILD_TARGET -u CARGO_BUILD_TARGET_DIR \
                TMPDIR="$MATURIN_CACHE/tmp" CARGO_TARGET_DIR="$MATURIN_CACHE/target" \
                CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 MATURIN_NO_INSTALL_RUST=1 \
-               "$PY" -m pip wheel -v --no-deps --require-hashes \
+               "$PY" -m pip wheel -v --no-deps --require-hashes --no-build-isolation \
                    --wheel-dir "$MATURIN_CACHE/out" -r "$MATURIN_LOCK" > "$log" 2>&1
         then
             watch_stop
@@ -786,6 +787,22 @@ info "interpreter: $PY ($("$PY" -c 'import sys; print(sys.version.split()[0])'))
 # system's packages, which an older, unpinned set-up may have filled.
 TERMINAL_LOCK="$RUST_DIR/../client/requirements-terminal.txt"
 VOICE_LOCK="$RUST_DIR/../client/requirements-voice.txt"
+# And built only with the tools of a third lock (M7): to build an sdist, or
+# only to read its metadata, pip makes an environment of its own and fills it
+# from the index -- the newest setuptools, setuptools-rust and setuptools-scm,
+# unhashed -- and runs it here. So those go into the virtualenv first, as
+# wheels and by hash, and every install below builds with them
+# (--no-build-isolation). opuslib comes as source everywhere; on Termux,
+# where no wheel fits, so do cffi, pycares, slixmpp and maturin.
+BUILD_LOCK="$RUST_DIR/../client/requirements-build.txt"
+build_tools_ready=""
+ensure_build_tools() {
+    [ -z "$build_tools_ready" ] || return 0
+    info "installing the build tools into the virtualenv, by hash: setuptools, setuptools-rust, setuptools-scm, wheel"
+    "$PY" -m pip install --disable-pip-version-check -q --require-hashes --only-binary :all: -r "$BUILD_LOCK" \
+        || die "could not install the build tools into $VENV; pip's error is above. By hand: $PY -m pip install --require-hashes --only-binary :all: -r $BUILD_LOCK"
+    build_tools_ready=1
+}
 locked_versions_installed() {
     "$PY" -c '
 import re, sys
@@ -799,8 +816,16 @@ except metadata.PackageNotFoundError:
 }
 if ! "$PY" -c 'import socks, slixmpp' 2>/dev/null || ! locked_versions_installed "$TERMINAL_LOCK"; then
     info "installing the clients' Python modules into the virtualenv, by hash: PySocks, slixmpp and its dependencies"
-    "$PY" -m pip install --disable-pip-version-check -q --require-hashes -r "$TERMINAL_LOCK" \
-        || die "could not install PySocks and slixmpp into $VENV; pip's error is above. $PKG_HINT_MODULES By hand: $PY -m pip install --require-hashes -r $TERMINAL_LOCK"
+    ensure_build_tools
+    # pycares builds against cffi: where both come as source (Termux), cffi
+    # and pycparser must be installed before pycares is built.
+    cffi_first="$(mktemp)"
+    CLEANUP_PATHS+=("$cffi_first")
+    awk '/^[A-Za-z]/ { keep = ($1 ~ /^(cffi|pycparser)==/) } keep' "$TERMINAL_LOCK" > "$cffi_first"
+    "$PY" -m pip install --disable-pip-version-check -q --require-hashes --no-build-isolation -r "$cffi_first" \
+        || die "could not install cffi into $VENV; pip's error is above. $PKG_HINT_MODULES"
+    "$PY" -m pip install --disable-pip-version-check -q --require-hashes --no-build-isolation -r "$TERMINAL_LOCK" \
+        || die "could not install PySocks and slixmpp into $VENV; pip's error is above. $PKG_HINT_MODULES By hand, after the build tools: $PY -m pip install --require-hashes --no-build-isolation -r $TERMINAL_LOCK"
 fi
 info "client modules: PySocks and slixmpp importable"
 
@@ -812,9 +837,10 @@ info "client modules: PySocks and slixmpp importable"
 if ! "$PY" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("opuslib") is None)' 2>/dev/null \
         || ! locked_versions_installed "$VOICE_LOCK"; then
     info "installing the voice codec binding into the virtualenv, by hash: opuslib"
-    "$PY" -m pip install --disable-pip-version-check -q --require-hashes -r "$VOICE_LOCK" \
+    ensure_build_tools
+    "$PY" -m pip install --disable-pip-version-check -q --require-hashes --no-build-isolation -r "$VOICE_LOCK" \
         || notice "could not install opuslib (network?): calls will have no audio." \
-                  "By hand: $PY -m pip install --require-hashes -r $VOICE_LOCK"
+                  "By hand, after the build tools: $PY -m pip install --require-hashes --no-build-isolation -r $VOICE_LOCK"
 fi
 if "$PY" -c 'import opuslib' 2>/dev/null; then
     info "voice codec: opuslib and libopus load"
@@ -860,6 +886,7 @@ elif is_termux; then
             info "the cached wheel $wheel is unusable; discarding it"
         fi
         rm -rf -- "$MATURIN_CACHE/wheel"
+        ensure_build_tools
         build_maturin_wheel
         wheel="$(cached_maturin_wheel)" || die "no maturin wheel in $MATURIN_CACHE/wheel after building it"
         info "installing $(basename "$wheel") into $VENV"
@@ -872,7 +899,10 @@ else
     # satisfy this; the build uses $MATURIN and nothing else.
     log="$(mktemp)"
     CLEANUP_PATHS+=("$log")
-    if ! "$PY" -m pip install --ignore-installed --require-hashes -r "$MATURIN_LOCK" 2>&1 | tee "$log"; then
+    # A wheel fits nearly everywhere; where none does, the sdist is built
+    # with the locked tools (M7).
+    ensure_build_tools
+    if ! "$PY" -m pip install --ignore-installed --require-hashes --no-build-isolation -r "$MATURIN_LOCK" 2>&1 | tee "$log"; then
         explain_failure "$log"
         die "pip could not install maturin==$MATURIN_VERSION into $VENV (output above)"
     fi

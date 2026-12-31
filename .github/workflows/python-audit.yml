@@ -91,7 +91,7 @@ jobs:
       # One at a time, so an advisory names its lock.
       - name: Every other lock, by hash
         run: |
-          for lock in client/requirements-terminal.txt client/requirements-voice.txt \
+          for lock in client/requirements-terminal.txt client/requirements-voice.txt client/requirements-build.txt \
                       Rust/requirements-maturin.txt tests/requirements-lint.txt \
                       tests/requirements-audit.txt research/epochal-mldsa/requirements.txt; do
             echo "== $lock"

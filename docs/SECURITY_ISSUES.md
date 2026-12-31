@@ -3668,8 +3668,9 @@ residual M4 and M5 record.
 
 ## M7 — Reading an sdist ran the newest build tools from PyPI, unhashed
 
-**Status: OPEN, steps 1 and 2 of 3 fixed (2026-12-31, maintenance round
-13). Build paths only: nothing the app does at run time changes.**
+**Status: OPEN, steps 1 to 3 fixed (2026-12-31, maintenance round 13);
+the Termux set-up's fallback install is left (below). Build paths only:
+nothing the app does at run time changes.**
 
 ### What was wrong
 
@@ -3728,8 +3729,40 @@ carry and a URL on another host or over http, each refused before any
 download) and requires wheels only of every pip download; five mutations
 each fail it. The block ran here against PyPI: the file matches the lock.
 
-### Next
+### The fix, step 3: the terminal installs (Rust/build.sh)
 
-Step 3, the terminal installs: a hashed lock of the build tools, installed
-first, and every install with `--no-build-isolation`.
+`client/requirements-build.txt` pins the tools the sdists name --
+setuptools 84.2.1, setuptools-rust 1.13.0, setuptools-scm 10.3.4 with
+vcs-versioning, packaging and semantic-version (the APK lock's versions,
+hash for hash), and wheel 0.48.0 for pycares -- every PyPI file by hash.
+build.sh installs it into the virtualenv first, as wheels only and once
+per run, before any install that can build, and every such install --
+the chat lock, the voice lock, maturin's wheel on Termux and its install
+elsewhere -- runs with `--no-build-isolation`. cffi and pycparser go in
+before the rest of the chat lock, because pycares builds against cffi
+where both come as source. Run here in a fresh Python 3.12 virtualenv: no
+build environment from the index, opuslib built with the locked
+setuptools, every module importing; CI's terminal job builds it on a clean
+Termux, where cffi, pycares, slixmpp and maturin build too, and Ubuntu.
+The audit reads the new lock, and tests/test_python_pins_agree.py holds it
+to the APK lock's versions and hashes.
+
+`tests/test_m7_terminal_builds_use_the_locked_tools.py`: the lock pins
+every tool the sdists name, by hash; the tools go in by hash and as wheels,
+once; every other pip call builds without isolation after
+`ensure_build_tools`, except the two that install a wheel the script
+built; build.sh's own awk line, run on the real chat lock, yields exactly
+cffi and pycparser with all their hashes, installed first. Six mutations
+of build.sh each fail it.
+
+### Left open
+
+The Termux set-up's fallback (`client/otrv4plus_termux.py`
+`_pip_install`, when the client runs outside build.sh's virtualenv and a
+module is missing) installs into the running Python -- Termux's own --
+from the same locks, but lets pip build with isolation: installing the
+build tools into Termux's own site-packages would replace or downgrade
+the setuptools Termux's packages may hold. The client's advice for a
+missing module names the chat lock the same way. Both still check every
+package they install by hash; only the tools that build an sdist are not.
 
