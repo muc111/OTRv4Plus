@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.267-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.266 (below), with one fix for rooms and groups. Client 10.34.17 and
+desktop 0.18.20 (both with the same fix); Rust core 0.17.0 as before, and
+nothing on the wire changes. Still `-experimental` and `-untested`:
+rc.218's group call fixes are not yet tried on devices, and the last full
+device checklist was run on rc.194. Maintenance round 19.
+
+- A private message sent through a room (a room's "message this person"
+  feature, which these apps never use) is no longer taken as a message
+  from the room (docs/SECURITY_ISSUES.md J15). Until now anyone in a room
+  -- or any member of an encrypted group -- could slip a line into that
+  room's conversation on your device, shown as coming from nobody. Such
+  messages are now dropped, on the phone, on the desktop and in the
+  terminal client.
+
+Device test note: rooms and encrypted groups should work exactly as
+before: open a room and a group, send and receive a few messages.
+
 ## Android 0.7.0-experimental.rc.266-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.265 (below), with one change for phones on Android 8 to 11. Client
@@ -450,6 +469,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.20 — 2026-12-31 — pre-release
+
+With Android rc.267 and client 10.34.17 (above): a private message sent
+through a room is no longer taken as a line from the room (J15). Still
+pre-release; the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.19 — 2026-12-31 — pre-release
 
