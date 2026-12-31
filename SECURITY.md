@@ -105,6 +105,7 @@ AI-assisted analysis, but not independently audited.**
 | Threat | Why not |
 |---|---|
 | Compromised endpoint at time of message | Out of scope. If the device has malware, no messaging app helps. |
+| Other programs in the same desktop session | On X11 any program the user runs can capture the desktop app's window and read keystrokes typed into it; X11 gives a window no way to refuse, so the Android app's screen protections (FLAG_SECURE, the accessibility data-sensitive mark, hidden overlays: SECURITY_ISSUES V1) have no desktop equivalent. Wayland asks the user before another program captures the screen and gives a program only its own keystrokes; on Qubes, other qubes see neither. Run the desktop app in a session or qube with no program you do not trust. |
 | A crafted JPEG or WebP on the desktop | The desktop decodes them with Skia, which its user-interface toolkit bundles (Skiko 0.8.18, held with Compose: D6), in its own process; Android decodes every picture in an isolated process. Reached by a server's JPEG CAPTCHA, and by a picture a verified contact sent, when you open it. Closed by the toolkit's upgrade or an out-of-process decoder (docs/SECURITY_ISSUES.md I8). |
 | Compromised endpoint after message is sent | Skipped message keys cached for out-of-order delivery: up to 1000 skipped in one gap, 2000 held in all. They are wiped on session close or eviction, not after each message. |
 | Side-channel timing analysis on Python | Python is not constant-time. Rust core uses constant-time crypto via `ed448-goldilocks-plus` and `subtle`. |
