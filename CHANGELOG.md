@@ -4,6 +4,27 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.256-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.255 (below) with the last of the crash fixes from rc.252's audit.
+Client 10.34.11 and desktop 0.18.10; Rust core 0.17.0 as before, and
+nothing on the wire changes. Still `-experimental` and `-untested`:
+rc.218's group call fixes are not yet tried on devices, and the last full
+device checklist was run on rc.194. Maintenance round 14.
+
+- **A server can no longer exhaust the app's memory with one message**
+  (docs/SECURITY_ISSUES.md J13, follow-up). A single message of millions
+  of tiny empty parts took hundreds of megabytes to read -- enough for
+  Android to close the app. The connection now stops when one message
+  holds more parts than any real one does (a large group message still
+  fits easily), and the diagnostics report names the reason
+  (`stanza_too_wide`).
+- The terminal app and the desktop app get the same limit.
+
+Device test note: nothing to do differently; sign in, chat and open a
+large group as before. If the connection is ever refused with
+`stanza_too_wide`, say which server.
+
 ## Android 0.7.0-experimental.rc.255-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.254 (below), made safe to start on any phone. Desktop 0.18.9; client
@@ -227,6 +248,13 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.10 — 2026-12-31 — pre-release
+
+With Android rc.256 and client 10.34.11 (above): the engine host refuses a
+stream whose open stanza holds more markup than any real one (J13,
+follow-up). Still pre-release; the last full device checklist was run on
+rc.194.
 
 ## Desktop 0.18.9 — 2026-12-31 — pre-release
 
