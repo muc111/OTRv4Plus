@@ -4,6 +4,31 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.272-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.271 (below), with fixes to what others' text can decide. Client 10.34.22
+and desktop 0.18.23 -> 0.18.24; Rust core 0.17.0 as before, and nothing on
+the wire changes. Still `-experimental` and `-untested`: rc.218's group
+call fixes are not yet tried on devices, and the last full device
+checklist was run on rc.194. Maintenance round 23.
+
+- Apps: a public room's name in the room browser is cleaned and capped, so
+  a right-to-left override in it cannot make one room show as another
+  (docs/SECURITY_ISSUES.md J23).
+- Terminal XMPP client, tips: the QR code and payment URI carry the amount
+  you asked about, never the amount in the answer (the contact being paid
+  could raise it); an answer nobody asked for says so and carries no
+  amount; an "address" with characters no wallet address has gets no QR or
+  URI; hidden control and direction characters are removed from it (J23).
+- Terminal XMPP client, trades: hidden direction characters are removed
+  from a trade's terms, which could otherwise read differently on screen
+  from the terms agreed (J23).
+- Terminal IRC client: `/help` says what `/endotr`, `/msg` and `/me` now do
+  (J22).
+
+Device test note: on the phone, the room browser lists rooms as before. On
+a terminal: `/tip <contact> 0.5` and their answer show a QR for 0.5 XMR.
+
 ## Android 0.7.0-experimental.rc.271-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.270 (below), with one fix to the terminal IRC client. Client 10.34.21;
@@ -566,6 +591,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.24 — 2026-12-31 — pre-release
+
+With Android rc.272 and client 10.34.22 (above): a public room's name in the
+room browser is cleaned and capped (J23). Still pre-release; the last full
+device checklist was run on rc.194.
 
 ## Desktop 0.18.23 — 2026-12-31 — pre-release
 
