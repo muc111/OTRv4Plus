@@ -4,6 +4,35 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.269-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.268 (below), with fixes to what others' text can do on a screen. Client
+10.34.19 and desktop 0.18.22; Rust core 0.17.0 as before, and nothing on
+the wire changes. Still `-experimental` and `-untested`: rc.218's group
+call fixes are not yet tried on devices, and the last full device
+checklist was run on rc.194. Maintenance round 21.
+
+- Apps: a private message through a room can no longer tick our room
+  messages "delivered" or "read", or show "typing", under the room (the
+  rest of J15, docs/SECURITY_ISSUES.md).
+- Terminal XMPP client: nobody else's text is printed raw any more -- a
+  secure group's messages and member names, a plain room's messages, an
+  invitation's room name, a delivery receipt, an error, the server's
+  administration forms, and a file offer's name in `/file` and
+  `/file accept`. One of them could start a fake line of its own (a
+  "verified" group line under a room's "NOT end-to-end encrypted" one), and
+  a file name could write an escape sequence -- the clipboard, on some
+  terminals -- when accepted (J18). A receipt now shows the id of our
+  message it names.
+- Terminal IRC client: anyone in a channel could send escape sequences to
+  the terminal (the clipboard on terminals that allow it, clearing the
+  screen, overwriting a line). Every line from the server is now stripped
+  of terminal controls before anything reads it (J19).
+
+Device test note: nothing to do on the phone beyond rc.268's. On a
+terminal: an ordinary channel message, a group message and `/file` look as
+before.
+
 ## Android 0.7.0-experimental.rc.268-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.267 (below), with two small hardenings. Client 10.34.18 and desktop
@@ -488,6 +517,13 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.22 — 2026-12-31 — pre-release
+
+With Android rc.269 and client 10.34.19 (above): a private message through
+a room can no longer mark our room messages delivered or read, or show
+typing, under the room (J15). Still pre-release; the last full device
+checklist was run on rc.194.
 
 ## Desktop 0.18.21 — 2026-12-31 — pre-release
 
