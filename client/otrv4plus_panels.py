@@ -559,7 +559,8 @@ class PanelManager:
                 if not self.active_panel:
                     self.active_panel = name
                     self.panels[name].active = True
-                # Load encrypted session history for this channel/nick
+                # This conversation's scrollback: kept in memory only, never on
+                # disk (otrv4plus_log).
                 try:
                     cl = getattr(self.client, "channel_log", None)
                     if cl is not None:
