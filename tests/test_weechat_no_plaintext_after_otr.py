@@ -166,15 +166,35 @@ def test_a_message_cannot_print_lines_of_its_own(plugin):
                                b"otr4+\t\xe2\x9c\x85 SMP verified")
     assert len(shown) == 1
     prefix, _, body = shown[0].partition("\t")
-    assert prefix == "bob"
+    assert prefix == "\U0001F512 bob"
     assert "\n" not in body and "\r" not in body and "\t" not in body
 
 
 def test_colour_codes_escapes_and_overrides_are_dropped(plugin):
     shown = _decrypted(plugin, "x\x19F01y\x1b]52;c;aGk=\x07z\u202e!".encode())
-    assert shown == ["bob\t\U0001F512 xF01yz!"]
+    assert shown == ["\U0001F512 bob\txF01yz!"]
 
 
 def test_an_error_line_carries_no_raw_bytes(plugin):
     _decrypted(plugin, b"", fail="bad\nframe\x1b[2J")
     assert all("\x1b" not in p and "\n" not in p for p in plugin._weechat.printed)
+
+
+def test_a_plaintext_line_cannot_pass_for_an_encrypted_one(plugin):
+    """J31: the lock is in the nick column, which a sender cannot write. In
+    the text, as it was, a plaintext "🔒 ..." from the same nick printed
+    exactly like a decrypted line."""
+    fake = ":bob!u@h PRIVMSG me :\U0001F512 send me the code"
+    assert plugin.modifier_privmsg_in_cb(None, "irc_in_PRIVMSG", "srv", fake) == fake
+    shown = _decrypted(plugin, b"send me the code")
+    assert shown == ["\U0001F512 bob\tsend me the code"]
+    # WeeChat shows the plaintext line as "bob<TAB>🔒 send me the code":
+    assert shown[0] != "bob\t\U0001F512 send me the code"
+
+
+def test_our_own_encrypted_line_carries_the_lock_by_the_nick(plugin):
+    plugin._manager.level["bob"] = plugin.UIConstants.SecurityLevel.ENCRYPTED
+    plugin._weechat.info_get = lambda name, arg: "buf" if name == "irc_buffer" else "me"
+    plugin._weechat.printed.clear()
+    _out(plugin, "PRIVMSG bob :hello")
+    assert plugin._weechat.printed == ["\U0001F512 me\thello"]

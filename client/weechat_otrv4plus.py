@@ -22,6 +22,9 @@
 # Bar item:
 #   /set weechat.bar.status.items "...,otr_status"
 #
+# An encrypted line carries 🔒 in front of the NICK; a line whose text
+# starts with 🔒 was not encrypted.
+#
 
 import os
 import sys
@@ -38,7 +41,7 @@ except ImportError:
 
 SCRIPT_NAME    = "otrv4plus"
 SCRIPT_AUTHOR  = "muc111"
-SCRIPT_VERSION = "1.3"
+SCRIPT_VERSION = "1.4"
 SCRIPT_LICENSE  = "GPL3"
 SCRIPT_DESC    = "OTRv4+ post-quantum encrypted messaging"
 
@@ -433,7 +436,10 @@ def _process_incoming_otr(server, sender, complete_msg):
             _t = _sanitise(text, 4096).replace("\t", " ")
             def _display():
                 buf = ensure_query_buffer(_s, _n)
-                weechat.prnt(buf, f"{_n}\t🔒 {_t}")
+                # J31: the lock goes in the nick column, which a sender
+                # cannot write: put in the text, as it was, a plaintext
+                # "🔒 ..." from the same nick looked encrypted.
+                weechat.prnt(buf, f"🔒 {_n}\t{_t}")
             _result_q.append(_display)
             return
 
@@ -537,7 +543,7 @@ def modifier_privmsg_out_cb(data, modifier, server, string):
         buf = weechat.info_get("irc_buffer", f"{server},{target}")
         if buf:
             my_nick = weechat.info_get("irc_nick", server)
-            weechat.prnt(buf, f"{my_nick}\t🔒 {message}")
+            weechat.prnt(buf, f"🔒 {my_nick}\t{message}")     # J31
 
         return ""   # suppress original plaintext
 

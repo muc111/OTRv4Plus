@@ -4075,6 +4075,26 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J31 — In WeeChat, a plaintext line could pass for an encrypted one
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25; the
+WeeChat plugin `client/weechat_otrv4plus.py`, script version 1.4. Not in
+the APK.)**
+
+The plugin printed a decrypted line as `nick | 🔒 text`: the lock was in
+the message text. WeeChat prints a plaintext private message from the same
+nick as `nick | text`, so a plaintext message whose text starts with
+`🔒 ` -- from the contact, or from whoever holds their nick now -- looked
+exactly like an encrypted one. The IRC client is not open to this: each
+of its lines begins with the conversation's security icon (🔴 for
+plaintext), which no text can put in front of itself.
+
+The lock is in the nick column now, which a sender cannot write: a
+decrypted line, and our own encrypted line, print as `🔒 nick | text`. The
+plugin's header says so: a line whose TEXT starts with 🔒 was not
+encrypted. `tests/test_weechat_no_plaintext_after_otr.py`; the old plugin
+fails four of its cases.
+
 ## J30 — The IRC client's Termux notifications named who was writing
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25; the
