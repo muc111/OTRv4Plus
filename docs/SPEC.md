@@ -901,7 +901,9 @@ conformant.
 #### 5.6.3 MESSAGE_META (0x0021)
 
 Carried with a typed message (or alone, with an empty body, for a deletion
-or a reaction). The value is UTF-8 JSON, at most 2048 bytes:
+or a reaction). The value is UTF-8 JSON, at most 2048 bytes and nested no
+deeper than 32 arrays or objects (a deeper value is malformed; a JSON parser
+that recurses per level is not to be handed one unbounded):
 
 ```
 {"v": 1,

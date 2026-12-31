@@ -1816,6 +1816,12 @@ correction, deletion or reaction is the same envelope with the action in
 MESSAGE_META. The author rule binds to the MLS-authenticated sender JID
 (leaf credential), never the room nickname; KeyPackage credentials are
 checked against the JID that delivered them (`MlsClient::add_members_as`).
+The envelope, the group file, verification and call controls and the
+server's room list are parsed only through `otrv4plus_actions.loads_bounded`:
+past 32 levels of nesting the JSON is malformed, because CPython's parser
+recurses in C per level and a phone thread's 1 MiB stack ran out first
+(J14). Stanzas themselves are dropped past 128 levels by the stream guard
+(J13).
 
 ## Rooms (rc.68)
 
