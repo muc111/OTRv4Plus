@@ -855,7 +855,7 @@ class IrcUiMixin:
             header = "OTR Commands"
             lines = [
                 "  /otr <nick>          Start encrypted session",
-                "  /endotr <nick>       End session",
+                "  /endotr <nick>       End session; plain chat with them again",
                 "  /fingerprint         Show your Ed448 fingerprint",
                 "  /trust <nick> <fp>   Trust a fingerprint",
                 "  /smp                 Verify identity - asks for the",
@@ -876,7 +876,7 @@ class IrcUiMixin:
                 "  /join <#ch>          Join channel(s) - /join a,b,c",
                 "  /part [#ch]          Leave channel",
                 "  /nick <name>         Change nickname",
-                "  /msg <nick> <text>   Private message",
+                "  /msg <nick> <text>   Private message, never encrypted",
                 "  /names [#ch]         List users - \U0001F535 = OTRv4+ client, 1-9 to /otr",
                 "  /list                List channels - pager, q to quit",
                 "  /who [#ch]           WHO query with OTRv4+ detection",
@@ -890,7 +890,7 @@ class IrcUiMixin:
                 "  /notice <t> <msg>    Send notice",
                 "  /away [msg]          Set away",
                 "  /back                Clear away",
-                "  /me <text>           CTCP ACTION (/me waves)",
+                "  /me <text>           Action (/me waves); encrypted with an OTR session",
                 "  /ctcp <n> <cmd>      Send CTCP request",
                 "  /cycle [#ch]         Part then rejoin",
                 "  /op <nick>           Give op status",
