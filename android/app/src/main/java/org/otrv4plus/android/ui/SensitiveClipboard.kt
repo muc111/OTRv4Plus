@@ -28,3 +28,22 @@ internal fun copySensitive(context: Context, label: String, text: String) {
     })
     context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(clip)
 }
+
+/**
+ * Compose's own copies -- Copy in the text toolbar over a selected message,
+ * cut or copy in a text field -- go through `ClipboardManager.setText`, which
+ * the platform implements with a plain ClipData, not marked. [OtrTheme]
+ * provides this in its place, so every copy in the app is marked as
+ * [copySensitive] marks it (docs/SECURITY_ISSUES.md I9): the system's
+ * preview shows it hidden, and a keyboard's clipboard history keeps no copy.
+ * Paste reads the platform's clipboard as before.
+ */
+internal class SensitiveClipboardManager(
+    private val context: Context,
+    private val platform: androidx.compose.ui.platform.ClipboardManager,
+) : androidx.compose.ui.platform.ClipboardManager {
+    override fun setText(annotatedString: androidx.compose.ui.text.AnnotatedString) =
+        copySensitive(context, "Text", annotatedString.text)
+    override fun getText(): androidx.compose.ui.text.AnnotatedString? = platform.getText()
+    override fun hasText(): Boolean = platform.hasText()
+}

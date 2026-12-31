@@ -51,6 +51,30 @@ def test_nothing_else_writes_to_the_system_clipboard():
         assert not re.search(r"\bsetContents\(", source), name
 
 
+ANDROID_UI = os.path.join(ROOT, "android", "app", "src", "main", "java", "org", "otrv4plus", "android")
+
+
+def _android(*parts):
+    with open(os.path.join(ANDROID_UI, *parts), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_android_marks_a_selections_copy_as_its_copy_button_does():
+    """Android's Copy button marked the clip sensitive; a selection's Copy
+    went through Compose's clipboard, unmarked (I9, follow-up)."""
+    theme = _android("ui", "AppTheme.kt")
+    assert "LocalClipboardManager provides clipboard" in theme
+    assert "SensitiveClipboardManager(context, platformClipboard)" in theme
+    clip = _android("ui", "SensitiveClipboard.kt")
+    wrapper = clip[clip.index("internal class SensitiveClipboardManager("):]
+    assert 'copySensitive(context, "Text", annotatedString.text)' in wrapper
+    for folder, _dirs, files in os.walk(ANDROID_UI):
+        for name in files:
+            if name.endswith(".kt") and name != "SensitiveClipboard.kt":
+                with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                    assert "setPrimaryClip" not in fh.read(), name
+
+
 def test_the_copy_actions_use_composes_clipboard():
     pane = _read("ui", "ConversationPane.kt")
     assert pane.count("LocalClipboardManager.current") == 2

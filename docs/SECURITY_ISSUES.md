@@ -4074,14 +4074,31 @@ before; a plain `StringSelection` offers no mark. The whole desktop app
 (98 sources, Compose 1.7.3, Kotlin 2.0.21 with the Compose compiler from
 the local Gradle cache) compiles here with no error or warning.
 
+### Follow-up: Android's selection copy (2026-12-31)
+
+Android's Copy in a bubble's menu marked the clip sensitive
+(`copySensitive`), but message bodies are selectable, and the text
+toolbar's Copy over a selection went through Compose's `ClipboardManager`,
+which writes a plain ClipData: the system's preview (Android 13+) showed
+it outside FLAG_SECURE, and a keyboard's clipboard history could keep it.
+`SensitiveClipboardManager` (ui/SensitiveClipboard.kt), provided by
+Android's `OtrTheme`, sends every Compose copy through `copySensitive`;
+paste is unchanged. It implements only `setText`, `getText` and `hasText`
+(Compose 1.7's selection and text-field code copy through `setText` alone,
+read in the 1.7.3 bytecode); it was type-checked here against Compose
+1.7's interface, and CI builds the app. `setPrimaryClip` is called nowhere
+else.
+
 ### Regression gate
 
 `desktop/src/test/kotlin/org/otrv4plus/desktop/SecretClipboardTest.kt`
 (2): the offer holds the text and the mark, and the mark goes out under
 the name the managers read; leaving either out fails it.
-`tests/test_i9_desktop_clipboard_marks_copies_secret.py` (3): the theme
+`tests/test_i9_desktop_clipboard_marks_copies_secret.py` (4): the theme
 provides the marking clipboard to the whole app, nothing else writes to
-the system clipboard, and both Copy actions use Compose's clipboard.
+the system clipboard, both Copy actions use Compose's clipboard, and on
+Android the theme provides the sensitive one and nothing else calls
+`setPrimaryClip`.
 
 ## I10 — The apps' logs carried what the server sent, and the desktop's journal what the engine printed
 

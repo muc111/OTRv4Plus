@@ -47,7 +47,14 @@ private fun ThemeTokens.Palette.scheme(dark: Boolean): ColorScheme {
 fun OtrTheme(mode: ThemeTokens.Mode, content: @Composable () -> Unit) {
     val dark = ThemeTokens.isDark(mode, isSystemInDarkTheme())
     val palette = ThemeTokens.palette(dark)
-    CompositionLocalProvider(LocalVerifiedColour provides Color(palette.verified)) {
+    // Every copy in the app marked sensitive, a selection's too (I9).
+    val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val platformClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboard = androidx.compose.runtime.remember(context, platformClipboard) {
+        SensitiveClipboardManager(context, platformClipboard)
+    }
+    CompositionLocalProvider(LocalVerifiedColour provides Color(palette.verified),
+                             androidx.compose.ui.platform.LocalClipboardManager provides clipboard) {
         MaterialTheme(colorScheme = palette.scheme(dark), content = content)
     }
 }
