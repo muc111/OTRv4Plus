@@ -63,6 +63,10 @@ from otrv4plus_irc_util import TwentySevenClubNick, _fmt_duration  # noqa: F401 
 
 
 
+#: What a channel's name starts with (RFC 2811); a nickname never does.
+IRC_CHANNEL_PREFIXES = "#&+!"
+
+
 class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
     """
     OTRv4 IRC Client - COMPLETE REWRITE
@@ -2009,6 +2013,15 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                     return
 
                 self.check_auto_reply(sender, target, message)
+
+                if "?OTRv4" in message and target[:1] in IRC_CHANNEL_PREFIXES:
+                    # OTR is between two people. A frame posted to a channel
+                    # reached every OTRv4+ client in it, and each answered
+                    # it privately: one line, and the whole channel started
+                    # post-quantum handshakes with the poster. A nick never
+                    # starts with a channel prefix, so this is never ours.
+                    self.debug("an OTR frame posted to a channel: ignored")
+                    return
 
                 if "?OTRv4" in message:
 

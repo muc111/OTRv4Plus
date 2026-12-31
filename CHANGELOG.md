@@ -16,6 +16,9 @@ rc.194. Maintenance round 20.
   however its address is capitalised (docs/SECURITY_ISSUES.md J15).
 - The Welcome room's list of people is capped at 2,000, so neither the
   server nor a flood of joins can grow it without end (J16).
+- IRC client: an OTR message posted to a channel is ignored. Until now one
+  line in #otr made every OTRv4+ client there start a handshake with the
+  poster at once (J17).
 
 Device test note: nothing to do beyond rc.267's (rooms and groups work as
 before); the Welcome room's People list shows as before.

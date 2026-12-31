@@ -4068,6 +4068,23 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J17 — One line in an IRC channel made every OTRv4+ client there start a handshake
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 20;
+client 10.34.18). The terminal IRC client.**
+
+The IRC client handed any PRIVMSG holding `?OTRv4` to OTR, whoever it was
+addressed to. A handshake or a query posted to a channel reached every
+OTRv4+ client in it, and each answered privately: one line, and the whole
+channel -- on irc.postman.i2p's #otr, most of it -- started post-quantum
+handshakes with the poster at once, an amplification of CPU and I2P
+traffic. Nothing was disclosed (an answer is what a private message would
+have drawn), but OTR is between two people. A frame sent to a channel (a
+target starting `#`, `&`, `+` or `!`, which no nickname does: RFC 2811,
+`IRC_CHANNEL_PREFIXES`) is now ignored; one sent to us goes to OTR as
+before, and ordinary channel text is shown as before.
+`tests/test_irc_otr_only_in_private.py` (6); the old code fails four.
+
 ## I7 — The desktop let the image tools decide how to read the user's chosen picture
 
 **Status: RESOLVED (hardened 2026-12-31, maintenance round 15). The desktop
