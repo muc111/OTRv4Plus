@@ -249,6 +249,26 @@ run on rc.194. Maintenance round 13.
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
 
+## Desktop 0.18.11 — 2026-12-31 — pre-release
+
+Desktop only; Android stays rc.256, client 10.34.11 and Rust core 0.17.0,
+and nothing on the wire changes. Still pre-release; the last full device
+checklist was run on rc.194.
+
+- **Your own picture is converted only if it really is a picture**
+  (docs/SECURITY_ISSUES.md I7). WebP, HEIC/HEIF, AVIF and JPEG XL pictures
+  still go to ImageMagick or ffmpeg when Java cannot read them, but only
+  once their first bytes say what they are, and each tool is told which
+  reader to use. Before, the tool chose by itself, and a file of drawing
+  instructions (an SVG, say, received from someone and saved) could have
+  drawn other files from this computer into the picture that is published
+  to every contact. SVG and other formats are now refused: "That picture
+  could not be read."
+
+Device test note: on the desktop, choose a WebP or HEIC picture (an
+iPhone photo) as your own picture and check it is published; an SVG is
+refused.
+
 ## Desktop 0.18.10 — 2026-12-31 — pre-release
 
 With Android rc.256 and client 10.34.11 (above): the engine host refuses a
