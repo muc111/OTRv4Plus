@@ -260,3 +260,52 @@ def test_the_apps_probe_names_the_reason(bridge, monkeypatch):
     assert not probe.reachable and probe.code == "foreign_bridge"
     assert "another account" in probe.detail
     assert bridge.received == b""
+
+
+# -- Tor's SOCKS port: the same case --------------------------------------------
+
+def test_the_socks_connect_refuses_before_the_greeting(bridge, monkeypatch):
+    """A program in Tor's place can run its own Tor and relay the .onion
+    stream: refused before the SOCKS greeting."""
+    import asyncio
+
+    import otrv4plus_tunnels as tunnels
+
+    def refusing(sock, host, *a, service="sam", **k):
+        raise guard.ForeignBridge(1501, service)
+    monkeypatch.setattr(guard, "check", refusing)
+
+    async def go():
+        await tunnels.socks5_connect("example.onion", 5222, "127.0.0.1", bridge.port, 3)
+
+    with pytest.raises(ConnectionError) as caught:
+        asyncio.run(go())
+    assert "Tor's SOCKS port" in str(caught.value)
+    assert bridge.received == b""
+
+
+def test_the_apps_tor_probe_names_the_reason(bridge, monkeypatch):
+    from android_bridge import connection
+
+    def refusing(sock, host, *a, service="sam", **k):
+        raise guard.ForeignBridge(1501, service)
+    monkeypatch.setattr(guard, "check", refusing)
+    probe = connection.probe_tor("127.0.0.1", bridge.port, timeout=3)
+    assert not probe.reachable and probe.code == "foreign_bridge"
+    assert "Tor's SOCKS port" in probe.detail
+    assert bridge.received == b""
+
+
+@linux_only
+def test_the_owner_is_read_through_asyncios_socket(bridge):
+    """socks5_connect hands the check asyncio's wrapper of the socket."""
+    import asyncio
+
+    async def go():
+        reader, writer = await asyncio.open_connection("127.0.0.1", bridge.port)
+        try:
+            return guard.bridge_uid(writer.get_extra_info("socket"))
+        finally:
+            writer.close()
+
+    assert asyncio.run(go()) == os.geteuid()

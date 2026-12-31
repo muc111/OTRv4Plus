@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
 # Copyright (C) 2025-2026 muc111
-"""Whose SAM bridge a connection reached (docs/SECURITY_ISSUES.md X2).
+"""Whose SAM bridge, or Tor SOCKS port, a connection reached
+(docs/SECURITY_ISSUES.md X2).
 
 On a computer with more than one login account, any of them can listen on
 127.0.0.1:7656 while the I2P router is not running -- after a reboot,
@@ -17,7 +18,8 @@ up -- the bridge's accepted socket, which carries the uid of the account
 that opened the listening socket -- and a bridge that belongs to another
 login account is refused. Root and system accounts (a packaged router's
 service user) are accepted, and so is our own account (a router the user
-runs). Off Linux, on Android (every app is its own uid there, and apps may
+runs). Tor's SOCKS port is the same case: a program in its place can run
+its own Tor, relay the stream to the .onion server and read it. Off Linux, on Android (every app is its own uid there, and apps may
 not read the table) and for a bridge that is not on this machine, nothing
 is checked; nor when the table cannot be read, which leaves things as they
 were.
@@ -37,17 +39,25 @@ LOGIN_DEFS = "/etc/login.defs"
 NOBODY = 65534
 
 
-class ForeignBridge(ConnectionError):
-    """The SAM bridge reached belongs to another login account."""
+#: What each kind of local bridge is called, and how it is started.
+SERVICES = {
+    "sam": ("the I2P router's SAM port", "Start the router (sudo systemctl start i2pd)"),
+    "tor": ("Tor's SOCKS port", "Start Tor (sudo systemctl start tor)"),
+}
 
-    def __init__(self, uid: int):
+
+class ForeignBridge(ConnectionError):
+    """The local bridge reached belongs to another login account."""
+
+    def __init__(self, uid: int, service: str = "sam"):
+        name, remedy = SERVICES[service]
         super().__init__(
-            "the I2P router's SAM port on this computer belongs to another "
-            "account (uid %d), not to the router's service or to you: "
-            "refusing to use it, because whoever runs it could read and change "
-            "the connection. Start the router (sudo systemctl start i2pd), or "
-            "ask the computer's administrator." % uid)
+            "%s on this computer belongs to another account (uid %d), not to "
+            "a system service or to you: refusing to use it, because whoever "
+            "runs it could read and change the connection. %s, or ask the "
+            "computer's administrator." % (name, uid, remedy))
         self.uid = uid
+        self.service = service
 
 
 def applies(host: str) -> bool:
@@ -135,7 +145,7 @@ def bridge_uid(sock, tables: Iterable[str] = TABLES) -> Optional[int]:
 
 
 def check(sock, host: str, tables: Iterable[str] = TABLES,
-          login_defs: str = LOGIN_DEFS) -> Optional[int]:
+          login_defs: str = LOGIN_DEFS, service: str = "sam") -> Optional[int]:
     """Refuse a bridge on this machine that another login account holds.
 
     Returns the owner's uid when it was read (None when not checked or not
@@ -147,4 +157,4 @@ def check(sock, host: str, tables: Iterable[str] = TABLES,
         return None
     if uid in (os.geteuid(), 0, NOBODY) or uid < _uid_min(login_defs):
         return uid
-    raise ForeignBridge(uid)
+    raise ForeignBridge(uid, service)

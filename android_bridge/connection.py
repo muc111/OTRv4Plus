@@ -1908,6 +1908,19 @@ def probe_tor(host: str, port: int, timeout: float = SAM_PROBE_TIMEOUT,
             "Tor is not reachable on %s:%d (%s). Start Orbot (or another Tor "
             "client with a SOCKS port) and try again. Nothing was sent "
             "anywhere else." % (host, port, type(exc).__name__))
+    if opener is None:
+        # X2: whose SOCKS port this is, before a byte is sent.
+        try:
+            import otrv4plus_samguard as _samguard
+            _samguard.check(sock, host, service="tor")
+        except ImportError:
+            pass
+        except _samguard.ForeignBridge as exc:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            return SamProbe(False, "foreign_bridge", str(exc))
     try:
         sock.settimeout(timeout)
         sock.sendall(b"\x05\x01\x00")

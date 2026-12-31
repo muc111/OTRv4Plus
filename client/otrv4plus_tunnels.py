@@ -88,6 +88,14 @@ async def socks5_connect(dest_host: str, dest_port: int,
             pass
         raise ConnectionError(message)
 
+    # X2: another account's program where Tor should be is refused before
+    # the greeting -- it could run its own Tor and relay the .onion stream.
+    import otrv4plus_samguard as _samguard
+    try:
+        _samguard.check(writer.get_extra_info("socket"), socks_host, service="tor")
+    except _samguard.ForeignBridge as exc:
+        await _fail(str(exc))
+
     try:
         # Greeting: one method offered, no authentication. Tor's SOCKS port
         # is loopback-only and unauthenticated by design.

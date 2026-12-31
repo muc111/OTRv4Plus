@@ -4217,14 +4217,25 @@ Tried for real here: a fake bridge run by a second, unprivileged account
 (uid 1501) on 127.0.0.1 is refused; one run by the user's own account is
 accepted.
 
+### Follow-up: Tor's SOCKS port (2026-12-31)
+
+The same holds for a .onion server reached through Tor's SOCKS port
+(127.0.0.1:9050): a program in Tor's place can run its own Tor, relay the
+stream to the onion service and read it. `socks5_connect` (both clients'
+Tor route) checks the far end before the SOCKS greeting, and the apps'
+Tor probe reports `foreign_bridge`; a system Tor runs as its own system
+account and is accepted. The message names the port and how to start Tor.
+
 ### Regression gate
 
-`tests/test_x2_sam_bridge_of_another_account_is_refused.py` (13): the
+`tests/test_x2_sam_bridge_of_another_account_is_refused.py` (16): the
 owner of a real local connection read from the kernel's real table; another
 account simulated by a copy of that table with the bridge's uid changed
 (CI cannot make a second account); the owner read from this connection's
 own row when another client's row says otherwise; root, a system account
 and nobody accepted; another machine, Android and an unreadable table not
-checked; IPv6 and mapped addresses; and each of the four connection points
-refusing before HELLO. Accepting a foreign owner, matching the wrong row,
-or sam_open without the check fails one each.
+checked; IPv6 and mapped addresses; each of the four SAM connection points
+refusing before HELLO; the SOCKS connect refusing before its greeting, the
+apps' Tor probe, and the owner read through asyncio's socket. Accepting a
+foreign owner, matching the wrong row, sam_open or the SOCKS connect
+without the check fails one each.
