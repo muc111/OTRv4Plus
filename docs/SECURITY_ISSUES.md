@@ -3796,6 +3796,18 @@ checks every package by hash but lets pip build an sdist with isolation;
 where no wheel fits (Termux) build.sh is the way, and the advice names it
 too.
 
+### Follow-up: the client's advice (2026-12-31)
+
+Two lines still advised a bare `pip install`: the group call's "NO AUDIO"
+fix (`opuslib==3.0.1`, an sdist pip would build with the newest
+setuptools) and `/tip` without a QR code (`segno`, in no lock the client
+installs from). The first now sends the user to Rust/build.sh, which
+installs opuslib by hash with the locked build tools; the second says the
+optional package is not installed. `_import_failure_advice`'s plain
+fallback is left: it names only packages the engine no longer imports
+(argon2-cffi, pycryptodome). tests/test_tip_address_relay.py checks no
+install advice is given.
+
 ## J13 — A stranger's deeply nested IQ killed the app
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13). Both
