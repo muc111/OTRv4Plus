@@ -61,7 +61,7 @@ ROSTER / SUBSCRIPTION FLOW:
   /remove <jid> deletes a contact, /roster lists all contacts.
 
 USAGE:
-    pip install slixmpp aiodns
+    bash Rust/build.sh    # once: the Python modules by hash (M4), and the core
     python otrv4plus_xmpp.py \
       --jid alice@<vhost>.b32.i2p \
       --server <c2s-tunnel>.b32.i2p \
@@ -243,8 +243,8 @@ def voice_available() -> "tuple[bool, str]":
     """
     if not _load_opus():
         return False, ("opuslib or libopus missing  (Linux: sudo apt install libopus0, "
-                       "Termux: pkg install libopus; then .venv/bin/pip install "
-                       "opuslib==3.0.1, or run Rust/build.sh again)")
+                       "Termux: pkg install libopus; then run Rust/build.sh again, or "
+                       ".venv/bin/pip install --require-hashes -r client/requirements-voice.txt)")
     # Voice no longer requires PulseAudio: otrv4plus_audio prefers AAudio,
     # which talks to Android's audio framework directly. parec/pacat remain
     # a selectable fallback and back the /audiotest self-test, so their
@@ -465,6 +465,26 @@ def _fatal_dependency(message, advice=(), name=None, cause=None):
 # enough to send people the wrong way: `socks` comes from PySocks, and the
 # PyPI project literally named `socks` is an empty placeholder that installs
 # nothing, so "pip install socks" succeeds and changes nothing.
+#: The terminal clients' modules are installed from these locks, by hash
+#: (M4). Advice for one of them names the lock, not a bare `pip install`,
+#: which would take whatever version PyPI holds that day.
+_LOCK_FILES = ("requirements-terminal.txt", "requirements-voice.txt")
+
+
+def _lock_holding(distribution):
+    """The client/ lock that pins *distribution*, if this copy has it."""
+    here = os.path.dirname(os.path.realpath(__file__))
+    for name in _LOCK_FILES:
+        try:
+            with open(os.path.join(here, name), encoding="utf-8") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        if re.search(r"^%s==" % re.escape(distribution), text, re.M | re.I):
+            return "client/" + name
+    return None
+
+
 _PIP_NAME_FOR_MODULE = {
     "socks": "PySocks",
     "argon2": "argon2-cffi",
@@ -489,9 +509,12 @@ def _import_failure_advice(exc):
     if missing and missing not in (OTR_MODULE, "otrv4_core"):
         top = missing.split(".")[0]
         pkg = _PIP_NAME_FOR_MODULE.get(top, top)
+        lock = _lock_holding(pkg)
         lines = [
             f"'{OTR_MODULE}' is present but one of its dependencies is not: "
             f"the module '{missing}' is missing.",
+            (f"    pip install --require-hashes -r {lock}   "
+             f"(it pins {pkg}; or run Rust/build.sh)") if lock else
             f"    pip install {pkg}",
         ]
         if pkg.lower() != top.lower():
@@ -607,7 +630,8 @@ except ImportError as _e:
     # Same reasoning as the engine import above: fatal to the program, an
     # ImportError to anything that imports this file.
     _fatal_dependency(
-        "slixmpp not installed.  Run:  pip install slixmpp aiodns",
+        "slixmpp not installed.  Run Rust/build.sh, or:  "
+        "pip install --require-hashes -r client/requirements-terminal.txt",
         name=getattr(_e, "name", None) or "slixmpp",
         cause=_e)
 

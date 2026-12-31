@@ -44,8 +44,12 @@ def advice_for(exc):
 class TestAMissingDependencyIsNamedAsOne:
 
     def test_socks_sends_the_user_to_pysocks(self):
+        """By the lock that pins it (M4): a bare `pip install PySocks` takes
+        whatever version PyPI holds that day."""
         text = advice_for(ImportError("No module named 'socks'", name="socks"))
-        assert "pip install PySocks" in text
+        assert "PySocks" in text
+        assert "pip install --require-hashes -r client/requirements-terminal.txt" in text
+        assert "pip install PySocks" not in text
         assert "socks" in text
 
     def test_it_says_why_pip_install_socks_will_not_work(self):
@@ -61,24 +65,30 @@ class TestAMissingDependencyIsNamedAsOne:
         )
 
     @pytest.mark.parametrize("module,package", [
-        ("socks", "PySocks"),
         ("argon2", "argon2-cffi"),
         ("Crypto", "pycryptodome"),
     ])
     def test_modules_whose_pip_name_differs_are_translated(self, module, package):
+        """Packages no lock holds keep the plain advice, translated."""
         text = advice_for(ImportError("x", name=module))
         assert "pip install %s" % package in text
 
+    def test_a_locked_module_whose_pip_name_differs_is_translated_too(self):
+        text = advice_for(ImportError("x", name="socks"))
+        assert "it pins PySocks" in text
+        assert "'socks'; the distribution that provides it is 'PySocks'" in text
+
     def test_a_module_whose_name_matches_its_package_is_passed_through(self):
         text = advice_for(ImportError("x", name="slixmpp"))
-        assert "pip install slixmpp" in text
+        assert "pip install --require-hashes -r client/requirements-terminal.txt" in text
+        assert "it pins slixmpp" in text
         assert "are not the same name" not in text, (
             "explaining a distinction that does not exist here is noise"
         )
 
     def test_a_submodule_is_reported_against_its_top_level_package(self):
         text = advice_for(ImportError("x", name="slixmpp.plugins.xep_0384"))
-        assert "pip install slixmpp" in text
+        assert "it pins slixmpp" in text
 
 
 class TestTheOtherTwoCasesAreStillHandled:

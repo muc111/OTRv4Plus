@@ -51,7 +51,8 @@ except ImportError as _socks_exc:            # pragma: no cover - install path
     raise ImportError(
         "OTRv4+ needs the 'socks' module, which is supplied by the PySocks "
         "distribution:\n"
-        "    pip install PySocks\n"
+        "    pip install --require-hashes -r client/requirements-terminal.txt\n"
+        "(it pins PySocks, by hash; or run Rust/build.sh)\n"
         "Note: the PyPI package literally named 'socks' is an empty "
         "placeholder and installs nothing -- installing it will NOT fix this."
     ) from _socks_exc
@@ -61,7 +62,8 @@ if not all(hasattr(socks, _attr) for _attr in
         "the installed 'socks' module is not PySocks: it has no "
         "setdefaultproxy/socksocket/PROXY_TYPE_SOCKS5.  Something else has "
         "taken the name.  Fix with:\n"
-        "    pip uninstall -y socks && pip install PySocks"
+        "    pip uninstall -y socks && "
+        "pip install --require-hashes -r client/requirements-terminal.txt"
     )
 
 # The SMP consent state machine, shared with the XMPP client.  Imported
