@@ -597,6 +597,11 @@ def _accepts_meta(fn) -> bool:
         return False
 
 
+#: The stack of the thread every stanza is handled on: a main thread's
+#: (J13, J14). Android gives a new thread 1 MiB.
+TRANSPORT_STACK_BYTES = 8 * 1024 * 1024
+
+
 class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
                     WelcomeMixin, ServerMixin, AvatarMixin, RegistrationMixin,
                     Transport):
@@ -777,7 +782,20 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
 
             thread = threading.Thread(
                 target=run, name="otrv4plus-transport", daemon=True)
-            thread.start()
+            # Every stanza, MLS message and group control is handled on
+            # this thread, so it gets a main thread's stack (J13, J14
+            # defence in depth). CPython recurses in C once per level of
+            # nesting in places -- a deep copy, the json parser -- and its
+            # own limit (10,000 levels) assumes 8 MiB; an Android thread
+            # has 1 MiB, which ran out first: a segmentation fault, where
+            # with room the same input raises RecursionError, which the
+            # handlers catch. The setting is the process's, so it is put
+            # back once this thread exists.
+            previous = threading.stack_size(TRANSPORT_STACK_BYTES)
+            try:
+                thread.start()
+            finally:
+                threading.stack_size(previous)
             if not ready.wait(timeout=10):
                 raise TransportError("loop_start_failed",
                                      "the transport's event loop did not start")

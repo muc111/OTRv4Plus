@@ -3882,3 +3882,22 @@ depth 33 of arrays, objects or both; the group controls return on a deep
 payload; no peer- or server-facing module calls `json.loads` directly and
 the envelope decoders call the bound. Three mutations each fail it.
 
+### Defence in depth: the transport thread's stack (J13 and J14)
+
+Both crashes needed a small stack. The transport's event-loop thread, on
+which every stanza, MLS message and group control is handled, was a plain
+`threading.Thread`, and on Android a new thread gets 1 MiB: measured with
+the transport's real loop, a 9,500-level parse there killed the process.
+`android_bridge/transport.py` now starts that one thread with a main
+thread's 8 MiB (`TRANSPORT_STACK_BYTES`) and puts the process's setting
+back once it exists. On it a 20,000-level parse raises `RecursionError`
+-- CPython's own limit, about 10,000 levels, now comes first -- which
+the handlers around it catch. So whatever recursion in C is not yet
+found ends as an exception, not a crash. (Reading the setting with
+`threading.stack_size()` and no argument resets it to the platform's
+default; the code passes a value both times.)
+`tests/test_transport_thread_has_a_main_thread_stack.py` runs it in a
+child process with every new thread at 1 MiB, as on Android: the loop
+thread's stack is 8 MiB, the parse raises, the setting is restored; left
+out or not restored, it fails.
+
