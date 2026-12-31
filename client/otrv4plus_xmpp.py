@@ -3201,11 +3201,12 @@ def _open_session_log(args):
             "~/.otrv4plus/logs/session-%s.log" % time.strftime("%Y%m%d-%H%M%S")
         )
         try:
-            # I5 (docs/SECURITY_ISSUES.md): private -- the transcript holds
-            # everything the terminal shows, decrypted messages included,
-            # and the umask made it 0644 in a 0755 directory: readable by
-            # any other user of the machine whose home they can enter. The
-            # default directory is ours to close; a --log-file's is not.
+            # I5 (docs/SECURITY_ISSUES.md): private -- message bodies are
+            # redacted (INV-03), but the transcript still says who the user
+            # talked to and when, and the umask made it 0644 in a 0755
+            # directory: readable by any other user of the machine whose
+            # home they can enter. The default directory is ours to close;
+            # a --log-file's is not.
             log_dir = os.path.dirname(log_path) or "."
             os.makedirs(log_dir, mode=0o700, exist_ok=True)
             if not args.log_file:
