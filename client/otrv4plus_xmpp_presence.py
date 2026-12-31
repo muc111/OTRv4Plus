@@ -314,7 +314,11 @@ class PresenceMixin:
             # -- if their address sorted after ours -- STARTED a handshake
             # with them from our full address, which also let them past J7.
             return
-        show = presence["show"] or "available"
+        # RFC 6121 section 4.7.2.1 has four values. Anything else is the
+        # contact's own text, and a character reference in it is a real line
+        # break: it started a fake line of its own here (J18).
+        show = presence["show"]
+        show = show if show in ("away", "chat", "dnd", "xa") else "available"
         status = presence["status"] or ""
         status_s = f" ({_sanitise(status, 64)})" if status else ""
         print(f"[presence] {_sanitise(peer, 128)} is {show}{status_s}")

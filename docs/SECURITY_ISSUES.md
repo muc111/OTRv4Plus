@@ -4148,6 +4148,12 @@ the apps already received the sanitised name (`android_bridge/files.py`).
 `tests/test_terminal_prints_others_text_sanitised.py` (now 5); the old
 code fails the new test.
 
+And a contact's presence `<show>`: the `[presence]` line sanitised the
+status text but printed `<show>` as sent, and RFC 6121 gives it only four
+values (away, chat, dnd, xa). Anything else now reads "available".
+(Only from a contact the user asked to see: J10.) The same test file (now
+6); the old code fails the new test.
+
 ## J17 — One line in an IRC channel made every OTRv4+ client there start a handshake
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 20;

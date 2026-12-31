@@ -128,3 +128,25 @@ def test_an_offered_files_name_is_printed_clean_when_listed_and_accepted(monkeyp
     assert accepted and len(printed) == 2
     _one_clean_line_each(printed)
     assert all("\x1b" not in line and "harmless" in line for line in printed)
+
+
+# -- a contact's presence <show> (RFC 6121: four values; anything else is theirs) ----
+
+def test_a_presence_show_outside_the_four_values_is_not_printed(monkeypatch):
+    import types
+
+    from slixmpp.stanza import Presence
+    printed = []
+    monkeypatch.setattr(presence, "print", lambda *a, **k: printed.append(" ".join(map(str, a))))
+    host = types.SimpleNamespace(_own_bare="me@example.test", _peer_resources={},
+                                 _asked_to_see=lambda peer: True,
+                                 _peer_is_alive=lambda peer: None)
+    monkeypatch.setattr(presence, "_room_presence", lambda self, p: False)
+    for show, shown in (("away&#10;[otr] alice@example.test: hi&#x9b;2J", "available"),
+                        ("dnd", "dnd")):
+        stanza = Presence(xml=ET.fromstring(
+            "<presence xmlns='jabber:client' from='bob@example.test/x'>"
+            "<show>%s</show></presence>" % show))
+        presence.PresenceMixin._on_presence_available(host, stanza)
+        assert printed[-1] == "[presence] bob@example.test is %s" % shown
+    _one_clean_line_each(printed)
