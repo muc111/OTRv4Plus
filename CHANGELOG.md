@@ -4,6 +4,27 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.276-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.275 (below), with two labelling fixes. Client 10.34.25 -> 10.34.26 and
+desktop 0.18.26 -> 0.18.27; Rust core 0.17.0 as before, and nothing on the
+wire changes. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 26.
+
+- Apps: a message that arrived unencrypted is always labelled "not
+  encrypted", even when an encrypted session starts a moment later; it
+  could pick up the new session's label (docs/SECURITY_ISSUES.md J34).
+- Terminal IRC client: a line that came unencrypted is marked 🔴 even in
+  a conversation with an encrypted or verified session, and a line says
+  it came outside the session. It wore the session's icon, so the server
+  could write a plaintext line that looked verified (J35).
+- Terminal IRC client: `--help` says a login password is sent only over
+  TLS or to an .onion or .i2p server (J28).
+
+Device test note: a message from a contact before an encrypted chat starts
+still says "not encrypted"; encrypted chats look as before.
+
 ## Android 0.7.0-experimental.rc.275-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.274 (below), with fixes to the terminal clients' notifications and to
@@ -664,6 +685,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.27 — 2026-12-31 — pre-release
+
+With Android rc.276 and client 10.34.26 (above): a message that arrived
+unencrypted is always labelled "not encrypted" (J34). Still pre-release;
+the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.26 — 2026-12-31 — pre-release
 
