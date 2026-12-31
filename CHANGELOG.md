@@ -4,6 +4,38 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.275-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.274 (below), with fixes to the terminal clients' notifications and to
+how they open received files. Client 10.34.24 -> 10.34.25; desktop 0.18.26 and Rust core 0.17.0
+as before, and nothing on the wire changes. The app itself shows nothing
+new. Still `-experimental` and `-untested`: rc.218's group call fixes are
+not yet tried on devices, and the last full device checklist was run on
+rc.194. Maintenance round 25.
+
+- Terminal clients on Termux: an incoming call's notification says "Open
+  Termux to answer" instead of the caller's address, as every other
+  notification names nobody; `OTRV4PLUS_RING_PRIVACY=0` shows the address
+  (docs/SECURITY_ISSUES.md J32).
+- Terminal IRC client on Termux: message, handshake, session and
+  verification notifications no longer name the nick or the channel (J30).
+- Terminal XMPP client: `/open` and `/play` hand the system only a picture,
+  sound, video or PDF, under a name made from what the file is, never the
+  name its sender gave it (a sent `invoice.exe` could run under Wine). A
+  text file is shown in the terminal; anything else is refused, and
+  `/export` writes it where you choose (J33).
+- The WeeChat plugin (not in the APK; script version 1.4): an encrypted
+  line carries 🔒 by the nick, where no sender can fake it (J31); a
+  peer's decrypted text is printed cleaned, on one line (J29); nothing is
+  sent in the clear to a conversation that asked for OTR (J25); OTR
+  frames posted to any kind of channel are left alone (J17 follow-up).
+
+Device test note (Termux): an incoming call still rings, with Answer and
+Decline buttons; its notification reads "Open Termux to answer". `/open`
+on a received photo or PDF still opens it in the Android app chooser,
+`/play` still plays a voice note, and `/open` on a received text file now
+shows it in the terminal.
+
 ## Android 0.7.0-experimental.rc.274-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.273 (below), with two fixes. Client 10.34.23 -> 10.34.24 and desktop
