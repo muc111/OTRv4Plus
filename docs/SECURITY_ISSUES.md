@@ -2399,6 +2399,9 @@ the call, two tests fail.
 
 - stderr still reaches logcat: a traceback names code and exception
   messages, which carry codes rather than addresses, but it is not scrubbed.
+  (Logging's share of stderr, which did carry addresses, writes templates
+  only since I10; and "nothing changes off the phone" was wrong for the
+  desktop, whose engine host sent Python's stdout to the journal: I10.)
 - What Android itself logs (connection state, the bundled router's own
   output, which the app keeps in its directory) is outside Python's stdout.
 
@@ -4079,3 +4082,60 @@ the name the managers read; leaving either out fails it.
 `tests/test_i9_desktop_clipboard_marks_copies_secret.py` (3): the theme
 provides the marking clipboard to the whole app, nothing else writes to
 the system clipboard, and both Copy actions use Compose's clipboard.
+
+## I10 — The apps' logs carried what the server sent, and the desktop's journal what the engine printed
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 15). Android
+release builds and the desktop app.**
+
+### What was wrong
+
+Nothing in the apps configured Python's logging, so WARNING and worse from
+any module went to stderr through logging's last-resort handler: logcat on
+the phone (I3 quieted stdout there, not stderr), the system journal on the
+desktop, kept on disk. slixmpp's records carry data: `Parse error: %r` is
+the raw bytes the server sent when its XML does not parse -- addresses,
+presence text, a stranger's plain-text message -- a timed-out request is
+logged whole with its address, an unhandled error with the text the other
+side wrote, and some plugins build the data into the message itself
+(XEP-0050's "Error deleting adhoc command session: %s" % e).
+
+And on the desktop, `desktop_bridge/host.py` pointed Python's stdout at
+stderr to keep prints out of the protocol, so the journal also got what the
+engine's terminal-client modules print -- the voice engine's "[voice]
+calling <peer> -- waiting for an answer", "no answer from <peer>",
+"identity of <peer> is not SMP-verified". I3 had assumed stdout was the
+desktop's protocol channel; the host gives the protocol its own copy.
+
+### The fix
+
+`android_bridge/log_hygiene.py`: a handler on the root logger, which also
+takes the place of logging's last resort, writes each record as its
+template alone -- the format string without its arguments; for another
+package's logger, a message that had no arguments (it may have been built
+from data) is withheld; an exception by its type, without message or
+traceback. It formats a copy, leaving the shared record to other handlers,
+and needs nothing newer than Python 3.8. The phone's release build installs
+it from `set_debug_logging(False)` (`app_calls._quiet_logging`, the gate of
+`_quiet_stdout`); a debug build logs as before. The desktop's engine host
+installs it at start, and its Python stdout now goes to /dev/null, as a
+release phone's goes nowhere; native code writing to fd 1 still reaches
+stderr, never the protocol. A crash that is not caught still prints its
+traceback (not through logging), and the diagnostic trace keeps what a
+report needs, as codes.
+
+### Regression gate
+
+`tests/test_i10_app_logging_writes_templates_only.py` (10): a template
+keeps its wording and loses its data, and the shared record is untouched;
+another package's message without arguments, or an object as the message,
+is withheld; this project's fixed messages stay; an exception is named by
+its type; installed, real log calls -- with arguments, with an exception,
+on a logger with no handler that does not propagate -- write no data, and
+removing it restores logging's last resort; the apps' real slixmpp stack fed
+malformed XML logs "Parse error: %r" without the server's bytes; a release
+phone installs it and a debug one removes it, the desktop and Termux are
+left alone by the switch; and the desktop host, started for real in a
+child process, prints nowhere and logs templates. Keeping the arguments,
+leaving the last resort, the host's stdout on stderr, or the phone switch
+without it fails one each.

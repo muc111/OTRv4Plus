@@ -66,6 +66,27 @@ def _quiet_stdout(on: bool) -> bool:
     return True
 
 
+def _quiet_logging(on: bool) -> bool:
+    """A release build on a phone: Python's logging writes each record's
+    template only, never its data (`log_hygiene`, SECURITY_ISSUES I10).
+    stderr reaches logcat, and slixmpp logs what the server sent ("Parse
+    error: %r"), a timed-out request whole, an error's text. A debug build
+    ([on]) logs as before. Only on the phone, as `_quiet_stdout`: the
+    desktop's engine host installs it itself, and Termux's terminal clients
+    log to their user."""
+    import os
+    import sys
+    from . import android_audio, log_hygiene
+    if (not hasattr(sys, "getandroidapilevel") or android_audio.is_desktop()
+            or "TERMUX_VERSION" in os.environ):
+        return False
+    if on:
+        log_hygiene.remove()
+        return False
+    log_hygiene.install()
+    return True
+
+
 class CallsMixin:
     """Voice calls. Mixed into OtrApp."""
 
@@ -288,7 +309,8 @@ class CallsMixin:
         facts a "high pitch / echo" report turns on -- reach both logcat and
         the shareable diagnostic report (android_bridge.voice.DETAIL_CODES).
         Release builds pass False: the verbose log stays off, and on the phone
-        what Python prints no longer reaches logcat (`_quiet_stdout`, I3).
+        what Python prints no longer reaches logcat (`_quiet_stdout`, I3), nor
+        the data in what it logs (`_quiet_logging`, I10).
 
         Deliberately does NOT import `otrv4plus_voice`: that would drag the
         terminal client in at start-up, which the lazy-import design exists to
@@ -310,7 +332,9 @@ class CallsMixin:
             except Exception:
                 pass
         quiet = _quiet_stdout(on)
-        _TRACE.record("diag", "debug_logging", "info", on=on, stdout_quiet=quiet)
+        logging_quiet = _quiet_logging(on)
+        _TRACE.record("diag", "debug_logging", "info", on=on, stdout_quiet=quiet,
+                      logging_quiet=logging_quiet)
         return True
 
     def set_voice_mask(self, on: bool) -> Dict[str, Any]:

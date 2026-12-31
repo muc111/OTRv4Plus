@@ -7,9 +7,9 @@ holding READ_LOGS can read, and the engine's terminal-client lines can name
 peers and carry key fingerprints (the voice engine's call lines do). The
 Android app calls `OtrApp.set_debug_logging(BuildConfig.DEBUG)` once at start;
 from it, a release build's stdout keeps nothing, a debug build's is left as
-it is, and nothing changes off the phone: on the desktop stdout is the engine
-host's channel to the app, and on Termux the terminal clients print to their
-user. "The phone" is told apart by `sys.getandroidapilevel`, which the Python
+it is, and the switch changes nothing off the phone: the desktop's engine
+host quiets its own stdout at start (I10), and on Termux the terminal clients
+print to their user. "The phone" is told apart by `sys.getandroidapilevel`, which the Python
 in an APK has, and is simulated here.
 """
 import os

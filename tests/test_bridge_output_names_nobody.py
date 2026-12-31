@@ -3,10 +3,11 @@
 """What the bridges print names nobody and says nothing (round 6, 2026-12-29).
 
 On Android, Chaquopy sends Python's stdout and stderr to logcat. On the
-desktop, desktop_bridge/host.py points stdout at stderr (stdout is the
-protocol), and the GUI inherits it, so it reaches the terminal or, launched
-from the menu, the user's journal. Both are system logs that outlive the
-conversation. The bridges deliberately do not intercept print()
+desktop, the GUI's stderr, which the engine host inherits, reaches the
+terminal or, launched from the menu, the user's journal; the host's Python
+stdout keeps nothing since I10 (it pointed at stderr before), and in both
+apps logging writes templates only (android_bridge/log_hygiene.py). Both
+are system logs that outlive the conversation. The bridges deliberately do not intercept print()
 (tests/test_android_bridge.py::test_bridge_never_shadows_print), so whatever
 the engine prints on these paths is what those logs keep.
 

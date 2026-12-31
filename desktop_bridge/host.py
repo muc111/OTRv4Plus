@@ -637,10 +637,18 @@ def main() -> int:
     # (android_bridge.android_audio.HOST_ENV).
     os.environ["OTRV4PLUS_HOST"] = "desktop"
     # The protocol gets its own copy of stdout; fd 1 becomes stderr, so
-    # nothing the engine prints can land in a frame.
+    # nothing native code writes can land in a frame.
     proto = os.fdopen(os.dup(1), "w", encoding="utf-8", buffering=1)
     os.dup2(2, 1)
-    sys.stdout = sys.stderr
+    # stderr is the system journal when the app is started from the menu,
+    # kept on disk. What the engine's terminal-client modules print names
+    # peers ("[voice] calling ...", "no answer from ..."), so Python's
+    # stdout keeps nothing, as on a release phone (I3); and logging writes
+    # each record's template, never its data (I10). The diagnostic trace
+    # keeps what a report needs, as codes.
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+    from android_bridge import log_hygiene
+    log_hygiene.install()
     host = Host(proto)
     try:
         host.start()
