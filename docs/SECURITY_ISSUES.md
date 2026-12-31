@@ -4092,15 +4092,21 @@ typed to them sent unencrypted, labelled "[plain]" only after the fact.
 
 A pinned fingerprint is a claim the client can back up: it is kept, shown
 by `/identity`, and exists only because a session with that key was made.
-At start-up every pinned contact -- confirmed or not; a first contact is
-pinned unconfirmed -- is now marked as OTR (`_seed_otr_mode_from_pins`,
-from the new read-only `TrustDatabase.pinned()`). A line to them waits for
+At start-up every pinned contact is now marked as OTR
+(`_seed_otr_mode_from_pins`, from the new read-only
+`TrustDatabase.pinned()`): confirmed pins -- a first contact is pinned and
+confirmed at once -- and unconfirmed ones too, which `list_trusted()`
+leaves out (a key accepted after a change, P1, stays unconfirmed; so does a
+pin that could not be confirmed): a session with that key was made all the
+same. (The commit that landed this, 620d812, said first-contact pins were
+unconfirmed; they are confirmed at once -- `pinned()` is still the right
+source for the reason above.) A line to them waits for
 the session, and the waiting line says `/otr` starts it when their
 presence does not advertise OTRv4+. A contact never pinned is treated as
 before. Someone who really left OTRv4+ can be written to in the clear after
 `/trust-reset <jid>` removes the pin (and a restart), or with `/msg`.
 `tests/test_termux_outbox.py` (now 9): a pinned contact online without the
-capability waits, an unpinned one still gets plaintext, a first-contact pin
+capability waits, an unpinned one still gets plaintext, an unconfirmed pin
 counts, and `_init_engine` seeds the mode; removing the seeding or its call
 fails them.
 

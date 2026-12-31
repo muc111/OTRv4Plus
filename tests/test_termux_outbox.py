@@ -144,9 +144,11 @@ def test_an_unpinned_contact_without_the_capability_still_gets_plaintext():
     assert c.sent == [(BOB, "hello")]
 
 
-def test_a_first_contact_pin_counts_though_it_is_not_confirmed():
-    """TOFU pins a first contact unconfirmed (trusted=False), so list_trusted
-    does not show it; pinned() does -- the session was made all the same."""
+def test_an_unconfirmed_pin_counts_too():
+    """A pin stays unconfirmed (trusted=False) when a key accepted after a
+    change has not been confirmed (P1), or a first-contact pin could not be
+    confirmed; list_trusted() leaves it out. pinned() does not: a session
+    with that key was made all the same."""
     import tempfile
     otr = pytest.importorskip("otrv4plus")
     db = otr.TrustDatabase(os.path.join(tempfile.mkdtemp(), "trust.json"))
