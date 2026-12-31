@@ -136,9 +136,13 @@ def remember_i2p_alias(name: str, destination: str, path: str = None,
                 f"{path } yourself if the server really moved.")
 
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
+        # Which servers the user has used: private to this account, like
+        # the rest of ~/.otrv4plus (a directory made here is 0700, the
+        # file 0600; an existing file keeps the mode it has).
+        os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
         new_file = not os.path.exists(path)
-        with open(path, "a", encoding="utf-8") as fh:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        with os.fdopen(fd, "a", encoding="utf-8") as fh:
             if new_file:
                 fh.write("# OTRv4+ I2P name aliases.  One per line:\n")
                 fh.write("#     name.i2p = <52 chars>.b32.i2p\n")
