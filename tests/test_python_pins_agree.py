@@ -36,6 +36,8 @@ CI_LOCK = os.path.join(ROOT, "tests", "requirements-ci.txt")
 LINT_LOCK = os.path.join(ROOT, "tests", "requirements-lint.txt")
 #: The Python audit's own pip-audit, by hash (M6).
 AUDIT_LOCK = os.path.join(ROOT, "tests", "requirements-audit.txt")
+#: research.yml's OpenSSL verifier, by hash (M6).
+RESEARCH_LOCK = os.path.join(ROOT, "research", "epochal-mldsa", "requirements.txt")
 #: The workflows that build the APK's core and test the engine, at the
 #: versions above (2026-12-30: maturin floated to the newest release, and
 #: the suite installed the APK's packages unpinned).
@@ -118,7 +120,7 @@ def test_a_version_named_anywhere_is_named_everywhere():
                 for p in QUBES_LOCKS]
     sources += [(os.path.relpath(p, ROOT), _quoted_pins(p)) for p in WORKFLOW_PINS]
     sources += [(os.path.relpath(p, ROOT), {n: v for n, (v, _) in _apk_pins(p).items()})
-                for p in TERMINAL_LOCKS + [MATURIN_LOCK, CI_LOCK, LINT_LOCK, AUDIT_LOCK]]
+                for p in TERMINAL_LOCKS + [MATURIN_LOCK, CI_LOCK, LINT_LOCK, AUDIT_LOCK, RESEARCH_LOCK]]
     for where, pins in sources:
         for name, version in pins.items():
             named.setdefault(name, {})[where] = version

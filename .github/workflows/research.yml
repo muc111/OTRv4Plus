@@ -45,8 +45,10 @@ jobs:
           python-version: "3.12"
 
       # ML-DSA in `cryptography` needs its bundled OpenSSL to be 3.5 or later.
+      # cryptography 51.0.1 (OpenSSL 4.1.1), by hash with its closure (M6,
+      # docs/SECURITY_ISSUES.md).
       - name: Install the OpenSSL verifier
-        run: pip install "cryptography==50.0.2"
+        run: pip install --require-hashes -r requirements.txt
 
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
 

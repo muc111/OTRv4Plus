@@ -49,7 +49,7 @@ def test_the_repository_has_the_locks_this_test_expects():
     for expected in ("android/app/python-lock.txt", "client/requirements-terminal.txt",
                      "client/requirements-voice.txt", "Rust/requirements-maturin.txt",
                      "tests/requirements-ci.txt", "tests/requirements-lint.txt",
-                     "tests/requirements-audit.txt"):
+                     "tests/requirements-audit.txt", "research/epochal-mldsa/requirements.txt"):
         assert expected in locks, expected
 
 

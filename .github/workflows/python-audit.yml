@@ -18,8 +18,9 @@
 #   keeps every place that pins a package on the same version.
 # - every other hashed lock (M6, docs/SECURITY_ISSUES.md): the terminal
 #   clients' and voice (what build.sh and the Termux set-up install),
-#   maturin's, and CI's own tools -- the test job's, the lint job's and this
-#   auditor's. tests/test_m6_every_lock_is_audited.py finds every hashed
+#   maturin's, and CI's own tools -- the test job's, the lint job's, this
+#   auditor's and the research job's verifier.
+#   tests/test_m6_every_lock_is_audited.py finds every hashed
 #   lock in the repository and fails if one is missing here.
 #
 # WHEN IT RUNS
@@ -37,6 +38,7 @@ on:
       - "client/requirements-*.txt"
       - "Rust/requirements-*.txt"
       - "tests/requirements-*.txt"
+      - "research/epochal-mldsa/requirements.txt"
       - "qubes/packaging/fetch-sources.sh"
       - "qubes/packaging/lock-*.sha256"
       - "Rust/build.sh"
@@ -91,7 +93,7 @@ jobs:
         run: |
           for lock in client/requirements-terminal.txt client/requirements-voice.txt \
                       Rust/requirements-maturin.txt tests/requirements-lint.txt \
-                      tests/requirements-audit.txt; do
+                      tests/requirements-audit.txt research/epochal-mldsa/requirements.txt; do
             echo "== $lock"
             pip-audit --progress-spinner off --disable-pip --require-hashes -r "$lock"
           done

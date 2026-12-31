@@ -3654,7 +3654,15 @@ advisory, another version, not audited, no report, a disagreeing exit
 status); seven mutations of the workflow each fail it. Run here with the
 hashed pip-audit: every lock clean but that one advisory.
 
-### Residual
+### Follow-up: the research job (2026-12-31)
 
-research.yml installs cryptography by version only.
+research.yml installed cryptography 50.0.2 by version only. It now
+installs `--require-hashes -r research/epochal-mldsa/requirements.txt`:
+cryptography 51.0.1 -- the version every other lock pins, its bundled
+OpenSSL 4.1.1 signs and verifies ML-DSA-87 -- with cffi and pycparser, by
+hash. The audit reads that lock too. With this, every pip install in the
+workflows reads a hashed lock or installs a wheel the same run built; the
+build tools pip fetches to build an sdist (opuslib on Ubuntu; cffi,
+pycares, opuslib and maturin on Termux) are still not hash-checked, the
+residual M4 and M5 record.
 
