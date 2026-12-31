@@ -38,6 +38,12 @@ LOGIN_DEFS = "/etc/login.defs"
 #: make a socket appear as it to us.
 NOBODY = 65534
 
+#: A router run under a dedicated account made as an ordinary user (useradd
+#: without -r) is refused like any other; the user who set it up can name
+#: that account's uid here, comma-separated, to accept it. Only the user's
+#: own environment can set it.
+TRUSTED_UIDS_ENV = "OTRV4PLUS_TRUSTED_BRIDGE_UID"
+
 
 #: What each kind of local bridge is called, and how it is started.
 SERVICES = {
@@ -55,7 +61,9 @@ class ForeignBridge(ConnectionError):
             "%s on this computer belongs to another account (uid %d), not to "
             "a system service or to you: refusing to use it, because whoever "
             "runs it could read and change the connection. %s, or ask the "
-            "computer's administrator." % (name, uid, remedy))
+            "computer's administrator. If that account runs your own router "
+            "and you trust it, start the app with %s=%d."
+            % (name, uid, remedy, TRUSTED_UIDS_ENV, uid))
         self.uid = uid
         self.service = service
 
@@ -144,6 +152,12 @@ def bridge_uid(sock, tables: Iterable[str] = TABLES) -> Optional[int]:
     return None
 
 
+def _trusted(environ=None) -> set:
+    """The uids the user accepted by name (TRUSTED_UIDS_ENV)."""
+    raw = (os.environ if environ is None else environ).get(TRUSTED_UIDS_ENV, "")
+    return {int(part) for part in raw.replace(" ", "").split(",") if part.isdigit()}
+
+
 def check(sock, host: str, tables: Iterable[str] = TABLES,
           login_defs: str = LOGIN_DEFS, service: str = "sam") -> Optional[int]:
     """Refuse a bridge on this machine that another login account holds.
@@ -155,6 +169,6 @@ def check(sock, host: str, tables: Iterable[str] = TABLES,
     uid = bridge_uid(sock, tables)
     if uid is None:
         return None
-    if uid in (os.geteuid(), 0, NOBODY) or uid < _uid_min(login_defs):
+    if uid in (os.geteuid(), 0, NOBODY) or uid < _uid_min(login_defs) or uid in _trusted():
         return uid
     raise ForeignBridge(uid, service)

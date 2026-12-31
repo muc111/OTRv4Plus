@@ -177,6 +177,28 @@ def test_the_owner_is_read_from_this_connections_own_row(bridge):
             os.unlink(path)
 
 
+
+@linux_only
+def test_a_router_account_the_user_names_is_accepted(bridge, monkeypatch):
+    """A router under a dedicated ordinary account is refused unless the
+    user names that uid; the refusal says how."""
+    sock = socket.create_connection(("127.0.0.1", bridge.port), 3)
+    tables = _table_with_uid(bridge.port, 1501)
+    try:
+        monkeypatch.delenv(guard.TRUSTED_UIDS_ENV, raising=False)
+        with pytest.raises(guard.ForeignBridge) as caught:
+            guard.check(sock, "127.0.0.1", tables, _login_defs(1000))
+        assert "%s=1501" % guard.TRUSTED_UIDS_ENV in str(caught.value)
+        monkeypatch.setenv(guard.TRUSTED_UIDS_ENV, "1777, 1501")
+        assert guard.check(sock, "127.0.0.1", tables, _login_defs(1000)) == 1501
+        monkeypatch.setenv(guard.TRUSTED_UIDS_ENV, "1777")
+        with pytest.raises(guard.ForeignBridge):
+            guard.check(sock, "127.0.0.1", tables, _login_defs(1000))
+    finally:
+        sock.close()
+        for path in tables:
+            os.unlink(path)
+
 @linux_only
 @pytest.mark.parametrize("uid", [0, 101, 65534])
 def test_root_system_accounts_and_nobody_are_accepted(bridge, uid):
