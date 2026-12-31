@@ -9,10 +9,10 @@ standing in each room."""
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from typing import Any, Dict
 
+import otrv4plus_actions as _actions
 import otrv4plus_muc as _muc
 
 from .trace import TRACE as _TRACE
@@ -191,7 +191,8 @@ class ServerMixin:
                 lines = lines.split("\n")
             for line in lines:
                 try:
-                    out["rooms"].append(json.loads(line))
+                    # The server wrote these: depth bounded (J14).
+                    out["rooms"].append(_actions.loads_bounded(line))
                 except Exception:
                     continue
         return out

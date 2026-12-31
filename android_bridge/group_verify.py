@@ -65,6 +65,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Optional
 
+import otrv4plus_actions as _actions
+
 from .events import GroupChanged
 from .trace import TRACE as _TRACE
 
@@ -344,7 +346,7 @@ class GroupVerify:
         if len(payload) > MAX_CONTROL_LEN or sender == self._me():
             return
         try:
-            msg = json.loads(payload)
+            msg = _actions.loads_bounded(payload)    # J14: depth bounded
         except ValueError:
             return
         if not isinstance(msg, dict):

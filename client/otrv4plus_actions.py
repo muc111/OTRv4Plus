@@ -119,13 +119,48 @@ def encode_meta(message_id: str, edit: str = "", retract: str = "",
     return raw
 
 
+#: How deep JSON another party wrote may nest (J14, docs/SECURITY_ISSUES.md).
+#: Everything the clients exchange is a few levels deep. CPython's parser
+#: recurses in C once per level, and on a thread with Android's 1 MiB stack
+#: about 9,000 levels -- 18 KB of brackets -- overflow it and kill the
+#: process before its own recursion limit can raise anything an except
+#: clause could catch.
+MAX_JSON_DEPTH = 32
+
+
+def loads_bounded(text: str, max_depth: int = MAX_JSON_DEPTH) -> Any:
+    """json.loads for text another party chose. ValueError, as for any
+    malformed JSON, when its arrays and objects nest deeper than [max_depth];
+    measured outside strings with a counter, before the parser runs."""
+    if text.count("[") + text.count("{") > max_depth:
+        depth = 0
+        in_string = escaped = False
+        for ch in text:
+            if in_string:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_string = False
+            elif ch == '"':
+                in_string = True
+            elif ch in "[{":
+                depth += 1
+                if depth > max_depth:
+                    raise ValueError("JSON nested deeper than %d levels" % max_depth)
+            elif ch in "]}":
+                depth -= 1
+    return json.loads(text)
+
+
 def decode_meta(value: bytes) -> Optional[Dict[str, Any]]:
     """A MESSAGE_META value -> {"id", "action", "target", "emojis", "reply"},
     or None if it is malformed (then the message is shown as plain text)."""
     if not isinstance(value, (bytes, bytearray)) or len(value) > MAX_META:
         return None
     try:
-        meta = json.loads(bytes(value).decode("utf-8"))
+        meta = loads_bounded(bytes(value).decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
         return None
     if not isinstance(meta, dict) or meta.get("v") != 1 or not valid_id(meta.get("id")):
@@ -181,7 +216,7 @@ def decode_group_message(plaintext: str) -> Optional[tuple]:
     if len(raw) > MAX_GROUP_TEXT + MAX_META + 64:
         return None
     try:
-        env = json.loads(raw)
+        env = loads_bounded(raw)
     except ValueError:
         return None
     if not isinstance(env, dict) or not isinstance(env.get("t", ""), str):

@@ -117,6 +117,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
+import otrv4plus_actions as _actions
+
 from .events import ErrorOccurred, GroupChanged
 from .trace import TRACE as _TRACE
 
@@ -1192,7 +1194,7 @@ class GroupCalls:
         if len(payload) > MAX_CONTROL_LEN:
             return
         try:
-            msg = json.loads(payload)
+            msg = _actions.loads_bounded(payload)    # J14: depth bounded
         except ValueError:
             return
         if not isinstance(msg, dict):

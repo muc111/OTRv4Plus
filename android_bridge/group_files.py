@@ -59,6 +59,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Set
 
+import otrv4plus_actions as _actions
+
 from .events import ErrorOccurred, FileTransferChanged, VoiceNoteReceived
 
 __all__ = ["FILE_PREFIX", "GroupFiles", "GroupFileOutcome"]
@@ -425,7 +427,7 @@ class GroupFiles:
         if len(payload) > MAX_CONTROL_LEN:
             return
         try:
-            msg = json.loads(payload)
+            msg = _actions.loads_bounded(payload)    # J14: depth bounded
         except ValueError:
             return
         if not isinstance(msg, dict) or not _hex(msg.get("id"), 32):

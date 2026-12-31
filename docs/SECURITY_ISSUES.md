@@ -3810,3 +3810,46 @@ limit is handled; a real carbon is far inside the limit; the trace holds
 no address or content; the terminal client takes the same `_spawn_event`.
 Turning the check off fails three of them, an off-by-one two.
 
+## J14 — A group member's deeply nested JSON killed the app
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13). The
+apps and the terminal clients (client/otrv4plus_actions.py, android_bridge).**
+
+### What was wrong
+
+CPython's `json` parser recurses in C once per level of nesting. Its own
+recursion limit (about 10,000 levels here) assumes a main thread's 8 MiB
+stack; on a thread with a 1 MiB stack -- Android's -- 9,000 levels, an
+18 KB string of brackets, overflowed the stack first: SIGSEGV, measured
+here on Python 3.12. Several parsers took JSON another party wrote with a
+cap far above that and caught only `ValueError` (a `RecursionError` is not
+one, and a stack overflow is not an exception at all): a group member's
+typed message (`decode_group_message`, up to 62 KiB, decoded after MLS had
+consumed the message, with no `try` around it), a group file offer or
+piece and a group verification message (64 KiB each), and the room list
+the server returns. Any authenticated member of a secure group could
+crash every other member's app, and the server could crash its users'.
+
+### The fix
+
+`otrv4plus_actions.loads_bounded` counts arrays and objects outside
+strings, one pass and no recursion, and raises `ValueError` -- what the
+callers already treat as malformed -- past `MAX_JSON_DEPTH` = 32; only
+then does `json.loads` run. Text with no more than 32 brackets in all
+skips the count. Every parser of a peer's or the server's JSON uses it:
+`decode_group_message`, `decode_meta`, the group file, verification and
+call controls (the call control's 2 KiB cap was already safe) and the
+server's room list. Everything the clients exchange nests a few levels.
+The tip feature (2 KiB) and the app's own profile editor were already
+safe.
+
+### Regression gate
+
+`tests/test_j14_peer_json_depth_is_bounded.py`: the crash itself in a
+child process (a 50 KB group message decoded on a 1 MiB thread stack:
+exit 0 now, SIGSEGV without the bound); the bounded parser agrees with
+`json.loads`, brackets inside strings and escapes included, and refuses
+depth 33 of arrays, objects or both; the group controls return on a deep
+payload; no peer- or server-facing module calls `json.loads` directly and
+the envelope decoders call the bound. Three mutations each fail it.
+
