@@ -3214,18 +3214,25 @@ layer's check removed, its test fails.
 budget is refused. 1208 fragment, transport, bridge and terminal tests and
 the 538 chat tests pass.
 
-### Open: what a message at the cap costs to draw (to measure on a device)
+### Follow-up: what a message at the cap costs to draw (bounded 2026-12-31)
 
-The conversation screen draws a message's whole body in one `Text`
-(`ConversationScreen.kt`), so one at the cap -- 256 Ki characters from a
-contact, 64 Ki from a stranger (J2) -- is laid out on the UI thread when it
-scrolls into view. Text built to be costly to lay out (stacked combining
-marks, alternating directions) might stall that thread long enough for
+The conversation screen drew a message's whole body in one `Text`
+(`ConversationScreen.kt`, and the desktop's `ConversationPane.kt`), so one
+at the cap -- 256 Ki characters from a contact, 64 Ki from a stranger (J2)
+-- was laid out on the UI thread when it scrolled into view. Text built to
+be costly to lay out (stacked combining marks, alternating directions: the
+class of WhatsApp's "black dot") could stall that thread long enough for
 Android to report the app as not responding, at every opening of the
-conversation. Not measured: there is no Android runtime here, and the
-chat screen is a change a device exercises. To measure on a device: send
-such a message at the cap and open the conversation. If it stalls, draw
-the first few thousand characters with a "Show all".
+conversation. It could not be measured here (no Android runtime, no Skia
+native library), so the remedy chosen in advance was taken without
+waiting: a body longer than `LongMessage.PREVIEW_CHARS` (4,000) is drawn as
+its first 4,000 characters, cut where no surrogate pair is split, with a
+"Show all (N characters)" button that draws the rest when the user asks
+(both apps; the chat list's preview was already 120). What arrives unasked
+is bounded; "Show all" is the user's choice. `LongMessageTest` (5, shared,
+run here with the local Kotlin harness); the desktop compiles here with
+it. To check on a device: a message of 64 Ki combining marks opens as a
+preview at once; "Show all" draws it, however long that takes.
 
 ## I4 — The IRC client kept a fragment buffer for every nick that sent one
 

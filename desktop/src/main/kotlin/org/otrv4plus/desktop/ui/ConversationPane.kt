@@ -78,6 +78,7 @@ import androidx.compose.ui.unit.dp
 import org.otrv4plus.android.bridge.CallState
 import org.otrv4plus.android.bridge.SecurityState
 import org.otrv4plus.android.chat.Location
+import org.otrv4plus.android.chat.LongMessage
 import org.otrv4plus.android.chat.Message
 import org.otrv4plus.android.chat.SecurityLabel
 import org.otrv4plus.android.chat.SendState
@@ -564,9 +565,15 @@ private fun Bubble(m: Message, isRoom: Boolean, model: AppModel) {
                 if (m.voicePath.isNotEmpty()) VoiceNoteRow(m, model)
                 else if (pin != null) LocationCard(pin)
                 else {
+                    // J9: a long message is drawn as a preview until asked for.
+                    var whole by remember(m.id) { mutableStateOf(false) }
                     SelectionContainer {
-                        Text(m.body, color = if (mine) MaterialTheme.colorScheme.onPrimaryContainer
-                                             else MaterialTheme.colorScheme.onSurface)
+                        Text(if (whole) m.body else LongMessage.preview(m.body),
+                             color = if (mine) MaterialTheme.colorScheme.onPrimaryContainer
+                                     else MaterialTheme.colorScheme.onSurface)
+                    }
+                    if (!whole && LongMessage.isLong(m.body)) {
+                        TextButton(onClick = { whole = true }) { Text(LongMessage.showAllLabel(m.body)) }
                     }
                     // A received, verified file opens from its line, here and
                     // after a restart, in the in-app viewer (as on Android).

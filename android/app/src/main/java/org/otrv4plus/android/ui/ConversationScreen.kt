@@ -43,6 +43,7 @@ import org.otrv4plus.android.bridge.SecurityState
 import org.otrv4plus.android.chat.ChatState
 import org.otrv4plus.android.chat.ChatViewModel
 import org.otrv4plus.android.chat.Location
+import org.otrv4plus.android.chat.LongMessage
 import org.otrv4plus.android.chat.Message
 import org.otrv4plus.android.chat.SecurityLabel
 import org.otrv4plus.android.chat.SendState
@@ -489,8 +490,16 @@ internal fun Bubble(message: Message, model: ChatViewModel, onOpenChat: ((String
                 } else if (pin != null) {
                     LocationCard(pin)
                 } else {
+                    // J9: a long message is drawn as a preview until asked for.
+                    var whole by rememberSaveable(message.id) { mutableStateOf(false) }
                     SelectionContainer {
-                        Text(message.body, style = MaterialTheme.typography.bodyMedium)
+                        Text(if (whole) message.body else LongMessage.preview(message.body),
+                             style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (!whole && LongMessage.isLong(message.body)) {
+                        TextButton(onClick = { whole = true }) {
+                            Text(LongMessage.showAllLabel(message.body))
+                        }
                     }
                     // A received, verified file opens from its line, here and
                     // after a restart, in the in-app viewer.
