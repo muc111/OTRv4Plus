@@ -1184,6 +1184,10 @@ class FileTransferManager:
 
     # -- receiving -------------------------------------------------------
 
+    #: Most offers from one contact waiting for an answer at once. Only a
+    #: verified contact can offer; this bounds what one can pile up.
+    MAX_WAITING_OFFERS = 8
+
     def on_offer(self, peer: str, payload: str) -> Optional[IncomingTransfer]:
         if not self._verified(peer):
             self._fail(peer, "ignored a file offer from an unverified peer")
@@ -1192,6 +1196,14 @@ class FileTransferManager:
         key = self._key(offer.transfer_id)
         if key in self.incoming:
             raise TransferError("duplicate transfer id")
+        waiting = sum(1 for t in self.incoming.values()
+                      if t.peer == peer and not t.accepted and not t.cancelled)
+        if waiting >= self.MAX_WAITING_OFFERS:
+            # As group files cap theirs (MAX_INCOMING): offers nobody has
+            # answered are what a peer can pile up without the user.
+            self._fail(peer, "ignored a file offer: %d from this contact are "
+                       "already waiting for an answer" % waiting)
+            return None
         transfer = IncomingTransfer(peer=peer, offer=offer)
         self.incoming[key] = transfer
         self._state(transfer, False, TransferState.OFFERED)

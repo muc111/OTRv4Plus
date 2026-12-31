@@ -4075,6 +4075,23 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J24 — A contact could pile up unanswered file offers
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 23; client
+10.34.23, desktop 0.18.25). Both apps and the terminal client
+(`client/otrv4plus_filetransfer.py`).**
+
+Group files cap what is in flight at 16 (`MAX_INCOMING`), but a 1:1 offer
+was kept with no limit: each one a table entry and an "X wants to send"
+prompt until the user answered it. Only an SMP-verified contact can offer
+a file, so this was a contact (or their compromised account) piling up
+offers, not a stranger. `FileTransferManager.MAX_WAITING_OFFERS` (8)
+bounds the offers from one contact that are still waiting for an answer:
+past it one is ignored with a line saying so, and accepting, declining or
+cancelling one makes room. Accepted transfers are the user's own choice
+and do not count. `tests/test_file_transfer_boundary.py`
+`test_a_contact_cannot_pile_up_unanswered_offers`; the old code fails it.
+
 ## J23 — The peer being tipped set the amount the wallet was pre-filled with
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 23;

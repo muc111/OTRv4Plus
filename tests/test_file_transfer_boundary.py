@@ -445,6 +445,25 @@ class TestVerificationFailuresLeaveNothing:
         assert strict.on_offer("alice", transfer.offer.encode()) is None
         assert strict.incoming == {}
 
+    def test_a_contact_cannot_pile_up_unanswered_offers(self, wired):
+        """As group files cap theirs: offers nobody has answered are what a
+        (verified) contact can pile up without the user. Past
+        MAX_WAITING_OFFERS one is ignored; answering one makes room."""
+        wire, a_ratchet, b_ratchet = wired
+        cap = ft.FileTransferManager.MAX_WAITING_OFFERS
+        kept = []
+        for _ in range(cap + 3):
+            path, _ = _source_file(100)
+            transfer = wire.alice.offer_file("bob", path, a_ratchet)
+            kept.append(transfer.offer.transfer_id.hex())
+        waiting = [k for k in kept if k in wire.bob.incoming]
+        assert len(waiting) == cap
+        assert any("already waiting" in n for n in wire.notes)
+        wire.bob.decline(wire.bob.incoming[waiting[0]].offer.transfer_id)
+        path, _ = _source_file(100)
+        late = wire.alice.offer_file("bob", path, a_ratchet)
+        assert late.offer.transfer_id.hex() in wire.bob.incoming
+
     def test_sending_to_an_unverified_peer_is_refused(self, wired):
         wire, a_ratchet, _b = wired
         strict = ft.FileTransferManager(
