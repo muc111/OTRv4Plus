@@ -451,6 +451,22 @@ run on rc.194. Maintenance round 13.
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
 
+## Desktop 0.18.19 — 2026-12-31 — pre-release
+
+The desktop app's launcher now keeps the window out of crash dumps and out
+of other programs' reach (docs/SECURITY_ISSUES.md I11): no core dump of it
+or of what it starts, its crash report kept in the session's memory rather
+than in the OTRv4Plus folder, and Java's attach API off, so no other
+program of yours can load code into the running app and read it. The
+Qubes package's launcher gets the same. Also in this version: on Arch, the
+installer installs libwebp-utils, where dwebp is (0.18.18 asked for
+libwebp, which has no dwebp there). Still pre-release; the last full
+device checklist was run on rc.194.
+
+Device test note (desktop): run the installer again (it rewrites the
+launcher), start the app from the applications menu and with
+`otrv4plus-desktop`, and check it opens and signs in as before.
+
 ## Desktop 0.18.18 — 2026-12-31 — pre-release
 
 Pictures others send in JPEG or WebP, and a server's CAPTCHA in either,
