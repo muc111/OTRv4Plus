@@ -3211,6 +3211,19 @@ layer's check removed, its test fails.
 budget is refused. 1208 fragment, transport, bridge and terminal tests and
 the 538 chat tests pass.
 
+### Open: what a message at the cap costs to draw (to measure on a device)
+
+The conversation screen draws a message's whole body in one `Text`
+(`ConversationScreen.kt`), so one at the cap -- 256 Ki characters from a
+contact, 64 Ki from a stranger (J2) -- is laid out on the UI thread when it
+scrolls into view. Text built to be costly to lay out (stacked combining
+marks, alternating directions) might stall that thread long enough for
+Android to report the app as not responding, at every opening of the
+conversation. Not measured: there is no Android runtime here, and the
+chat screen is a change a device exercises. To measure on a device: send
+such a message at the cap and open the conversation. If it stalls, draw
+the first few thousand characters with a "Show all".
+
 ## I4 — The IRC client kept a fragment buffer for every nick that sent one
 
 **Status: RESOLVED (found and fixed 2026-12-30, maintenance round 13).
