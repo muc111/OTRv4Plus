@@ -4228,6 +4228,19 @@ Tried for real here: a fake bridge run by a second, unprivileged account
 (uid 1501) on 127.0.0.1 is refused; one run by the user's own account is
 accepted.
 
+### Follow-up: the SAM datagram port (2026-12-31)
+
+Calls send their media as SAM datagrams to the router's UDP port
+(127.0.0.1:7655), and every datagram names our SAM session -- R7's
+128-bit secret: a program there would learn it and could then use our
+session through the real bridge. i2pd binds both ports together, so this
+needs a router that binds them separately (Java I2P) or a UDP port taken
+before the router started. `check_datagram` reads the owners of every
+socket bound where those datagrams go (that address, or every address)
+from /proc/net/udp and udp6, and refuses another login account's, once
+when a call's media starts and when a group call's session opens or is
+rebuilt -- never per datagram.
+
 ### Residual: an external router on Android
 
 On Android every app is its own account and apps may not read the socket
@@ -4250,7 +4263,7 @@ account and is accepted. The message names the port and how to start Tor.
 
 ### Regression gate
 
-`tests/test_x2_sam_bridge_of_another_account_is_refused.py` (16): the
+`tests/test_x2_sam_bridge_of_another_account_is_refused.py` (21): the
 owner of a real local connection read from the kernel's real table; another
 account simulated by a copy of that table with the bridge's uid changed
 (CI cannot make a second account); the owner read from this connection's
@@ -4258,6 +4271,9 @@ own row when another client's row says otherwise; root, a system account
 and nobody accepted; another machine, Android and an unreadable table not
 checked; IPv6 and mapped addresses; each of the four SAM connection points
 refusing before HELLO; the SOCKS connect refusing before its greeting, the
-apps' Tor probe, and the owner read through asyncio's socket. Accepting a
-foreign owner, matching the wrong row, sam_open or the SOCKS connect
-without the check fails one each.
+apps' Tor probe, and the owner read through asyncio's socket; the datagram
+port's owners read for a real UDP socket, on its address and on every
+address, a foreign owner refused, and the group call checking before its
+session (never per datagram) and the call before its first datagram.
+Accepting a foreign owner, matching the wrong row, sam_open, the SOCKS
+connect or the group call without the check fails one each.

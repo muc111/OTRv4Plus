@@ -33,6 +33,7 @@ import sys
 from typing import Iterable, Iterator, List, Optional, Tuple
 
 TABLES = ("/proc/net/tcp", "/proc/net/tcp6")
+UDP_TABLES = ("/proc/net/udp", "/proc/net/udp6")
 LOGIN_DEFS = "/etc/login.defs"
 #: The kernel's overflow uid: no login account, and no unprivileged user can
 #: make a socket appear as it to us.
@@ -49,6 +50,8 @@ TRUSTED_UIDS_ENV = "OTRV4PLUS_TRUSTED_BRIDGE_UID"
 SERVICES = {
     "sam": ("the I2P router's SAM port", "Start the router (sudo systemctl start i2pd)"),
     "tor": ("Tor's SOCKS port", "Start Tor (sudo systemctl start tor)"),
+    "sam_udp": ("the I2P router's SAM datagram port",
+                "Restart the router (sudo systemctl restart i2pd)"),
 }
 
 
@@ -172,3 +175,38 @@ def check(sock, host: str, tables: Iterable[str] = TABLES,
     if uid in (os.geteuid(), 0, NOBODY) or uid < _uid_min(login_defs) or uid in _trusted():
         return uid
     raise ForeignBridge(uid, service)
+
+
+def datagram_owners(host: str, port: int, tables: Iterable[str] = UDP_TABLES) -> List[int]:
+    """The uids of the sockets bound where datagrams to (host, port) go:
+    that address, or every address. UDP keeps no connection to look up, so
+    every socket that could receive them counts."""
+    owners: List[int] = []
+    for path in tables:
+        try:
+            with open(path, encoding="ascii", errors="replace") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        for (local, lport), _remote, uid in _rows(lines):
+            if lport == port and (local.is_unspecified or _same(local, host)):
+                owners.append(uid)
+    return owners
+
+
+def check_datagram(host: str, port: int, tables: Iterable[str] = UDP_TABLES,
+                   login_defs: str = LOGIN_DEFS) -> List[int]:
+    """Refuse to send SAM datagrams to a port another login account holds.
+
+    Every datagram carries our SAM session's name (R7's secret): a program
+    there would learn it, and with it could use our session through the
+    real bridge. Returns the owners seen; raises ForeignBridge when one
+    belongs to somebody else."""
+    if not applies(host):
+        return []
+    owners = datagram_owners(host, port, tables)
+    floor = _uid_min(login_defs)
+    for uid in owners:
+        if not (uid in (os.geteuid(), 0, NOBODY) or uid < floor or uid in _trusted()):
+            raise ForeignBridge(uid, "sam_udp")
+    return owners

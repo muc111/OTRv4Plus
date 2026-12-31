@@ -331,3 +331,92 @@ def test_the_owner_is_read_through_asyncios_socket(bridge):
             writer.close()
 
     assert asyncio.run(go()) == os.geteuid()
+
+
+# -- the SAM datagram port: every datagram names our session --------------------
+
+def _udp_table_with_uid(port, uid):
+    paths = []
+    for src in guard.UDP_TABLES:
+        out = tempfile.NamedTemporaryFile("w", suffix=".udp", delete=False)
+        try:
+            with open(src, encoding="ascii") as fh:
+                for line in fh:
+                    parts = line.split()
+                    if (len(parts) >= 8 and parts[0].endswith(":")
+                            and int(parts[1].split(":")[1], 16) == port):
+                        line = line.replace(" %s " % parts[7], " %d " % uid, 1)
+                    out.write(line)
+        except OSError:
+            pass
+        out.close()
+        paths.append(out.name)
+    return paths
+
+
+@linux_only
+def test_the_datagram_ports_owner_is_read(bridge):
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    try:
+        assert guard.datagram_owners("127.0.0.1", port) == [os.geteuid()]
+        assert guard.check_datagram("127.0.0.1", port) == [os.geteuid()]
+        tables = _udp_table_with_uid(port, 1501)
+        try:
+            with pytest.raises(guard.ForeignBridge) as caught:
+                guard.check_datagram("127.0.0.1", port, tables, _login_defs(1000))
+            assert caught.value.service == "sam_udp"
+            assert "datagram port" in str(caught.value)
+        finally:
+            for path in tables:
+                os.unlink(path)
+    finally:
+        sock.close()
+
+
+@linux_only
+def test_a_socket_on_every_address_counts_too():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("0.0.0.0", 0))
+    port = sock.getsockname()[1]
+    try:
+        assert guard.datagram_owners("127.0.0.1", port) == [os.geteuid()]
+    finally:
+        sock.close()
+
+
+def test_a_group_call_checks_the_datagram_port_before_its_session(monkeypatch):
+    """Once when the session opens (and on a rebuild), never per datagram."""
+    import asyncio
+
+    import otrv4plus_groupcall as gc
+
+    calls = []
+
+    def refusing(host, port, *a, **k):
+        calls.append((host, port))
+        raise guard.ForeignBridge(1501, "sam_udp")
+    monkeypatch.setattr(guard, "check_datagram", refusing)
+    session = gc.GroupCallMedia.__new__(gc.GroupCallMedia)
+    session._sam_host = "127.0.0.1"
+    created = []
+
+    async def create():
+        created.append(1)
+        return (None, None, None, "sid", "dest")
+    session._create = create
+    with pytest.raises(guard.ForeignBridge):
+        asyncio.run(session.open())
+    assert created == [] and calls, "refused before the session was made"
+    import inspect
+    assert "check_datagram" not in inspect.getsource(gc.GroupCallMedia.send_datagram)
+
+
+def test_a_call_checks_the_datagram_port_before_its_first_datagram():
+    import inspect
+
+    import otrv4plus_voice as voice
+    source = inspect.getsource(voice)
+    at = source.index("_samguard.check_datagram(*self._dgram_send_addr)")
+    assert at < source.index("self._refresh_datagram_header()", at)

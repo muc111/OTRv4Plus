@@ -971,6 +971,10 @@ class VoiceCallSession:
             _MediaDatagramProtocol, sock=self._dgram_sock)
         self._dgram_transport = transport
         self._dgram_send_addr = (self.sam_host, sam_udp_port())
+        # X2: every datagram names our SAM session; none goes to a datagram
+        # port another account on this computer holds.
+        import otrv4plus_samguard as _samguard
+        _samguard.check_datagram(*self._dgram_send_addr)
         self._refresh_datagram_header()
 
     def _refresh_datagram_header(self) -> None:
