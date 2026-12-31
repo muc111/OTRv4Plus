@@ -2304,6 +2304,19 @@ window's first frame. It is called first in the content of every
 `AlertDialog`, `Dialog`, `ModalBottomSheet` and `DropdownMenu` in the app,
 48 of them. TalkBack and the other assistive tools still read them.
 
+### Follow-up: taps through an overlay on Android 8 to 11 (2026-12-31)
+
+`setHideOverlayWindows` exists from Android 12; the app runs from Android
+8 (minSdk 26). On 8 to 11 another app with "Display over other apps" could
+lay a fake screen over this one, transparent to touch, and pass the user's
+taps to the real buttons beneath -- Accept, Trust, Delete, Send
+(tapjacking). There the activity's window and each dialog's
+(`SensitiveWindow`) now set `filterTouchesWhenObscured`: a touch that
+reached the window through another app's window is dropped. On Android 12
+and later nothing changes: overlays are hidden while the app is shown.
+Cost on 8 to 11: with a screen-dimming or blue-light app's overlay on,
+taps are ignored until it is turned off, as in banking apps.
+
 ### Regression gate
 
 `tests/test_android_screen_privacy.py`: the three window controls are set
@@ -2317,7 +2330,10 @@ own (`AlertDialog`, `Dialog`, `ModalBottomSheet`, `DropdownMenu`,
 `SensitiveWindow()`, found by a scanner that skips comments and strings;
 and `SensitiveWindow` marks the window's root, not its own view, behind
 Android 14. Removing one call, marking the view instead of the root, or
-dropping the version gate fails one each.
+dropping the version gate fails one each. The tapjacking follow-up: the
+activity's decor view and SensitiveWindow's root filter obscured touches
+below Android 12, before the first screen; removing either, or gating it
+the other way, fails it.
 
 ### Residuals
 

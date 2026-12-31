@@ -303,6 +303,14 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             window.setHideOverlayWindows(true)
         }
+        // Android 8 to 11 cannot hide other apps' overlays. There a touch
+        // that reached this window through another app's window is dropped
+        // instead, so an overlay cannot lay a fake screen over this one and
+        // pass the user's taps to the real buttons beneath (tapjacking).
+        // Each dialog's window does the same (SensitiveWindow).
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            window.decorView.filterTouchesWhenObscured = true
+        }
 
         // A tap that started the Activity; a recreation (rotation) is not
         // a second tap.

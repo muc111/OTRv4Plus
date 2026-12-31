@@ -21,10 +21,15 @@ import androidx.compose.ui.platform.LocalView
  * a place, a contact's address, the account's password. TalkBack and the
  * other assistive tools still read them.
  *
+ * Below Android 12, which cannot hide other apps' overlays, the window
+ * also drops a touch that reached it through another app's window, as the
+ * activity's does (tapjacking: an overlay passing the user's taps to an
+ * Accept or Trust button it hides).
+ *
  * Called first in the content of every one
- * (tests/test_android_screen_privacy.py checks each call). The mark is set
+ * (tests/test_android_screen_privacy.py checks each call). Both are set
  * before the window's first frame is drawn, when its content has no
- * accessibility nodes yet.
+ * accessibility nodes yet and has taken no touch.
  */
 @Composable
 fun SensitiveWindow() {
@@ -32,6 +37,9 @@ fun SensitiveWindow() {
     SideEffect {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             view.rootView.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            view.rootView.filterTouchesWhenObscured = true
         }
     }
 }

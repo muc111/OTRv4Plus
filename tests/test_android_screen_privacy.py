@@ -15,7 +15,10 @@ drawn:
   windows of their own, which the decor view's mark does not reach: each
   marks its own window (SensitiveWindow.kt), first thing in its content.
 - Hidden overlays (Android 12+, HIDE_OVERLAY_WINDOWS): no other app's
-  floating window over ours, so no fake prompt and no stolen taps.
+  floating window over ours, so no fake prompt and no stolen taps. Below
+  Android 12, which cannot hide them, a touch that came through another
+  app's window is dropped instead (filterTouchesWhenObscured), on the
+  activity's window and on each dialog's.
 - A private keyboard request on every text field
   (IME_FLAG_NO_PERSONALIZED_LEARNING): the keyboard is asked to keep no
   learned words or typing history of anything typed here.
@@ -59,6 +62,20 @@ def test_each_is_gated_on_the_android_version_that_has_it():
                      r"window\.decorView\.setAccessibilityDataSensitive", body)
     assert re.search(r"SDK_INT >= Build\.VERSION_CODES\.S\)\s*\{\s*"
                      r"window\.setHideOverlayWindows\(true\)", body)
+
+
+def test_below_android_12_a_touch_through_another_apps_window_is_dropped():
+    """Tapjacking: an overlay that cannot be hidden must not pass the
+    user's taps to a button it covers."""
+    body = _on_create(_read(ACTIVITY))
+    first_screen = body.index("setContent {")
+    at = body.index("window.decorView.filterTouchesWhenObscured = true")
+    assert at < first_screen
+    assert re.search(r"SDK_INT < Build\.VERSION_CODES\.S\)\s*\{\s*"
+                     r"window\.decorView\.filterTouchesWhenObscured = true", body)
+    window = _code_only(_read(SENSITIVE_WINDOW))
+    assert re.search(r"SDK_INT < Build\.VERSION_CODES\.S\)\s*\{\s*"
+                     r"view\.rootView\.filterTouchesWhenObscured = true", window)
 
 
 def test_hiding_overlays_has_its_permission():
