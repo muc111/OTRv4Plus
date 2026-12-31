@@ -31,6 +31,22 @@ import enum
 from dataclasses import dataclass
 from typing import Any, Dict, Optional, Protocol
 
+#: What nobody else's text takes to a screen: C0 controls but newline and
+#: tab, DEL, and the bidirectional embeddings, overrides and isolates
+#: (U+202A-202E, U+2066-2069), which make "gpj.exe" read "exe.jpg" and, left
+#: open, run on past their bubble. A plain room's text loses them where it
+#: arrives (transport_rooms._clean); 1:1 and secure-group text, which arrives
+#: decrypted, and every correction lost nothing (J27). Joiners (U+200D) stay:
+#: emoji are built from them.
+_UNSHOWN = dict.fromkeys(
+    [c for c in range(0x20) if c not in (0x09, 0x0A)] + [0x7F]
+    + list(range(0x202A, 0x202F)) + list(range(0x2066, 0x206A)))
+
+
+def _shown(text: Any) -> str:
+    """*text* as it may reach a screen (see _UNSHOWN)."""
+    return str(text or "").translate(_UNSHOWN)
+
 __all__ = [
     "SecurityState", "SmpState", "ConnectionState", "CallState",
     "security_state_from_level", "smp_state_from_status", "call_state_from_engine",
@@ -237,6 +253,9 @@ class MessageReceived(Event):
     #: OTR payload for an encrypted conversation), or "".
     reply_to: str = ""
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "body", _shown(self.body))       # J27
+
 
 @dataclass(frozen=True)
 class RoomMessageReceived(Event):
@@ -264,6 +283,9 @@ class RoomMessageReceived(Event):
     source: str = "live"
     #: Written by us: our own message, found in the room's archive.
     own: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "body", _shown(self.body))       # J27
 
 
 @dataclass(frozen=True)
@@ -394,6 +416,10 @@ class MessageChanged(Event):
     #: leaf's credential, bound to the JID that delivered its KeyPackage).
     #: There the rule is by this, never by nickname.
     sender_identity: str = ""
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "body", _shown(self.body))       # J27
+        object.__setattr__(self, "emojis", tuple(_shown(e) for e in self.emojis))
 
 
 @dataclass(frozen=True)

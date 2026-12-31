@@ -4075,6 +4075,28 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J27 — The apps showed bidirectional overrides in 1:1, secure-group and corrected text
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 24;
+rc.274, desktop 0.18.26).**
+
+A plain room's text lost its control characters and bidirectional
+overrides where it arrived (`transport_rooms._clean`), and the terminal
+clients print nobody's text raw (J18, J19). The apps' other routes kept
+them: a 1:1 message, decrypted from OTR; a secure group's, decrypted from
+MLS (the room cleaner only ever saw the ciphertext); and every correction
+and reaction. So a contact could send `pay U+202E 001 U+202C now`, shown
+as "pay 100 now", or a name that reads "invoice.pdf" but is not, and an
+override left open ran on past its bubble.
+
+The three events every route ends in -- `MessageReceived`,
+`RoomMessageReceived`, `MessageChanged` (its body and its reactions) --
+now drop, as they are made, C0 controls but newline and tab, DEL, and the
+embeddings, overrides and isolates U+202A-202E and U+2066-2069 (the room
+cleaner's set). Right-to-left text itself is untouched, and so are joiners:
+emoji are built from them. `tests/test_peer_text_reaches_the_screen_clean.py`
+(15); the old events fail 14.
+
 ## J26 — In a plain room, whoever takes a nickname can edit that nickname's old messages
 
 **Status: OPEN, low (found 2026-12-31, maintenance round 24).** Plain
