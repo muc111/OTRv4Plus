@@ -4,6 +4,26 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.262-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.261 (below), with very long messages shown as a preview. Client
+10.34.13 and Rust core 0.17.0 as before; desktop 0.18.17; nothing on the
+wire changes. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist
+was run on rc.194. Maintenance round 16.
+
+- **A very long message no longer freezes the chat** (docs/SECURITY_ISSUES.md
+  J9). A message can be very long, and some text -- thousands of accents
+  stacked on one letter, for instance -- is slow to draw: the chat screen
+  could stop responding until Android offered to close the app, each time
+  the conversation was opened. A message over 4,000 characters now shows
+  its first 4,000 and a "Show all" button that draws the rest when you
+  tap it.
+
+Device test note: send yourself a message longer than 4,000 characters
+(paste a long text): it shows the start and "Show all (N characters)";
+tapping it shows the whole message. Shorter messages look as before.
+
 ## Android 0.7.0-experimental.rc.261-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.260 (below), with the same check for Tor. Client 10.34.13 and desktop
@@ -345,6 +365,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.17 — 2026-12-31 — pre-release
+
+With Android rc.262 (above): a message over 4,000 characters is shown as
+its start and "Show all (N characters)" (J9). Still pre-release; the last
+full device checklist was run on rc.194.
 
 ## Desktop 0.18.16 — 2026-12-31 — pre-release
 
