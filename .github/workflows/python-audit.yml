@@ -16,12 +16,17 @@
 #   packages, and opuslib and maturin, which Rust/build.sh pins too (the
 #   terminal clients and the desktop installer). tests/test_python_pins_agree.py
 #   keeps every place that pins a package on the same version.
+# - every other hashed lock (M6, docs/SECURITY_ISSUES.md): the terminal
+#   clients' and voice (what build.sh and the Termux set-up install),
+#   maturin's, and CI's own tools -- the test job's, the lint job's and this
+#   auditor's. tests/test_m6_every_lock_is_audited.py finds every hashed
+#   lock in the repository and fails if one is missing here.
 #
 # WHEN IT RUNS
 # On a change to any of those pins, and weekly, on `main` AND `dev`, as
 # rust-audit.yml does: advisories arrive against versions that have not
 # moved, and a scheduled workflow only ever runs from the default branch.
-# Nothing is installed from the locks: pip-audit reads the versions.
+# Nothing is installed from the audited locks: pip-audit reads the versions.
 name: Python audit
 
 on:
@@ -29,6 +34,9 @@ on:
     branches: [main, dev, "claude/**"]
     paths: &audited
       - "android/app/python-lock.txt"
+      - "client/requirements-*.txt"
+      - "Rust/requirements-*.txt"
+      - "tests/requirements-*.txt"
       - "qubes/packaging/fetch-sources.sh"
       - "qubes/packaging/lock-*.sha256"
       - "Rust/build.sh"
@@ -62,10 +70,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      # The auditor itself, at a fixed version. Its own dependencies come
-      # from PyPI unpinned; this job has no secrets and writes nothing.
+      # The auditor itself, pip-audit 2.10.1, with its whole closure by hash
+      # (M6): a compromised auditor could report every lock clean.
       - name: Install pip-audit
-        run: python -m pip install --disable-pip-version-check "pip-audit==2.10.1"
+        run: python -m pip install --disable-pip-version-check --require-hashes -r tests/requirements-audit.txt
 
       - name: The APK's Python closure, by hash
         run: pip-audit --progress-spinner off --disable-pip --require-hashes -r android/app/python-lock.txt
@@ -77,3 +85,56 @@ jobs:
           cat "$RUNNER_TEMP/pinned.txt"
           test "$(wc -l < "$RUNNER_TEMP/pinned.txt")" -ge 6
           pip-audit --progress-spinner off --disable-pip --no-deps -r "$RUNNER_TEMP/pinned.txt"
+
+      # One at a time, so an advisory names its lock.
+      - name: Every other lock, by hash
+        run: |
+          for lock in client/requirements-terminal.txt client/requirements-voice.txt \
+                      Rust/requirements-maturin.txt tests/requirements-lint.txt \
+                      tests/requirements-audit.txt; do
+            echo "== $lock"
+            pip-audit --progress-spinner off --disable-pip --require-hashes -r "$lock"
+          done
+
+      # The test job's tools. pillow 13.0.0 carries GHSA-rr9w-vmjp-9cg9
+      # (CVE-2026-137940: ImageMath's integer division on a crafted TIFF)
+      # with no fixed release yet; the suite never runs ImageMath and pillow
+      # ships in nothing (tests/requirements-ci.txt). That one advisory, on
+      # that one version, is allowed while nothing fixes it. Any other
+      # advisory, a fix for that one, or a package pip-audit could not
+      # check fails the step: then move the pin.
+      - name: The test job's tools, by hash
+        run: |
+          status=0
+          pip-audit --progress-spinner off --disable-pip --require-hashes \
+            -r tests/requirements-ci.txt -f json -o "$RUNNER_TEMP/ci-audit.json" || status=$?
+          python3 - "$RUNNER_TEMP/ci-audit.json" "$status" <<'ALLOWANCE'
+          import json
+          import sys
+
+          ALLOWED = ("pillow", "13.0.0", {"GHSA-rr9w-vmjp-9cg9", "CVE-2026-137940"})
+          path, status = sys.argv[1], int(sys.argv[2])
+          with open(path) as fh:
+              deps = json.load(fh)["dependencies"]
+          bad, found = [], 0
+          for dep in deps:
+              name, version = dep["name"].lower(), dep.get("version")
+              if dep.get("skip_reason"):
+                  bad.append("%s was not audited: %s" % (name, dep["skip_reason"]))
+              for vuln in dep.get("vulns", []):
+                  found += 1
+                  ids = {vuln["id"], *vuln.get("aliases", [])}
+                  if (name, version) != ALLOWED[:2] or not ids & ALLOWED[2]:
+                      bad.append("%s %s: %s" % (name, version, vuln["id"]))
+                  elif vuln.get("fix_versions"):
+                      bad.append("%s %s: %s is fixed in %s: move the pin"
+                                 % (name, version, vuln["id"], ", ".join(vuln["fix_versions"])))
+                  else:
+                      print("allowed while nothing fixes it: %s %s %s" % (name, version, vuln["id"]))
+          if status not in (0, 1) or (status == 1) != (found > 0):
+              bad.append("pip-audit exited %d with %d advisories" % (status, found))
+          if bad:
+              print("\n".join(bad))
+              sys.exit(1)
+          print("%d packages audited" % len(deps))
+          ALLOWANCE

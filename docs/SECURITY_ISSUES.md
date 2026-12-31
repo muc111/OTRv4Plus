@@ -3631,8 +3631,30 @@ version two weeks old or more (python-debian 1.1.1 rather than the
 newest); installed with hashes on Python 3.12, `pip check` clean. The test
 of python.yml now covers every pip install in the file.
 
+### Follow-up: the audit audits every lock, with an auditor by hash (2026-12-31)
+
+python-audit.yml installed pip-audit 2.10.1 by version with its
+dependencies unpinned -- a compromised auditor could report every lock
+clean -- and read only the APK's lock and the Qubes pins: the terminal,
+voice, maturin and CI locks were checked by hand against PyPI's records.
+It now installs `--require-hashes -r tests/requirements-audit.txt` (the
+closure, every file by hash, each version two weeks old or more:
+platformdirs 4.15.1, filelock 4.6.1, Pygments 2.21.0), audits every hashed
+lock one at a time, and runs when any of them changes, as well as weekly
+on main and dev. The test job's lock is allowed exactly one advisory --
+pillow 13.0.0's GHSA-rr9w-vmjp-9cg9 -- and only while no release fixes it:
+any other advisory, a fix for that one, a package pip-audit could not
+check, or an exit status that disagrees with the report fails the step.
+
+`tests/test_m6_every_lock_is_audited.py` finds every tracked requirements
+file that pins by hash and fails if python-audit.yml does not audit it or
+a change to it does not start the audit, requires the auditor by hash,
+and runs the allowance on crafted reports (allowed, fixed, another
+advisory, another version, not audited, no report, a disagreeing exit
+status); seven mutations of the workflow each fail it. Run here with the
+hashed pip-audit: every lock clean but that one advisory.
+
 ### Residual
 
-python-audit.yml installs pip-audit, and research.yml cryptography, by
-version only.
+research.yml installs cryptography by version only.
 
