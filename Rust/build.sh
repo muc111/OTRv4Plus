@@ -93,6 +93,9 @@ PY="$VENV/bin/python"
 MATURIN="$VENV/bin/maturin"
 CACHE_ROOT="${XDG_CACHE_HOME:-$HOME/.cache}/otrv4plus"
 MATURIN_CACHE="$CACHE_ROOT/maturin-$MATURIN_VERSION"
+# By hash (M5, docs/SECURITY_ISSUES.md): maturin builds the module that holds
+# the keys. The lock names MATURIN_VERSION's own files.
+MATURIN_LOCK="$RUST_DIR/requirements-maturin.txt"
 LOG_DIR="$CACHE_ROOT/logs"
 LOCK_DIR="$CACHE_ROOT/build.lock"
 
@@ -511,8 +514,8 @@ build_maturin_wheel() {
                -u CARGO_BUILD_TARGET -u CARGO_BUILD_TARGET_DIR \
                TMPDIR="$MATURIN_CACHE/tmp" CARGO_TARGET_DIR="$MATURIN_CACHE/target" \
                CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 MATURIN_NO_INSTALL_RUST=1 \
-               "$PY" -m pip wheel -v --no-deps \
-                   --wheel-dir "$MATURIN_CACHE/out" "maturin==$MATURIN_VERSION" > "$log" 2>&1
+               "$PY" -m pip wheel -v --no-deps --require-hashes \
+                   --wheel-dir "$MATURIN_CACHE/out" -r "$MATURIN_LOCK" > "$log" 2>&1
         then
             watch_stop
             shopt -s nullglob
@@ -869,7 +872,7 @@ else
     # satisfy this; the build uses $MATURIN and nothing else.
     log="$(mktemp)"
     CLEANUP_PATHS+=("$log")
-    if ! "$PY" -m pip install --ignore-installed "maturin==$MATURIN_VERSION" 2>&1 | tee "$log"; then
+    if ! "$PY" -m pip install --ignore-installed --require-hashes -r "$MATURIN_LOCK" 2>&1 | tee "$log"; then
         explain_failure "$log"
         die "pip could not install maturin==$MATURIN_VERSION into $VENV (output above)"
     fi

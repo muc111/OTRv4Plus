@@ -3537,3 +3537,46 @@ source, setuptools and the like come unhashed (the APK's
 tools/fetch-apk-python.sh avoids this with --no-build-isolation and hashed
 build dependencies). maturin is still installed by version, not by hash.
 
+## M5 — build.sh fetched maturin, which builds the key-holding module, by version only
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13).
+Rust/build.sh: the terminal clients, the desktop installer, and Termux.**
+
+### What was wrong
+
+maturin compiles the Rust core into the Python module that holds the
+user's keys. `build.sh` fetched it as `pip install maturin==1.13.3` on Linux
+and `pip wheel maturin==1.13.3` (built from the sdist) on Termux: by
+version, never by hash. PyPI does not let a file be replaced, but it does
+let a new one be added to an existing release -- a wheel for another
+platform -- and pip takes the best match it finds; nothing compared what was
+downloaded with what the project was built and tested with. (Cargo does
+check the crates maturin itself is built from, against maturin's own
+Cargo.lock.) M4's residual named it; it is fixed here.
+
+### The fix
+
+`Rust/requirements-maturin.txt` lists every file PyPI publishes for
+maturin 1.13.3 by SHA-256, and both paths read it with `--require-hashes`:
+`pip install --require-hashes -r` on Linux, `pip wheel --require-hashes -r`
+on Termux. `MATURIN_VERSION` stays the one place the version is chosen;
+the tests hold the lock to it.
+
+### Regression gate
+
+`tests/test_m5_maturin_by_hash.py` (3): the lock names build.sh's
+`MATURIN_VERSION` with its hashes; both ways build.sh gets maturin read the
+lock with --require-hashes; no pip call names maturin by version alone.
+`tests/test_python_pins_agree.py` reads the lock as one more pin. Undoing
+either path, or moving the lock to another version, fails them. By hand:
+a fresh venv installs maturin 1.13.3 from the lock with --require-hashes
+(`pip check` clean); CI's terminal job builds it from the sdist on a clean
+Termux.
+
+### Residual
+
+As M4: pip does not hash-check the build dependencies it fetches to build
+maturin from source on Termux. The CI workflows (android.yml, python.yml)
+install maturin by version, as tests/test_python_pins_agree.py requires;
+they could read this lock too.
+
