@@ -4,6 +4,32 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.265-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.264 (below), with the phone's dialogs closed to screen readers that are
+not assistive tools, and two fixes to the IRC client. Client 10.34.16;
+desktop 0.18.17 and Rust core 0.17.0 as before, and nothing on the wire
+changes. Still `-experimental` and `-untested`: rc.218's group call fixes
+are not yet tried on devices, and the last full device checklist was run on
+rc.194. Maintenance round 17.
+
+- Android 14 and later: every dialog, bottom sheet and menu is now hidden
+  from accessibility services that are not assistive tools, as the main
+  screen already was (docs/SECURITY_ISSUES.md V1). They are windows of
+  their own, and the main screen's protection did not reach them, so an app
+  with accessibility access (the usual way stalkerware reads a messenger)
+  could read an SMP question and answer, a shared place, or the password on
+  the connect screen. TalkBack and the other assistive tools still read
+  them.
+- IRC client: an accented letter or an emoji that arrived split across two
+  network reads showed as two replacement marks; it now arrives whole.
+- IRC client: with --debug, a frame it could not process is logged by the
+  error's type only, not its text.
+
+Device test note (Android 14+): open a few dialogs and menus -- Delete
+chat, a message's menu, Verify (SMP), Share location -- and check they look
+and work as before. With TalkBack on, they are still read aloud.
+
 ## Android 0.7.0-experimental.rc.264-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.263 (below), with two more changes to the terminal clients' Linux
