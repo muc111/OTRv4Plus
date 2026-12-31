@@ -4052,6 +4052,22 @@ spelled (compared folded, as the engine's canonical_peer folds it).
 Removing the transport's, the engine's or the terminal client's check,
 or either fold, fails it.
 
+## J16 — The Welcome room's occupant list had no bound
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 20; rc.268,
+desktop 0.18.21). Both apps (android_bridge/welcome.py).**
+
+The Welcome room's directory kept every occupant presence it was sent
+until that occupant left, with no limit: the room's server, or everyone
+who joined the room, decided how much the app held, and the People screen
+listed it all. `WelcomeDirectory.MAX_OCCUPANTS` (2,000) now bounds it:
+past it a new occupant is not added, those already listed stay (and still
+update), and one leaving makes room. Low: only the user's own server, or
+real accounts joining a room it hosts, can fill it.
+`tests/test_android_welcome_room.py`: past the bound a new one is not
+kept, one leaving makes room, one already here updates; removing the
+bound fails it.
+
 ## I7 — The desktop let the image tools decide how to read the user's chosen picture
 
 **Status: RESOLVED (hardened 2026-12-31, maintenance round 15). The desktop

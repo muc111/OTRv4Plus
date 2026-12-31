@@ -146,6 +146,12 @@ def room_properties(features: Iterable[str]) -> dict:
 class WelcomeDirectory:
     """The Welcome room's state and who in it has a visible address."""
 
+    #: At most this many occupants are remembered: the room's server, or
+    #: everyone who joins it, decides how many presences arrive, and each is
+    #: kept until it leaves. Past it a new occupant is not added (those
+    #: already here stay, and one who leaves makes room).
+    MAX_OCCUPANTS = 2000
+
     def __init__(self) -> None:
         self.room: str = ""
         self.state: str = NOT_CONNECTED
@@ -202,6 +208,8 @@ class WelcomeDirectory:
         if not nick:
             return
         if available:
+            if nick not in self._occupants and len(self._occupants) >= self.MAX_OCCUPANTS:
+                return
             self._occupants[nick] = _bare(real_jid) if "@" in str(
                 real_jid or "") else ""
         else:

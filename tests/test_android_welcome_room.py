@@ -601,3 +601,23 @@ class TestTheProjectServerGetsItsWelcomeRoom:
             t.close()
         assert muc.configured == []
         assert view["state"] == W.NOT_FOUND   # still unlisted: not guessed
+
+
+def test_the_occupants_kept_are_bounded():
+    """The room's server, or everyone who joins, decides how many presences
+    arrive: past MAX_OCCUPANTS a new one is not kept; those here stay, and
+    one leaving makes room."""
+    from android_bridge.welcome import WelcomeDirectory
+    d = WelcomeDirectory()
+    d.joining("welcome@conference.example.test", (), "me")
+    d.joined("me")
+    for i in range(WelcomeDirectory.MAX_OCCUPANTS + 50):
+        d.occupant("n%d" % i, "u%d@example.test" % i, True)
+    assert len(d._occupants) == WelcomeDirectory.MAX_OCCUPANTS
+    assert "u0@example.test" in d.people() and "u2010@example.test" not in d.people()
+    d.occupant("n0", "", False)
+    d.occupant("late", "late@example.test", True)
+    assert "late@example.test" in d.people()
+    d.occupant("n1", "changed@example.test", True)          # one already here still updates
+    assert "changed@example.test" in d.people()
+
