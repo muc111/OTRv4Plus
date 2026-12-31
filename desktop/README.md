@@ -74,8 +74,11 @@ Working now:
   * the screen says that a profile is public.
 * **Pictures**: contacts' avatars are built here from pixels that the
   engine's bounded decoder has already decoded. A received picture is
-  decoded by Skia only when you click **Open** on it (never on arrival),
-  from a transient decrypted copy that is deleted when the viewer closes.
+  decoded only when you click **Open** on it (never on arrival), from a
+  transient decrypted copy that is deleted when the viewer closes: a PNG
+  or GIF by Java's own readers, a JPEG or WebP by the system's `djpeg` or
+  `dwebp` in a separate program, sandboxed by bubblewrap where it works --
+  never by Skia's built-in decoders (docs/SECURITY_ISSUES.md I8).
 * **Encrypted groups**, working the same way as the Android app:
   * **Verify group**: the group's creator starts it and sets the
     passphrase then; each member types it and runs the full OTRv4+ SMP
