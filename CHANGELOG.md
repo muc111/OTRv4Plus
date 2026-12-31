@@ -4,6 +4,23 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.255-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.254 (below), made safe to start on any phone. Desktop 0.18.9; client
+10.34.10 and Rust core 0.17.0 as before, and nothing on the wire changes.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not
+yet tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 13.
+
+- rc.254 gave the part of the app that reads what arrives more working
+  memory by asking Python for it. Where a phone's Python cannot do that
+  (Android's can), rc.254 would not have connected at all; it now connects
+  with the usual amount instead, and says so in the diagnostics report
+  (`thread_stack_default`).
+
+Device test note: sign in as usual; if the diagnostics report ever shows
+`thread_stack_default`, say which phone.
+
 ## Android 0.7.0-experimental.rc.254-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.253 (below) with one more safeguard behind rc.252's crash fixes. Desktop
@@ -210,6 +227,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.9 — 2026-12-31 — pre-release
+
+With Android rc.255 (above): if Python cannot size the engine host's
+network thread it starts on the default stack instead of failing. Still
+pre-release; the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.8 — 2026-12-31 — pre-release
 
