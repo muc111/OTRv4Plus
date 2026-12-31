@@ -4,6 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.277-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.276 (below), with one fix. Desktop 0.18.27 -> 0.18.28; client 10.34.26
+and Rust core 0.17.0 as before, and nothing on the wire changes. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet
+tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 27.
+
+- Apps: only the server can say the administrator restricted this
+  account. A "restricted" refusal is believed only from someone the app
+  wrote to in the last five minutes, or from a room it is in; anyone else
+  could raise the banner, fail queued messages, and open a conversation
+  per address (docs/SECURITY_ISSUES.md J38).
+- The WeeChat plugin (not in the APK; script version 1.6): fingerprints
+  shown and trusted are the OTRv4 ones every other client shows (J36),
+  and a different key for a nick within a run is reported, never
+  re-pinned (J37).
+
+Device test note: on an account the administrator has muted, sending a
+message still shows it as not sent, with the line and the banner saying
+why; nothing changes for an account that is not restricted.
+
 ## Android 0.7.0-experimental.rc.276-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.275 (below), with two labelling fixes. Client 10.34.25 -> 10.34.26 and
@@ -685,6 +707,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.28 — 2026-12-31 — pre-release
+
+With Android rc.277 (above): a "restricted" refusal is believed only from
+someone the app wrote to, or from a room it is in (J38). Still pre-release;
+the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.27 — 2026-12-31 — pre-release
 
