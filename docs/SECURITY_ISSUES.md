@@ -3715,6 +3715,18 @@ build tools pip fetches to build an sdist (opuslib on Ubuntu; cffi,
 pycares, opuslib and maturin on Termux) are still not hash-checked, the
 residual M4 and M5 record.
 
+### Residual: the clean-system jobs take their images by tag (2026-12-31)
+
+Every action the workflows use is pinned to a full commit (106 of 106).
+The jobs that install on a clean system -- desktop/install.sh on Ubuntu,
+Debian, Arch, Fedora, openSUSE and Void, and the README's commands on
+Ubuntu and in termux/termux-docker -- take their images by tag
+(`archlinux:latest`, `termux/termux-docker:x86_64`), not by digest, on
+purpose: they test what a user who installs today gets, which a pinned
+image would stop doing. They hold no secret and a read-only token, and
+publish nothing, so a replaced image could make one of these tests pass or
+fail falsely but could not reach a release or its signing key (M2).
+
 ## M7 — Reading an sdist ran the newest build tools from PyPI, unhashed
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13),
