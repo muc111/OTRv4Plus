@@ -379,7 +379,15 @@ cat > "$LAUNCHER" <<EOF
 cd "$REPO" || exit 1
 export OTRV4PLUS_ENGINE="$REPO/.venv/bin/python -s -m desktop_bridge.host"
 export PYTHONMALLOC=malloc
-exec "$JAVA_HOME/bin/java" -cp "$REPO/desktop/build/desktop-lib/*" org.otrv4plus.desktop.MainKt "\$@"
+# What the window shows stays out of crash dumps: no core file of it or of
+# what it starts (systemd-coredump keeps none either), no core from the
+# JVM's own abort (apport gets none), its crash report in RAM rather than
+# in this folder. And no other program of yours can attach to the JVM and
+# read it, which ptrace limits do not stop.
+ulimit -c 0
+crash=/dev/null
+if [ -n "\${XDG_RUNTIME_DIR:-}" ] && [ -d "\$XDG_RUNTIME_DIR" ]; then crash="\$XDG_RUNTIME_DIR/otrv4plus-desktop-crash-%p.log"; fi
+exec "$JAVA_HOME/bin/java" -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash -XX:ErrorFile="\$crash" -cp "$REPO/desktop/build/desktop-lib/*" org.otrv4plus.desktop.MainKt "\$@"
 EOF
 chmod 755 "$LAUNCHER"
 cat > "$HOME/.local/share/applications/otrv4plus-desktop.desktop" <<EOF

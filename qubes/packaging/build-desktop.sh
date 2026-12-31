@@ -76,10 +76,16 @@ cat > "$ROOT/usr/bin/otrv4plus-desktop" <<'EOF'
 # OTRv4Plus desktop. The window holds no keys; it starts the engine
 # (/usr/lib/otrv4plus/otrv4plus-engine) and talks to it over a pipe.
 export OTRV4PLUS_ENGINE="${OTRV4PLUS_ENGINE:-/usr/lib/otrv4plus/otrv4plus-engine}"
+# No crash dump of the window keeps what it showed: no core file of it or
+# of what it starts, no core from the JVM's own abort, its crash report in
+# RAM. No other program can attach to the JVM.
+ulimit -c 0
+crash=/dev/null
+if [ -n "${XDG_RUNTIME_DIR:-}" ] && [ -d "$XDG_RUNTIME_DIR" ]; then crash="$XDG_RUNTIME_DIR/otrv4plus-desktop-crash-%p.log"; fi
 exec java -Dskiko.renderApi=SOFTWARE \
      -Dskiko.library.path=/opt/otrv4plus/desktop/native \
      -Djava.io.tmpdir="${XDG_RUNTIME_DIR:-/tmp}" \
-     -XX:+DisableAttachMechanism -Xmx512m \
+     -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash -XX:ErrorFile="$crash" -Xmx512m \
      -cp '/opt/otrv4plus/desktop/lib/*' org.otrv4plus.desktop.MainKt "$@"
 EOF
 cat > "$ROOT/usr/share/applications/otrv4plus-desktop.desktop" <<'EOF'

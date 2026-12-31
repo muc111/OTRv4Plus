@@ -4298,6 +4298,59 @@ child process, prints nowhere and logs templates. Keeping the arguments,
 leaving the last resort, the host's stdout on stderr, or the phone switch
 without it fails one each.
 
+## I11 — The desktop window could be written out in a crash dump, or read through Java's attach API
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 19; desktop
+0.18.19). The desktop app.**
+
+### What was wrong
+
+The window -- the Compose app in its own JVM -- holds the conversations on
+screen and the pictures open in the viewer, and starts the programs that
+read others' JPEG and WebP (I8). The engine host already keeps itself out
+of core dumps (RLIMIT_CORE 0; `desktop_bridge/host.py`); the window did
+not:
+- a crash left a core dump of it where the system keeps one (a core file;
+  systemd-coredump on Fedora and Arch keeps one unless the core limit is
+  0), and the JVM aborts on a fatal error, which is what makes the core
+  (and what Ubuntu's apport collects whatever the limit);
+- the JVM's crash report (`hs_err_pid<N>.log`, which holds raw bytes from
+  the stack) was written to its working directory, the repository folder,
+  and stayed there;
+- the installer's launcher did not turn off Java's attach API, so any
+  other program of the user's could load an agent into the running JVM
+  (`jcmd`, `jattach`) and read everything in it. Yama's ptrace limit,
+  which stops one process reading another's memory, does not stop this:
+  the JVM opens the door itself when asked. The Qubes package's launcher
+  already had `-XX:+DisableAttachMechanism`.
+
+### The fix
+
+Both launchers (desktop/install.sh's and the Qubes package's) now run the
+JVM with:
+- `ulimit -c 0`: no core file of it or of anything it starts (the decoders
+  included), and systemd-coredump keeps none;
+- `-XX:-CreateCoredumpOnCrash`: a fatal error ends the JVM without an
+  abort, so there is no core at all for any collector, apport included;
+- `-XX:ErrorFile` in the session's RAM runtime directory
+  (`$XDG_RUNTIME_DIR/otrv4plus-desktop-crash-<pid>.log`, private to the
+  user, gone at logout), or `/dev/null` when there is none;
+- `-XX:+DisableAttachMechanism` (the installer's launcher too now).
+
+Debugging a crash keeps the crash report while the session lasts; a core
+needs the launcher's lines changed by hand.
+
+### Regression gate
+
+`tests/test_desktop_launcher_keeps_crash_dumps_out.py` (6) renders each
+launcher as it is installed and runs it, started with core files allowed,
+with a stand-in java that reports what it got: the core limit 0, the
+attach API off, no abort's core, the crash report in the runtime
+directory or `/dev/null`, the app's own arguments passed on; and checks
+that CI still reads the JDK from the launcher's exec line, and that a JDK
+takes the flags. Removing the `ulimit` from either launcher, or the crash
+flags from the Qubes one, fails it; so does leaving the attach API on.
+
 ## X2 — Another account on the computer could pose as the I2P router
 
 **Status: RESOLVED (hardened 2026-12-31, maintenance round 16). The desktop
