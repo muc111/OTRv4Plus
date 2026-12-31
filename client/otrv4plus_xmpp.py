@@ -3223,6 +3223,16 @@ def _parser():
     return ap
 
 
+class _TerminalSafeFormatter(logging.Formatter):
+    """A log record as the terminal may show it: each line through
+    `_sanitise` (escape sequences, C0/C1 controls and bidi marks removed),
+    a traceback's lines kept apart."""
+
+    def format(self, record):
+        text = super().format(record)
+        return "\n".join(_sanitise(line, 4096) for line in text.split("\n"))
+
+
 def _open_session_log(args):
     """Open the --debug session transcript, unless --no-log."""
     if args.debug and not args.no_log:
@@ -3701,9 +3711,15 @@ def main():
     if args.setup_only:
         sys.exit(1 if _setup_issues else 0)
 
+    # The terminal shows log lines as it shows messages: through _sanitise,
+    # line by line, so what a server or a contact put into a record (an
+    # error's text, a stanza under --debug) cannot drive the terminal or
+    # reorder a line with bidi marks.
+    _log_handler = logging.StreamHandler()
+    _log_handler.setFormatter(_TerminalSafeFormatter("%(levelname)-8s %(message)s"))
     logging.basicConfig(
         level=logging.DEBUG if args.debug else logging.WARNING,
-        format="%(levelname)-8s %(message)s",
+        handlers=[_log_handler],
     )
 
     _open_session_log(args)
