@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.261-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.260 (below), with the same check for Tor. Client 10.34.13 and desktop
+0.18.16; Rust core 0.17.0 as before, and nothing on the wire changes.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not
+yet tried on devices, and the last full device checklist was run on
+rc.194. Maintenance round 16.
+
+- **On a shared computer, another account cannot pose as Tor either**
+  (docs/SECURITY_ISSUES.md X2). A server with a .onion address is reached
+  through Tor's local port; while Tor was not running, another person's
+  account could listen there, run its own Tor and pass the connection on.
+  The desktop app and the Linux terminal clients now check who owns that
+  port too, and refuse one held by another account.
+
+Device test note: if you use Tor on the desktop or in the Linux terminal
+client, sign in as usual with the system's Tor running. Nothing changes on
+the phone.
+
 ## Android 0.7.0-experimental.rc.260-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.259 (below), with the terminal clients and the desktop refusing an I2P
@@ -326,6 +345,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.16 — 2026-12-31 — pre-release
+
+With Android rc.261 and client 10.34.13 (above): the desktop refuses a
+Tor SOCKS port that another login account on the computer holds (X2).
+Still pre-release; the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.15 — 2026-12-31 — pre-release
 
