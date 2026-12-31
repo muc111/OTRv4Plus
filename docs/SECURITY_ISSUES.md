@@ -4075,6 +4075,26 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J34 — A message that came unencrypted could be labelled encrypted
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26;
+rc.276, desktop 0.18.27). Android and desktop.**
+
+The apps label a live 1:1 message by the session's state at the moment the
+chat stores it (`ChatState.receive`). The engine lets plaintext through only
+while no session is encrypted, and drops it once one is (a possible
+downgrade, traced) -- but the label was read on the UI's side of the event
+queue, a moment after the engine's decision. A handshake completing in
+between made that plaintext "encrypted" on screen: the server, or the
+contact, could time a plaintext message to arrive just before a handshake
+finished.
+
+The bridge now says how each message came: `source` "live" only when it was
+decrypted from OTR, "plain" when it was not; and the chat, which reads the
+session's state for "live" alone, labels a "plain" message "not encrypted",
+as it does a carbon or an archived copy. `tests/test_plaintext_never_labelled_encrypted.py`
+(3); the old bridge fails one.
+
 ## J33 — /open handed the OS a received file under its sender's name
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25;

@@ -240,10 +240,13 @@ class MessageReceived(Event):
     """`message_id` is the protocol's id for it (XEP-0359 origin-id, else
     the stanza id, else the server's archive id): the same on every copy,
     so the UI can show a message that arrives live, as a carbon and from
-    the archive once. `source` is "live", "carbon" (it went to another of
-    our devices) or "archive" (sent while this device was away). Only
-    "live" messages are ever encrypted; copies are plaintext by
-    construction (otrv4plus_sync.classify)."""
+    the archive once. `source` is "live" (decrypted from OTR, now),
+    "plain" (now, but it came unencrypted: J34), "carbon" (it went to
+    another of our devices) or "archive" (sent while this device was
+    away). Only "live" messages are ever encrypted; copies are plaintext
+    by construction (otrv4plus_sync.classify), and so is "plain" -- the UI
+    must not read the session's state for it, which a handshake completing
+    a moment later would have made "encrypted"."""
 
     body: str = ""
     timestamp: float = 0.0

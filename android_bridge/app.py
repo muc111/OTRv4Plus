@@ -1790,8 +1790,8 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
             reply_to = getattr(meta, "reply", "") or ""
         if self._too_large(peer, body):
             return None
-        self._emit(MessageReceived(peer=peer, body=body, timestamp=self._clock(),
-                                   message_id=ref, reply_to=reply_to))
+        self._emit(MessageReceived(peer=peer, body=body, timestamp=self._clock(), message_id=ref,
+                                   reply_to=reply_to, source="live" if otr_in else "plain"))
         if meta is not None and getattr(meta, "markable", False) and \
                 getattr(meta, "message_id", ""):
             if len(self._markable) < self.MAX_TRACKED_ACTIVITY or peer in self._markable:
