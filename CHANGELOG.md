@@ -249,6 +249,27 @@ run on rc.194. Maintenance round 13.
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
 
+## Desktop 0.18.12 — 2026-12-31 — pre-release
+
+Desktop only; Android stays rc.256, client 10.34.11 and Rust core 0.17.0,
+and nothing on the wire changes. Still pre-release; the last full device
+checklist was run on rc.194.
+
+- **PNG and GIF pictures from other people are read by Java's own image
+  code** (docs/SECURITY_ISSUES.md I8): a server's sign-up CAPTCHA, a
+  picture a contact sent when you open it, and that picture's size on the
+  Metadata tab. The image library the desktop otherwise uses comes with
+  its user-interface toolkit, which is held at a 2024 version, and that
+  library's PNG code has since had serious flaws fixed. JPEG and WebP
+  pictures are still read by it until the toolkit is upgraded.
+- A very large PNG is shown scaled down (at most 16 megapixels); "Save
+  to…" still gives the whole file.
+
+Device test note: on the desktop, open a received PNG screenshot and a GIF
+in the viewer and check they show, with their size on the Metadata tab;
+if you create an account on a server that asks for a CAPTCHA, check the
+picture appears.
+
 ## Desktop 0.18.11 — 2026-12-31 — pre-release
 
 Desktop only; Android stays rc.256, client 10.34.11 and Rust core 0.17.0,
