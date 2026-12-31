@@ -3668,8 +3668,8 @@ residual M4 and M5 record.
 
 ## M7 — Reading an sdist ran the newest build tools from PyPI, unhashed
 
-**Status: OPEN, step 1 of 3 fixed (2026-12-31, maintenance round 13).
-Build paths only: nothing the app does at run time changes.**
+**Status: OPEN, steps 1 and 2 of 3 fixed (2026-12-31, maintenance round
+13). Build paths only: nothing the app does at run time changes.**
 
 ### What was wrong
 
@@ -3713,10 +3713,23 @@ yields every package and hash but slixmpp's. `tests/test_android_ci_paths.py`
 requires the watch. Four mutations of the fetcher and the dropped watch
 each fail them.
 
+### The fix, step 2: the Qubes fetcher
+
+opuslib's sdist comes by PyPI's own URL for the pinned version's file,
+with curl (https only), into the directory the lock checks; build-deb.sh
+only unpacks it, so pip never reads it and nothing of it runs where the
+source is fetched. The fetcher still names `"opuslib==3.0.1"`, which the
+audit and tests/test_python_pins_agree.py read, and refuses to start the
+download when the URL is not that version's sdist on files.pythonhosted.org.
+Every other `pip download` there was already wheels only.
+`tests/test_m7_qubes_fetches_no_sdist_through_pip.py` runs the fetcher's
+opuslib block with a stand-in curl (the pinned file; a pin the URL does not
+carry and a URL on another host or over http, each refused before any
+download) and requires wheels only of every pip download; five mutations
+each fail it. The block ran here against PyPI: the file matches the lock.
+
 ### Next
 
-Step 2, the Qubes fetcher: opuslib's sdist by its pinned URL and SHA-256,
-so no code from it runs where the source is fetched. Step 3, the terminal
-installs: a hashed lock of the build tools, installed first, and every
-install with `--no-build-isolation`.
+Step 3, the terminal installs: a hashed lock of the build tools, installed
+first, and every install with `--no-build-isolation`.
 

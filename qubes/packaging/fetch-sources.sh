@@ -59,8 +59,19 @@ python3 -m pip download --quiet --disable-pip-version-check --no-deps \
     --platform manylinux2014_x86_64 --platform manylinux_2_17_x86_64 --platform any \
     --dest "$OUT/wheels" \
     "slixmpp==1.17.0" "PySocks==1.7.1" "pyasn1==0.6.5" "pyasn1-modules==0.4.2"
-python3 -m pip download --quiet --disable-pip-version-check --no-deps \
-    --no-binary=:all: --dest "$OUT/wheels" "opuslib==3.0.1"
+# opuslib is published as source only. Fetched by its URL, not through pip
+# (M7, docs/SECURITY_ISSUES.md): to read an sdist pip builds an environment
+# of its own from the index -- the newest setuptools, unhashed -- and runs
+# it and the sdist's setup.py, here, after the source was cloned and before
+# the check below. build-deb.sh only unpacks it. The URL is PyPI's own for
+# the pinned version's file; the lock checks it like every wheel.
+OPUSLIB_PIN="opuslib==3.0.1"
+OPUSLIB_URL="https://files.pythonhosted.org/packages/46/55/826befabb29fd3902bad6d6d7308790894c7ad4d73f051728a0c53d37cd7/opuslib-3.0.1.tar.gz"
+case "$OPUSLIB_URL" in
+    https://files.pythonhosted.org/*/"${OPUSLIB_PIN%%==*}-${OPUSLIB_PIN#*==}.tar.gz") ;;
+    *) die "OPUSLIB_URL is not the sdist of $OPUSLIB_PIN" ;;
+esac
+curl --proto '=https' --tlsv1.2 -fsSLo "$OUT/wheels/${OPUSLIB_URL##*/}" "$OPUSLIB_URL"
 ( cd "$OUT/wheels" && sha256sum --strict --check "$LOCK" ) || die "a wheel does not match the lock"
 
 # 3. The Rust toolchain, signed by the Rust project. Verified before it is
