@@ -228,3 +228,35 @@ def test_trust_goes_through_the_engines_check_and_shows_what_was_trusted(plugin)
     plugin.cmd_otr_cb(None, "buf", "trust bob")
     assert trusted == [("bob", SHA3_FP)]
     assert any("ABABABAB" in p for p in plugin._weechat.printed)
+
+
+def _established(plugin, fp):
+    """A session with bob comes up (we answered his DAKE) with key *fp*."""
+    m = plugin._manager
+    m.get_peer_fingerprint = lambda peer: fp
+    m.level.pop("bob", None)
+
+    def incoming(peer, msg):
+        m.level["bob"] = plugin.UIConstants.SecurityLevel.ENCRYPTED
+        return b"?OTRv4 reply"
+    m.handle_incoming_message = incoming
+    plugin.ensure_query_buffer = lambda server, nick: "query"
+    plugin._weechat.printed.clear()
+    plugin._process_incoming_otr("srv", "bob", "?OTRv4 AAAA")
+    while plugin._result_q:
+        plugin._result_q.popleft()()
+    return "\n".join(plugin._weechat.printed)
+
+
+def test_a_changed_key_for_a_nick_is_reported_and_not_repinned(plugin):
+    """J37: the IRC client pins a nick's key for the run and reports a
+    change; the plugin took any key silently."""
+    plugin._manager.trust_db = plugin.TrustDatabase(
+        os.path.join(tempfile.mkdtemp(), "trust.json"), persistent=False)
+    first = _established(plugin, "AA" * 64)
+    assert "pinned" in first and "CHANGED" not in first
+    again = _established(plugin, "AA" * 64)
+    assert "CHANGED" not in again
+    swapped = _established(plugin, "BB" * 64)
+    assert "FINGERPRINT CHANGED" in swapped
+    assert plugin._manager.trust_db._db["bob"]["fingerprint"] == "AA" * 64

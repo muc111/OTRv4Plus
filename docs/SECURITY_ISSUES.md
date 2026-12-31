@@ -4075,6 +4075,26 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J37 — The WeeChat plugin took a changed key for a nick without a word
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26; the
+WeeChat plugin `client/weechat_otrv4plus.py`, script version 1.6. Not in
+the APK.)**
+
+The IRC client pins the first key it sees for a nick for the run and
+reports a different one -- "FINGERPRINT CHANGED: a different person using
+the nick, or someone in the middle" -- never re-pinning it (INV-10,
+INV-11). The plugin pinned nothing: each new session printed the same
+"Encrypted session established", whoever's key it was, so someone who
+took a contact's nick, or sat in the middle, was not told apart from the
+contact.
+
+When a session comes up the plugin now checks the key against the run's
+pin (`TrustDatabase.check_or_pin`, the trust database kept in memory as for
+IRC): the first key is pinned, with a line saying how to compare and
+verify it; a different key later is reported in red and the old pin kept.
+`tests/test_weechat_no_plaintext_after_otr.py`; the old plugin fails it.
+
 ## J36 — The WeeChat plugin showed fingerprints no other client could match
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26; the

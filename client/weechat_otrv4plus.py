@@ -40,7 +40,7 @@ except ImportError:
 
 SCRIPT_NAME    = "otrv4plus"
 SCRIPT_AUTHOR  = "muc111"
-SCRIPT_VERSION = "1.5"
+SCRIPT_VERSION = "1.6"
 SCRIPT_LICENSE  = "GPL3"
 SCRIPT_DESC    = "OTRv4+ post-quantum encrypted messaging"
 
@@ -56,7 +56,7 @@ if _otr_dir not in sys.path:
 from otrv4_ import (
     EnhancedSessionManager, OTRConfig, NullLogger,
     OTRFragmentBuffer, OTRMessageFragmenter,
-    UIConstants,
+    TrustDatabase, UIConstants,
 )
 from otrv4plus_mode import OtrMode
 from otrv4plus_sanitise import sanitise as _sanitise
@@ -84,6 +84,25 @@ _alive      = False  # set True after init, False on shutdown
 def otr_print(buf, msg):
     """Print to a WeeChat buffer with OTR prefix."""
     weechat.prnt(buf, f"otr4+\t{msg}")
+
+
+def _pin_note(nick):
+    """J37: TOFU for this run, as the IRC client keeps it (INV-10, INV-11).
+
+    The first key seen for a nick is pinned; a different one later is
+    reported and never re-pinned. Returns the line to show, or None."""
+    fp = _manager.get_peer_fingerprint(nick)
+    if not fp:
+        return None
+    try:
+        if _manager.trust_db.check_or_pin(nick, fp):
+            return None                              # pinned and trusted
+    except TrustDatabase.FingerprintMismatchError:
+        return (f"⚠ FINGERPRINT CHANGED for {nick}: a different person on "
+                f"that nick, or someone in the middle. Encrypted but NOT "
+                f"verified -- compare /otr fingerprint out of band, or /smp.")
+    return (f"Fingerprint pinned for {nick} for this session; a change will "
+            f"be reported. /otr fingerprint to compare it, /smp to verify.")
 
 
 def _grouped(fp):
@@ -415,6 +434,9 @@ def _process_incoming_otr(server, sender, complete_msg):
                 if _ne:
                     buf = ensure_query_buffer(_s, _n)
                     otr_print(buf, f"🔒 Encrypted session established with {_n}")
+                    _note = _pin_note(_n)
+                    if _note:
+                        otr_print(buf, _note)
                     _flush_queued(_s, _n)
             _result_q.append(_send_dake)
             return
@@ -425,6 +447,9 @@ def _process_incoming_otr(server, sender, complete_msg):
             def _notify():
                 buf = ensure_query_buffer(_s, _n)
                 otr_print(buf, f"🔒 Encrypted session established with {_n}")
+                _note = _pin_note(_n)
+                if _note:
+                    otr_print(buf, _note)
                 _flush_queued(_s, _n)
             _result_q.append(_notify)
             return
