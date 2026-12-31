@@ -4075,6 +4075,28 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J25 — The WeeChat plugin sent in the clear during a handshake and after it
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 23; the
+WeeChat plugin `client/weechat_otrv4plus.py`, script version 1.2. Not in
+the APK.)**
+
+The plugin's outgoing hook encrypted a line only when the session was
+already encrypted, and otherwise sent it as typed: a line typed right
+after `/otr start`, while the handshake was still running, went out in the
+clear, as did every line after the session ended. And any CTCP passed
+through untouched, so `/me` was always a plaintext ACTION, encrypted
+session or not -- the J22 problems, in the third terminal client.
+
+It now keeps the same rule (`otrv4plus_mode.OtrMode`): `/otr start`
+(before anything can fail) and the peer's own OTR frame mark a
+conversation, `/otr end` clears it, and while it is marked with no
+encrypted session a typed line or `/me` is held back with a line saying
+why. With a session, `/me` goes encrypted. Conversations that never asked,
+and channels, are as before. `tests/test_weechat_no_plaintext_after_otr.py`
+(7) loads the real plugin against a stand-in `weechat` module; the old
+plugin fails six.
+
 ## J24 — A contact could pile up unanswered file offers
 
 **Status: RESOLVED (hardened 2026-12-31, maintenance round 23; client

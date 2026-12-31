@@ -37,7 +37,7 @@ except ImportError:
 
 SCRIPT_NAME    = "otrv4plus"
 SCRIPT_AUTHOR  = "muc111"
-SCRIPT_VERSION = "1.1"
+SCRIPT_VERSION = "1.2"
 SCRIPT_LICENSE  = "GPL3"
 SCRIPT_DESC    = "OTRv4+ post-quantum encrypted messaging"
 
@@ -55,6 +55,13 @@ from otrv4_ import (
     OTRFragmentBuffer, OTRMessageFragmenter,
     UIConstants,
 )
+from otrv4plus_mode import OtrMode
+
+#: J25: which conversations have had OTR asked for (/otr start, or the peer's
+#: own OTR frame). Until /otr end nothing typed to them goes out in the
+#: clear -- not while the handshake is still running, and not after the
+#: session ends. The terminal clients keep the same rule (otrv4plus_mode).
+_mode = OtrMode()
 
 # ── Globals ──────────────────────────────────────────────────────────
 _manager    = None   # EnhancedSessionManager
@@ -332,6 +339,7 @@ def modifier_privmsg_in_cb(data, modifier, server, string):
         sender = sanitize_nick(sender)
         if not sender:
             return ""
+        _mode.request(sender)           # J25: the peer asked for OTR
 
         # ── Fragment reassembly ──────────────────────────────
         frag_buf = get_frag_buf(sender)
@@ -469,19 +477,38 @@ def modifier_privmsg_out_cb(data, modifier, server, string):
         if message.startswith(":"):
             message = message[1:]
 
-        # Pass through: channels, OTR protocol data, CTCP
-        if target.startswith("#"):
+        # Pass through: channels, OTR protocol data
+        if target[:1] in "#&+!":
             return string
         if is_otr_fragment(message):
             return string
-        if is_ctcp(message):
-            return string
 
-        # No encrypted session — send plaintext
-        if not _manager.has_session(target):
-            return string
-        sec = _manager.get_security_level(target)
-        if sec == UIConstants.SecurityLevel.PLAINTEXT:
+        secure = (_manager.has_session(target)
+                  and _manager.get_security_level(target)
+                  != UIConstants.SecurityLevel.PLAINTEXT)
+        if is_ctcp(message):
+            action = message.strip("\x01")
+            if action.upper().startswith("ACTION ") and (secure or _mode.is_otr(target)):
+                # J25: /me in an OTR conversation is a line like any other:
+                # encrypted with a session, never a plaintext CTCP.
+                if not secure:
+                    otr_print_main(f"OTR: /me to {target} NOT sent -- the "
+                                   f"encrypted session is not up")
+                    return ""
+                message = "/me " + action[len("ACTION "):]
+            else:
+                return string
+
+        # No encrypted session. Plaintext only where nobody asked for OTR
+        # (J25): after /otr start, or the peer's OTR frame, a line typed
+        # while the handshake runs, or after the session ends, is held back.
+        if not secure:
+            if _mode.is_otr(target):
+                otr_print_main(f"OTR: message to {target} NOT sent -- the "
+                               f"encrypted session is not up. /otr start "
+                               f"{target}, or /otr end {target} to chat in "
+                               f"the clear")
+                return ""
             return string
 
         _has_session = True   # encryption expected — never leak plaintext
@@ -547,6 +574,7 @@ def cmd_otr_cb(data, buf, args):
             return weechat.WEECHAT_RC_OK
 
         otr_print(buf, f"Starting OTR with {nick}…")
+        _mode.request(nick)             # J25: before anything can fail
         dake_msg, should_send = _manager.handle_outgoing_message(nick, "")
         if should_send and dake_msg:
             send_otr_to_peer(server, nick, dake_msg)
@@ -559,6 +587,7 @@ def cmd_otr_cb(data, buf, args):
         if not nick:
             otr_print(buf, "Usage: /otr end <nick>")
             return weechat.WEECHAT_RC_OK
+        _mode.clear(nick)               # J25: plain chat with them again
         if _manager.has_session(nick):
             try:
                 _manager.end_session(nick)
