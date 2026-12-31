@@ -3668,9 +3668,9 @@ residual M4 and M5 record.
 
 ## M7 — Reading an sdist ran the newest build tools from PyPI, unhashed
 
-**Status: OPEN, steps 1 to 3 fixed (2026-12-31, maintenance round 13);
-the Termux set-up's fallback install is left (below). Build paths only:
-nothing the app does at run time changes.**
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13),
+in four steps; the client's by-hand advice is left (below). Build paths
+only: nothing the app does at run time changes.**
 
 ### What was wrong
 
@@ -3755,16 +3755,30 @@ built; build.sh's own awk line, run on the real chat lock, yields exactly
 cffi and pycparser with all their hashes, installed first. Six mutations
 of build.sh each fail it.
 
+### The fix, step 4: the Termux set-up's fallback
+
+`client/otrv4plus_termux.py` `_pip_install` (when the client runs outside
+build.sh's virtualenv and a module is missing) installs into the running
+Python -- Termux's own -- where installing the build tools would replace
+or downgrade the setuptools Termux's packages may hold. So for one set-up
+they go into a private `--target` directory, by hash and as wheels, put
+on `PYTHONPATH` for pip's builds; every install runs with
+`--no-build-isolation`, cffi and pycparser before the chat lock, and the
+directory is removed afterwards. CI never runs this path, so it was run
+here for real (the unmocked function, a fresh Python 3.12 environment
+without setuptools): four installs, no build environment from the index,
+no setuptools left in the target Python, every module importing.
+`tests/test_m7_terminal_builds_use_the_locked_tools.py` checks the
+private directory, PYTHONPATH, the order, the cffi entries and the
+clean-up; four mutations each fail it.
+
 ### Left open
 
-The Termux set-up's fallback (`client/otrv4plus_termux.py`
-`_pip_install`, when the client runs outside build.sh's virtualenv and a
-module is missing) installs into the running Python -- Termux's own --
-from the same locks, but lets pip build with isolation: installing the
-build tools into Termux's own site-packages would replace or downgrade
-the setuptools Termux's packages may hold. The client's advice for a
-missing module names the chat lock the same way. Both still check every
-package they install by hash; only the tools that build an sdist are not.
+The client's advice for a missing module (`_import_failure_advice`) names
+`pip install --require-hashes -r client/requirements-terminal.txt`, which
+checks every package by hash but lets pip build an sdist with isolation;
+where no wheel fits (Termux) build.sh is the way, and the advice names it
+too.
 
 ## J13 — A stranger's deeply nested IQ killed the app
 

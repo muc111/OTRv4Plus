@@ -9,6 +9,8 @@ import os
 import re
 import subprocess
 
+import otrv4plus_termux as termux
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD_SH = os.path.join(ROOT, "Rust", "build.sh")
 BUILD_LOCK = os.path.join(ROOT, "client", "requirements-build.txt")
@@ -100,3 +102,49 @@ def test_cffi_goes_in_before_the_rest_of_the_chat_lock():
         block = re.search(r"^%s==.*?(?=^\S|\Z)" % name, lock, re.M | re.S).group(0)
         assert block.strip() in out, name
     assert text.index('-r "$cffi_first"') < text.index('--no-build-isolation -r "$TERMINAL_LOCK"')
+
+
+def _termux_runs(monkeypatch, distributions):
+    """The Termux set-up's pip calls for [distributions]: argv, env, and the
+    text of the file each -r names, read while it still exists."""
+    runs = []
+
+    def fake(argv, timeout=120, env=None, detach=False):
+        lock = argv[argv.index("-r") + 1]
+        runs.append((list(argv), env, _read(lock)))
+        return 0, "", ""
+    monkeypatch.setattr(termux, "_run", fake)
+    termux._pip_install(distributions)
+    return runs
+
+
+def test_the_termux_set_up_puts_the_tools_in_a_private_directory_first(monkeypatch):
+    """Not into Termux's own Python, whose packages may hold another
+    setuptools: a --target directory for this set-up only."""
+    runs = _termux_runs(monkeypatch, ["slixmpp", "opuslib"])
+    argv, env, text = runs[0]
+    assert argv[argv.index("-r") + 1] == os.path.realpath(BUILD_LOCK)
+    assert "--require-hashes" in argv and argv[argv.index("--only-binary") + 1] == ":all:"
+    assert "--break-system-packages" not in argv
+    tools = argv[argv.index("--target") + 1]
+    assert not os.path.exists(tools), "the tools are gone after the set-up"
+    for argv, env, _ in runs[1:]:
+        assert "--no-build-isolation" in argv and "--require-hashes" in argv, argv
+        assert env["PYTHONPATH"] == tools
+
+
+def test_the_termux_set_up_installs_cffi_before_the_chat_lock(monkeypatch):
+    runs = _termux_runs(monkeypatch, ["slixmpp", "opuslib"])
+    names = [os.path.basename(argv[argv.index("-r") + 1]) for argv, _, _ in runs]
+    assert names == ["requirements-build.txt", "cffi-first.txt",
+                     "requirements-terminal.txt", "requirements-voice.txt"]
+    first = runs[1][2]
+    assert sorted(n.lower() for n, _ in PIN.findall(first)) == ["cffi", "pycparser"]
+    lock = _read(TERMINAL_LOCK)
+    for name in ("cffi", "pycparser"):
+        block = re.search(r"^%s==.*?(?=^\S|\Z)" % name, lock, re.M | re.S).group(0)
+        assert block.strip() in first, name
+    # Voice alone needs no cffi.
+    runs = _termux_runs(monkeypatch, ["opuslib"])
+    assert [os.path.basename(a[a.index("-r") + 1]) for a, _, _ in runs] == \
+        ["requirements-build.txt", "requirements-voice.txt"]

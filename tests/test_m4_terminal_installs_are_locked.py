@@ -91,10 +91,13 @@ def test_the_termux_set_up_installs_only_from_the_locks(monkeypatch):
     runs = []
     monkeypatch.setattr(termux, "_run", lambda argv, **kw: runs.append(argv))
     termux._pip_install(["slixmpp", "pysocks", "opuslib"])
-    assert len(runs) == 2, "one install per lock"
+    # One install per lock, after the build tools and cffi (M7).
+    locks = [argv[argv.index("-r") + 1] for argv in runs]
+    assert sorted(lk for lk in locks if lk in (LOCKS["terminal"], LOCKS["voice"])) == \
+        sorted([LOCKS["terminal"], LOCKS["voice"]])
     for argv in runs:
         assert "--require-hashes" in argv
-        assert argv[argv.index("-r") + 1] in (LOCKS["terminal"], LOCKS["voice"])
+        assert argv[argv.index("-r") + 1].endswith(".txt")
         assert not [a for a in argv if re.search(r"slixmpp|pysocks|opuslib|aiodns", a)
                     and not a.endswith(".txt")]
     termux._pip_install(["aiodns"])

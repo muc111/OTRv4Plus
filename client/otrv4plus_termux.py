@@ -87,6 +87,25 @@ _LOCKS = {
 }
 
 
+#: The tools that build an sdist, by hash (M7, docs/SECURITY_ISSUES.md), as
+#: build.sh uses them. For one set-up they go into a private directory on
+#: PYTHONPATH -- not into Termux's own Python, whose packages may hold another
+#: setuptools -- and every install builds with them (--no-build-isolation)
+#: instead of the newest, unhashed tools pip would fetch from the index.
+_BUILD_LOCK = os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                           "requirements-build.txt")
+
+
+def _lock_entries(path, names):
+    """The whole entries (pin and every hash) of the lock at [path] for the
+    distributions [names] (lower case)."""
+    import re
+    with open(path, encoding="utf-8") as fh:
+        text = fh.read()
+    entries = re.findall(r"^[A-Za-z0-9_.-]+==.*?(?=^[A-Za-z0-9_.-]+==|\Z)", text, re.M | re.S)
+    return "".join(e for e in entries if e.split("==", 1)[0].lower() in names)
+
+
 def _locked_pins():
     """distribution (lower case) -> (lock, version) for every pin in _LOCKS."""
     import re
@@ -171,15 +190,28 @@ def _apt_install(packages):
 
 def _pip_install(distributions):
     """Install pip distributions into the Termux Python: by hash, from the
-    lock each belongs to, so their dependencies are locked too (M4)."""
+    lock each belongs to, so their dependencies are locked too (M4), and
+    every sdist built with the locked build tools (M7)."""
+    import tempfile
     pins = _locked_pins()
-    for lock in sorted({pins[d.lower()][0] for d in distributions}):
-        _run(
-            [sys.executable, "-m", "pip", "install", "--break-system-packages",
-             "--disable-pip-version-check", "-q", "--require-hashes",
-             "-r", _LOCKS[lock]],
-            timeout=900,
-        )
+    install = [sys.executable, "-m", "pip", "install", "--break-system-packages",
+               "--disable-pip-version-check", "-q", "--require-hashes",
+               "--no-build-isolation"]
+    with tempfile.TemporaryDirectory(prefix="otrv4plus-setup-") as scratch:
+        tools = os.path.join(scratch, "build-tools")
+        _run([sys.executable, "-m", "pip", "install", "--disable-pip-version-check",
+              "-q", "--require-hashes", "--only-binary", ":all:", "--target", tools,
+              "-r", _BUILD_LOCK], timeout=900)
+        env = dict(os.environ, PYTHONPATH=tools)
+        for lock in sorted({pins[d.lower()][0] for d in distributions}):
+            if lock == "chat":
+                # pycares builds against cffi: where both come as source,
+                # cffi and pycparser must be installed first.
+                first = os.path.join(scratch, "cffi-first.txt")
+                with open(first, "w", encoding="utf-8") as fh:
+                    fh.write(_lock_entries(_LOCKS["chat"], {"cffi", "pycparser"}))
+                _run(install + ["-r", first], timeout=900, env=env)
+            _run(install + ["-r", _LOCKS[lock]], timeout=900, env=env)
 
 
 def _pulse_running():
