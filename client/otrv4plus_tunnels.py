@@ -650,6 +650,10 @@ def _sam_open(host: str, port: int, timeout: float):
     sock.settimeout(timeout)
     try:
         sock.connect((host, port))
+        # X2: another account's program where the router should be is
+        # refused before the handshake (otrv4plus_samguard).
+        import otrv4plus_samguard as _samguard
+        _samguard.check(sock, host)
         _sam_handshake(sock)
     except Exception:
         try:

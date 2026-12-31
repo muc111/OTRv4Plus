@@ -4176,3 +4176,55 @@ left alone by the switch; and the desktop host, started for real in a
 child process, prints nowhere and logs templates. Keeping the arguments,
 leaving the last resort, the host's stdout on stderr, or the phone switch
 without it fails one each.
+
+## X2 — Another account on the computer could pose as the I2P router
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 16). The desktop
+app and the terminal clients on Linux.**
+
+### What was wrong
+
+The desktop app and the terminal clients reach I2P through the router's
+SAM bridge, by default at 127.0.0.1:7656. On a computer with more than one
+login account, any of them can listen there while the router is down --
+after a reboot, before i2pd starts, or once it has stopped -- and the
+clients connected to whatever answered. That program can answer NAMING
+LOOKUP with the server's real destination, so X1's pin matches, open the
+stream to the server itself and relay it: it reads every stanza the server
+would (who the user talks to, presence, room traffic; messages stay
+end-to-end encrypted), sees the SCRAM exchange to guess the password
+offline, and can change what passes. Android's built-in router has its own
+random port and a 128-bit session name (R7); an external router on Android
+is one app among others, each its own account.
+
+### The fix
+
+`client/otrv4plus_samguard.py`: right after connect() and before a byte is
+sent, the far end of that very connection is looked up in the kernel's
+socket table (/proc/net/tcp and tcp6 list every socket with its owner's
+uid; an accepted socket carries the uid of whoever opened the listening
+one), and a bridge belonging to another login account is refused, with
+what to do. Root, system accounts (below UID_MIN in /etc/login.defs: a
+packaged router's service user), nobody and the user's own account are
+accepted. Checked at the four places a SAM connection opens: the client's
+bridge socket (the apps' and the terminal's sign-in), its availability
+probe, the tunnels' sam_open (calls, group calls, the warm path) and the
+apps' probe, which reports `foreign_bridge`. Not checked off Linux, on
+Android (every app is its own uid, and apps may not read the table), for a
+bridge on another machine, or when the table cannot be read -- as before.
+
+Tried for real here: a fake bridge run by a second, unprivileged account
+(uid 1501) on 127.0.0.1 is refused; one run by the user's own account is
+accepted.
+
+### Regression gate
+
+`tests/test_x2_sam_bridge_of_another_account_is_refused.py` (13): the
+owner of a real local connection read from the kernel's real table; another
+account simulated by a copy of that table with the bridge's uid changed
+(CI cannot make a second account); the owner read from this connection's
+own row when another client's row says otherwise; root, a system account
+and nobody accepted; another machine, Android and an unreadable table not
+checked; IPv6 and mapped addresses; and each of the four connection points
+refusing before HELLO. Accepting a foreign owner, matching the wrong row,
+or sam_open without the check fails one each.

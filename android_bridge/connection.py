@@ -168,6 +168,20 @@ def probe_sam(host: str, port: int, timeout: float = SAM_PROBE_TIMEOUT,
             "Could not reach %s:%d (%s)." % (host, port, type(exc).__name__))
 
     try:
+        import otrv4plus_samguard as _samguard
+    except ImportError:
+        _samguard = None
+    if _samguard is not None and opener is None:
+        # X2: whose bridge this is, before a byte is sent.
+        try:
+            _samguard.check(sock, host)
+        except _samguard.ForeignBridge as exc:
+            try:
+                sock.close()
+            except OSError:
+                pass
+            return SamProbe(False, "foreign_bridge", str(exc))
+    try:
         sock.settimeout(timeout)
         sock.sendall(SAM_HELLO)
         reply = _read_line(sock, timeout)

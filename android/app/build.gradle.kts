@@ -450,6 +450,7 @@ val syncPythonSources by tasks.registering(Copy::class) {
             "otrv4plus_address.py",
             // I2P: SAM client and short-name aliases, split out of otrv4+.py.
             "otrv4plus_i2p.py",
+            "otrv4plus_samguard.py",
             // Untrusted text on the terminal (both clients).
             "otrv4plus_sanitise.py",
             // The raw-mode terminal: input line, prompt, scrollback.

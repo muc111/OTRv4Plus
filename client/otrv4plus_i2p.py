@@ -24,6 +24,7 @@ import time
 from typing import Optional
 
 import otrv4plus_address as _address
+import otrv4plus_samguard as _samguard
 
 #: Where the router's SAM bridge listens, by default.
 SAM_HOST = "127.0.0.1"
@@ -549,6 +550,13 @@ class I2PSAMConnection:
             raise SamError("bridge", "no SAM bridge at %s:%s (%s)"
                            % (self.sam_host, self.sam_port,
                               type(exc).__name__)) from None
+        # X2: before a byte is sent, whose bridge this is. Another account
+        # on this computer listening where the router should be is refused.
+        try:
+            _samguard.check(sock, self.sam_host)
+        except _samguard.ForeignBridge as exc:
+            sock.close()
+            raise SamError("bridge", str(exc)) from None
         try:
             self._handshake(sock)
         except Exception:
@@ -879,6 +887,7 @@ class I2PSAMConnection:
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(3)
             sock.connect((host, port))
+            _samguard.check(sock, host)          # X2: another account's bridge is none
             sock.sendall(b"HELLO VERSION MIN=3.1 MAX=3.1\n")
             reply = sock.recv(256)
             sock.close()

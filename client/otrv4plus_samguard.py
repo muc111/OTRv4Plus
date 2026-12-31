@@ -1,0 +1,150 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+"""Whose SAM bridge a connection reached (docs/SECURITY_ISSUES.md X2).
+
+On a computer with more than one login account, any of them can listen on
+127.0.0.1:7656 while the I2P router is not running -- after a reboot,
+before i2pd starts, or once it has stopped. A client that then connects
+speaks SAM to that account's program, which can answer NAMING LOOKUP with
+the server's real destination (so the X1 pin matches), open the stream to
+the server itself and relay it: it reads every stanza the server would,
+and the SCRAM exchange, to guess the password offline.
+
+Linux says who owns each end of a TCP connection: /proc/net/tcp and
+/proc/net/tcp6 list every socket with its owner's uid. So right after
+connect(), before a byte is sent, the far end of THIS connection is looked
+up -- the bridge's accepted socket, which carries the uid of the account
+that opened the listening socket -- and a bridge that belongs to another
+login account is refused. Root and system accounts (a packaged router's
+service user) are accepted, and so is our own account (a router the user
+runs). Off Linux, on Android (every app is its own uid there, and apps may
+not read the table) and for a bridge that is not on this machine, nothing
+is checked; nor when the table cannot be read, which leaves things as they
+were.
+"""
+from __future__ import annotations
+
+import ipaddress
+import os
+import struct
+import sys
+from typing import Iterable, Iterator, List, Optional, Tuple
+
+TABLES = ("/proc/net/tcp", "/proc/net/tcp6")
+LOGIN_DEFS = "/etc/login.defs"
+#: The kernel's overflow uid: no login account, and no unprivileged user can
+#: make a socket appear as it to us.
+NOBODY = 65534
+
+
+class ForeignBridge(ConnectionError):
+    """The SAM bridge reached belongs to another login account."""
+
+    def __init__(self, uid: int):
+        super().__init__(
+            "the I2P router's SAM port on this computer belongs to another "
+            "account (uid %d), not to the router's service or to you: "
+            "refusing to use it, because whoever runs it could read and change "
+            "the connection. Start the router (sudo systemctl start i2pd), or "
+            "ask the computer's administrator." % uid)
+        self.uid = uid
+
+
+def applies(host: str) -> bool:
+    """Linux, not Android or Termux, and a bridge on this machine."""
+    if not sys.platform.startswith("linux"):
+        return False
+    if hasattr(sys, "getandroidapilevel") or "TERMUX_VERSION" in os.environ \
+            or "ANDROID_ROOT" in os.environ:
+        return False
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _uid_min(path: str = LOGIN_DEFS) -> int:
+    """The first uid of a login account (UID_MIN), 1000 where unstated."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] == "UID_MIN" and parts[1].isdigit():
+                    return int(parts[1])
+    except OSError:
+        pass
+    return 1000
+
+
+def _address(field: str) -> Tuple[ipaddress._BaseAddress, int]:
+    """`0100007F:1DE8` (or 32 hex digits for IPv6) as (address, port). The
+    kernel prints each 32-bit word in the machine's order, little-endian on
+    every platform this runs on."""
+    hexaddr, hexport = field.split(":")
+    words = [int(hexaddr[i:i + 8], 16) for i in range(0, len(hexaddr), 8)]
+    raw = b"".join(struct.pack("<I", w) for w in words)
+    return ipaddress.ip_address(raw), int(hexport, 16)
+
+
+def _rows(lines: Iterable[str]) -> Iterator[Tuple[Tuple, Tuple, int]]:
+    """(local, remote, uid) for each socket in a /proc/net/tcp table."""
+    for line in lines:
+        parts = line.split()
+        if len(parts) < 8 or not parts[0].endswith(":"):
+            continue
+        try:
+            yield _address(parts[1]), _address(parts[2]), int(parts[7])
+        except (ValueError, IndexError):
+            continue
+
+
+def _same(a: ipaddress._BaseAddress, b: str) -> bool:
+    """Equal, an IPv4 address and its IPv4-mapped IPv6 form included."""
+    try:
+        other = ipaddress.ip_address(b.split("%", 1)[0])
+    except ValueError:
+        return False
+    def plain(x):
+        mapped = getattr(x, "ipv4_mapped", None)
+        return mapped if mapped is not None else x
+    return plain(a) == plain(other)
+
+
+def bridge_uid(sock, tables: Iterable[str] = TABLES) -> Optional[int]:
+    """The uid that owns the far end of [sock]'s connection, from the
+    kernel's table; None when it cannot be read or the connection is not in
+    it."""
+    try:
+        here_host, here_port = sock.getsockname()[:2]
+        there_host, there_port = sock.getpeername()[:2]
+    except OSError:
+        return None
+    for path in tables:
+        try:
+            with open(path, encoding="ascii", errors="replace") as fh:
+                lines: List[str] = fh.readlines()
+        except OSError:
+            continue
+        for (local, lport), (remote, rport), uid in _rows(lines):
+            if (lport == there_port and rport == here_port
+                    and _same(local, there_host) and _same(remote, here_host)):
+                return uid
+    return None
+
+
+def check(sock, host: str, tables: Iterable[str] = TABLES,
+          login_defs: str = LOGIN_DEFS) -> Optional[int]:
+    """Refuse a bridge on this machine that another login account holds.
+
+    Returns the owner's uid when it was read (None when not checked or not
+    readable); raises ForeignBridge when it belongs to somebody else."""
+    if not applies(host):
+        return None
+    uid = bridge_uid(sock, tables)
+    if uid is None:
+        return None
+    if uid in (os.geteuid(), 0, NOBODY) or uid < _uid_min(login_defs):
+        return uid
+    raise ForeignBridge(uid)

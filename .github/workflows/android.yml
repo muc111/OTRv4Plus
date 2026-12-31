@@ -71,6 +71,7 @@ on:
       - "client/otrv4+.py"
       - "client/otrv4plus_address.py"
       - "client/otrv4plus_i2p.py"
+      - "client/otrv4plus_samguard.py"
       - "client/otrv4plus_sanitise.py"
       - "client/otrv4plus_tty.py"
       - "client/otrv4plus_panels.py"
