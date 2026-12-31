@@ -3201,8 +3201,22 @@ def _open_session_log(args):
             "~/.otrv4plus/logs/session-%s.log" % time.strftime("%Y%m%d-%H%M%S")
         )
         try:
-            os.makedirs(os.path.dirname(log_path) or ".", exist_ok=True)
-            _term._SESSION_LOG_FH = open(log_path, "a", encoding="utf-8")
+            # I5 (docs/SECURITY_ISSUES.md): private -- the transcript holds
+            # everything the terminal shows, decrypted messages included,
+            # and the umask made it 0644 in a 0755 directory: readable by
+            # any other user of the machine whose home they can enter. The
+            # default directory is ours to close; a --log-file's is not.
+            log_dir = os.path.dirname(log_path) or "."
+            os.makedirs(log_dir, mode=0o700, exist_ok=True)
+            if not args.log_file:
+                os.chmod(log_dir, 0o700)
+            fd = os.open(log_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                os.fchmod(fd, 0o600)          # an existing file, too
+            except OSError:
+                os.close(fd)
+                raise
+            _term._SESSION_LOG_FH = os.fdopen(fd, "a", encoding="utf-8")
             builtins.print(f"[log] full session transcript -> {log_path}")
             builtins.print(f"[log] read it live with: tail -f {log_path}")
             if not args.keep_log:

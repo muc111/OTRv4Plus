@@ -3407,3 +3407,34 @@ a stranger's message or presence nothing back; an unknown IQ is still
 answered with an error; what the client sends itself still goes. Without
 the filters the first fails for both.
 
+## I5 — The terminal client's --debug transcript was readable by other users of the machine
+
+**Status: RESOLVED (found and fixed 2026-12-30, maintenance round 13). The
+terminal XMPP client, with --debug only.**
+
+### What was wrong
+
+`--debug` writes a transcript of everything the terminal shows --
+decrypted messages included -- to `~/.otrv4plus/logs/session-<time>.log`
+(or `--log-file`), and keeps it for the whole session (and after it with
+`--keep-log`, or a crash). It was opened with the umask's modes: under the
+usual 022 the file was 0644, and `os.makedirs` made the `logs` directory,
+and `~/.otrv4plus` itself when it was new, 0755. On a machine where other
+users can enter the home directory -- the default on Debian -- any of them
+could read it while the session ran. (The engine's own data directories
+are made 0700; this one was created separately.)
+
+### The fix
+
+The default `logs` directory is created 0700, and set to 0700 if it
+already exists. The transcript is opened 0600 and, if it already existed,
+set to 0600. A directory chosen with `--log-file` is left as it is.
+
+### Regression gate
+
+`tests/test_i5_session_log_is_private.py` (3), under umask 022 and a
+scratch home: the default transcript is 0600 in a 0700 directory; an
+existing 0755 `logs` directory is closed; a chosen, existing 0644 file is
+made 0600 and appended to, its directory untouched. All three fail with
+the old opener.
+
