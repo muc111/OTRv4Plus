@@ -36,7 +36,7 @@ alternatives for messaging**, with different properties — see
 > [Honest caveats](#honest-caveats) are not boilerplate — read them.
 
 <p align="center">
-<code>v10.34.8 · Rust core 0.17.0 · Android 0.7.0 (pre-release) · Desktop 0.18.6 (pre-release) · 1:1 chat and calls (OTR: X448 + ML-KEM-1024, AES-256-GCM) · group chat and calls (MLS+: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87, AES-256-GCM) · SMP (ZKP + ML-KEM-1024 + ML-DSA-87) · I2P SAM · AAudio · TUI</code>
+<code>v10.34.9 · Rust core 0.17.0 · Android 0.7.0 (pre-release) · Desktop 0.18.7 (pre-release) · 1:1 chat and calls (OTR: X448 + ML-KEM-1024, AES-256-GCM) · group chat and calls (MLS+: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87, AES-256-GCM) · SMP (ZKP + ML-KEM-1024 + ML-DSA-87) · I2P SAM · AAudio · TUI</code>
 </p>
 
 ---

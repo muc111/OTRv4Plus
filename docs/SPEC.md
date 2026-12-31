@@ -1,6 +1,6 @@
 # OTRv4+ Protocol Specification
 
-**Version:** 10.34.8
+**Version:** 10.34.9
 **Status:** Draft / Research Prototype
 **Repository:** github.com/muc111/OTRv4Plus
 
@@ -2236,6 +2236,6 @@ Order `q = (p - 1) / 2`. Generator `g = 2`.
 
 ---
 
-*End of specification. This document describes OTRv4+ v10.34.8 as implemented. It is
+*End of specification. This document describes OTRv4+ v10.34.9 as implemented. It is
 a research prototype specification and has not undergone formal cryptographic
 review.*

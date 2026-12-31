@@ -4,6 +4,30 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.252-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.251 (below) with two crash fixes found in the same audit. Client
+10.34.9 and desktop 0.18.7; Rust core 0.17.0 as before, and nothing on the
+wire changes. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 13.
+
+- **A message built thousands of layers deep can no longer crash the app**
+  (docs/SECURITY_ISSUES.md J13). Someone who knew this phone's full chat
+  address could send a request nested 30,000 layers deep; answering it
+  made the app copy it layer by layer until it ran out of room and closed.
+  Anything nested deeper than 128 layers -- real messages use about eight
+  -- is now dropped unread, and the connection stays up.
+- **The same for a secure group's messages** (J14). A member of a secure
+  group could send a message, file offer or verification step whose
+  contents nested thousands of levels deep and close every other member's
+  app. Contents nested deeper than 32 levels are now refused as malformed.
+- The terminal app and the desktop app get both fixes too.
+
+Device test note: chat, groups, group file offers and group verification
+should behave exactly as in rc.251; the fixes only drop what no real
+client sends.
+
 ## Android 0.7.0-experimental.rc.251-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.250 (below) with the same protection for the terminal app's installer.
@@ -145,6 +169,13 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.7 — 2026-12-31 — pre-release
+
+With Android rc.252 and client 10.34.9 (above): the engine host drops a
+stanza nested deeper than 128 levels (J13) and refuses a group message or
+control nested deeper than 32 (J14), which could otherwise crash it. Still
+pre-release; the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.6 — 2026-12-30 — pre-release
 
