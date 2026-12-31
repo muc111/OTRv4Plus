@@ -7,7 +7,7 @@
 <p align="center"><strong>Private chat, groups, files and voice calls over I2P, on a server you can run yourself.<br>No phone number. Android, Linux desktop and terminal.</strong></p>
 
 <p align="center">
-<code>v10.34.20 · Rust core 0.17.0 · Android 0.7.0 (pre-release) · Desktop 0.18.23 (pre-release) · 1:1 chat and calls (OTR: X448 + ML-KEM-1024, AES-256-GCM) · group chat and calls (MLS+: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87, AES-256-GCM) · SMP (ZKP + ML-KEM-1024 + ML-DSA-87) · I2P SAM · AAudio · TUI</code>
+<code>v10.34.21 · Rust core 0.17.0 · Android 0.7.0 (pre-release) · Desktop 0.18.23 (pre-release) · 1:1 chat and calls (OTR: X448 + ML-KEM-1024, AES-256-GCM) · group chat and calls (MLS+: X448 + ML-KEM-1024 and Ed448 + ML-DSA-87, AES-256-GCM) · SMP (ZKP + ML-KEM-1024 + ML-DSA-87) · I2P SAM · AAudio · TUI</code>
 </p>
 
 OTRv4+ is an open-source messenger with end-to-end encryption, built on XMPP and the I2P network. The server is an ordinary Prosody XMPP server behind i2pd, so anyone can run one. The app comes set up for a public test server (`otrv4plus.i2p`) so you can try it straight away, and switching to your own server means changing one field. Chat also works over Tor and TLS.

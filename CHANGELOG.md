@@ -4,6 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.271-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.270 (below), with one fix to the terminal IRC client. Client 10.34.21;
+desktop 0.18.23 and Rust core 0.17.0 as before, and nothing on the wire
+changes. The phone app is the same as rc.270 apart from the version.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not
+yet tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 22.
+
+- Terminal IRC client: once a conversation has had OTR asked for (by
+  `/otr`, or by the other side), nothing typed to it goes out in the clear
+  until `/endotr` -- not after their session ends when they quit (someone
+  else may take the nick), and not `/me`, which was always sent
+  unencrypted and now goes encrypted with a session. The conversation says
+  why a line was not sent: `/otr` starts a new session, `/msg` sends in the
+  clear on purpose (docs/SECURITY_ISSUES.md J22).
+
+Device test note: nothing to do on the phone. On the IRC terminal client:
+in an encrypted conversation `/me` arrives encrypted; after the other side
+quits, a typed line is refused until `/otr` (or `/endotr` to go back to
+plain chat).
+
 ## Android 0.7.0-experimental.rc.270-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.269 (below), with four more fixes from the same audit. Client 10.34.20
