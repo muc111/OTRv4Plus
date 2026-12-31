@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.273-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.272 (below), with two small fixes. Client 10.34.23 and desktop 0.18.25;
+Rust core 0.17.0 as before, and nothing on the wire changes. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet
+tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 23.
+
+- Apps and terminal: a contact can have at most 8 file offers waiting for
+  your answer; more are ignored, with a line saying so, until you answer
+  one. Accepted transfers do not count (docs/SECURITY_ISSUES.md J24).
+- Terminal IRC client: an encrypted `/me` typed while a verification
+  passphrase is being asked for is sent, never taken as the passphrase (J22
+  follow-up).
+
+Device test note: receiving a file works as before (offer, accept, save);
+only a contact sending more than 8 offers you have not answered sees the
+extra ones ignored.
+
 ## Android 0.7.0-experimental.rc.272-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.271 (below), with fixes to what others' text can decide. Client 10.34.22
@@ -591,6 +610,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.25 — 2026-12-31 — pre-release
+
+With Android rc.273 and client 10.34.23 (above): at most 8 unanswered file
+offers from one contact (J24). Still pre-release; the last full device
+checklist was run on rc.194.
 
 ## Desktop 0.18.24 — 2026-12-31 — pre-release
 
