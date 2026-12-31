@@ -575,7 +575,10 @@ class IrcUiMixin:
                     # J22: in an encrypted conversation the action goes
                     # encrypted, like any line; a CTCP ACTION is plaintext.
                     if self.session_manager.has_session(_t2):
-                        self.handle_chat_message("/me " + _mt)
+                        # This class's own sender, not the client's override:
+                        # that one first offers a line to a pending
+                        # passphrase read, and a /me is never a passphrase.
+                        IrcUiMixin.handle_chat_message(self, "/me " + _mt)
                     return
                 self.send(f"PRIVMSG {_t2 } :\x01ACTION {_mt }\x01")
                 self.add_message(_t2, colorize(f"* {self .nick } {_mt }", "cyan"))

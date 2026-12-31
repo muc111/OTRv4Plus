@@ -144,3 +144,16 @@ def test_the_users_own_otr_marks_the_conversation_before_anything_can_fail():
     assert c._otr_mode.is_otr(BOB)
     c.handle_chat_message("still secret")
     assert not any(line.startswith("PRIVMSG bob :") for line in c.sent)
+
+
+def test_me_is_never_taken_as_a_pending_passphrase():
+    """/me goes through the sender itself, not the client's override, which
+    would first offer the line to a passphrase read the user armed."""
+    c = _client()
+    c.session_manager.live.add(BOB)
+    taken = []
+    c._consume_secret_line = lambda line: taken.append(line) or True
+    c.handle_command("me waves")
+    assert taken == []
+    assert c.session_manager.encrypted == [(BOB, "/me waves")]
+
