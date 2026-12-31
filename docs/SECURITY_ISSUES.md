@@ -3416,9 +3416,11 @@ terminal XMPP client, with --debug only.**
 
 ### What was wrong
 
-`--debug` writes a transcript of everything the terminal shows --
-decrypted messages included -- to `~/.otrv4plus/logs/session-<time>.log`
-(or `--log-file`), and keeps it for the whole session (and after it with
+`--debug` writes a transcript of what the terminal shows to
+`~/.otrv4plus/logs/session-<time>.log` (or `--log-file`). Message bodies are
+redacted (INV-03: "<message body redacted: N chars>"), but who the user
+talked to and when, presence, and the identity, trust, I2P and XMPP
+diagnostics are written as shown. It is kept for the whole session (and after it with
 `--keep-log`, or a crash). It was opened with the umask's modes: under the
 usual 022 the file was 0644, and `os.makedirs` made the `logs` directory,
 and `~/.otrv4plus` itself when it was new, 0755. On a machine where other

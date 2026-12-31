@@ -23,9 +23,9 @@ run on rc.194. Maintenance round 13.
   When something failed while reading a message, the XMPP library sent the
   sender an error back -- from this device. Neither app sends such errors
   any more; nothing else changes.
-- The terminal app's `--debug` transcript, which holds what the screen
-  showed, decrypted messages included, can no longer be read by other users
-  of the same computer (I5).
+- The terminal app's `--debug` transcript, which records who you talked to
+  and when (the message text itself was already left out), can no longer be
+  read by other users of the same computer (I5).
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.

@@ -2,8 +2,9 @@
 # Copyright (C) 2025-2026 muc111
 """I5 (2026-12-30): the terminal client's --debug transcript is private.
 
-It holds everything the terminal shows, decrypted messages included, and it
-was opened with the umask's modes: 0644 in a 0755 directory, readable by any
+It records who the user talked to and when -- message bodies are redacted
+(INV-03) -- along with presence and the identity, trust, I2P and XMPP
+diagnostics, and it was opened with the umask's modes: 0644 in a 0755 directory, readable by any
 other user of the machine whose home directory they can enter -- the default
 on Debian (docs/SECURITY_ISSUES.md I5).
 """
