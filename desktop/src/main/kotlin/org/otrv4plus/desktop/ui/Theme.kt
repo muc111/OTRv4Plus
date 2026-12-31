@@ -22,6 +22,7 @@ import org.otrv4plus.android.bridge.SecurityState
 import org.otrv4plus.android.chat.RowSecurity
 import org.otrv4plus.android.crypto.SecurityLevel
 import org.otrv4plus.android.theme.ThemeTokens
+import org.otrv4plus.desktop.SecretClipboard
 
 /**
  * The app's theme from the SHARED tokens (`theme/ThemeTokens.kt`, compiled
@@ -64,7 +65,10 @@ private fun ThemeTokens.Palette.scheme(dark: Boolean): ColorScheme {
 fun OtrTheme(mode: ThemeTokens.Mode, content: @Composable () -> Unit) {
     val dark = ThemeTokens.isDark(mode, isSystemInDarkTheme())
     val palette = ThemeTokens.palette(dark)
-    CompositionLocalProvider(LocalVerifiedColour provides Color(palette.verified)) {
+    val platformClipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val clipboard = androidx.compose.runtime.remember(platformClipboard) { SecretClipboardManager(platformClipboard) }
+    CompositionLocalProvider(LocalVerifiedColour provides Color(palette.verified),
+                             androidx.compose.ui.platform.LocalClipboardManager provides clipboard) {
         MaterialTheme(colorScheme = palette.scheme(dark), content = content)
     }
 }
@@ -89,4 +93,20 @@ fun securityColour(state: SecurityState): Color = when (SecurityLevel.of(state))
     SecurityLevel.Level.NOT_ENCRYPTED, SecurityLevel.Level.KEY_CHANGED -> MaterialTheme.colorScheme.error
     SecurityLevel.Level.ENCRYPTED_UNVERIFIED -> MaterialTheme.colorScheme.primary
     SecurityLevel.Level.VERIFIED -> VerifiedBlue
+}
+
+/**
+ * Every copy in the app -- Copy in a bubble's menu, Ctrl+C on selected text,
+ * cut from a text field -- goes through Compose's ClipboardManager.setText
+ * (Compose 1.7.3 calls nothing else to copy), so this one wrapper marks them
+ * all for the clipboard history ([SecretClipboard], docs/SECURITY_ISSUES.md
+ * I9). Paste reads the platform's clipboard as before.
+ */
+internal class SecretClipboardManager(
+    private val platform: androidx.compose.ui.platform.ClipboardManager,
+) : androidx.compose.ui.platform.ClipboardManager {
+    override fun setText(annotatedString: androidx.compose.ui.text.AnnotatedString) =
+        SecretClipboard.copy(annotatedString.text)
+    override fun getText(): androidx.compose.ui.text.AnnotatedString? = platform.getText()
+    override fun hasText(): Boolean = platform.hasText()
 }

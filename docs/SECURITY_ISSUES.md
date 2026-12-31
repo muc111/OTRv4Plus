@@ -4036,3 +4036,46 @@ smallest step. Leaving out the refusal, the subsampling or GIF fails it.
 of outside data comes after `JavaImage.handles` declined the bytes (the
 app's own icon is the one other), and JavaImage keeps to the JDK's readers
 and memory.
+
+## I9 — On the desktop, a copied message went into the clipboard history in plain text
+
+**Status: RESOLVED (hardened 2026-12-31, maintenance round 15). The desktop
+app.**
+
+### What was wrong
+
+Copy in a bubble's menu, Ctrl+C on selected text and cut from a text field
+put the plain text on the system clipboard with nothing else. A clipboard
+manager keeps what is copied: KDE's Klipper, Plasma's default and so
+CachyOS's, writes its history to a file that outlives the session, so a
+message copied out of a private chat reached the disk in plain text.
+Android marks the same copy sensitive (`SensitiveClipboard`); the desktop
+did not mark it at all.
+
+### The fix
+
+`desktop/.../SecretClipboard.kt` puts the text on the clipboard together
+with `x-kde-passwordManagerHint: secret`, the mark password managers use,
+which Klipper, CopyQ and others honour by keeping no history of it (AWT's
+flavor map registers the native name; pasting is unchanged). Compose 1.7.3
+copies only through `ClipboardManager.setText` (its selection, text-field
+and context-menu code were read in the bytecode: nothing calls `setClip`),
+so `SecretClipboardManager`, provided by `OtrTheme` around the whole app
+(dialogs take the caller's composition locals), marks every copy. Nothing
+else writes to the system clipboard. A manager that ignores the mark keeps
+the text as before; GNOME has no such convention.
+
+Run for real here under Xvfb: after a copy, `xclip -t TARGETS` lists
+`x-kde-passwordManagerHint`, which reads `secret`, and the text pastes as
+before; a plain `StringSelection` offers no mark. The whole desktop app
+(98 sources, Compose 1.7.3, Kotlin 2.0.21 with the Compose compiler from
+the local Gradle cache) compiles here with no error or warning.
+
+### Regression gate
+
+`desktop/src/test/kotlin/org/otrv4plus/desktop/SecretClipboardTest.kt`
+(2): the offer holds the text and the mark, and the mark goes out under
+the name the managers read; leaving either out fails it.
+`tests/test_i9_desktop_clipboard_marks_copies_secret.py` (3): the theme
+provides the marking clipboard to the whole app, nothing else writes to
+the system clipboard, and both Copy actions use Compose's clipboard.
