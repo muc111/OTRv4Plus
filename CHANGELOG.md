@@ -432,6 +432,29 @@ run on rc.194. Maintenance round 13.
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
 
+## Desktop 0.18.18 — 2026-12-31 — pre-release
+
+Pictures others send in JPEG or WebP, and a server's CAPTCHA in either,
+are now read by the system's own djpeg and dwebp in a separate program,
+inside bubblewrap's sandbox (no network, nothing of the home folder),
+instead of by the decoders bundled with the app's toolkit, which date
+from 2024 (docs/SECURITY_ISSUES.md I8). PNG and GIF were already read by
+Java's own code; the toolkit now decodes nobody else's picture. Still
+pre-release; the last full device checklist was run on rc.194. Android,
+the terminal clients and the Rust core are unchanged.
+
+- The installer now installs djpeg, dwebp and bubblewrap (libjpeg-turbo's
+  and libwebp's tools: a different package name on each system). Without
+  them a JPEG or WebP preview says which tool is missing; the Metadata and
+  Hidden content tabs still work.
+- The CAPTCHA is read off the window's thread, with "Reading the CAPTCHA
+  image…" meanwhile.
+
+Device test note (desktop): run the installer again (it adds the three
+packages), then open a JPEG and a WebP someone sent you, including a large
+photo, and check they show as before; a PNG too. If you create an account
+on a server that asks for a CAPTCHA, check its picture shows.
+
 ## Desktop 0.18.17 — 2026-12-31 — pre-release
 
 With Android rc.262 (above): a message over 4,000 characters is shown as
