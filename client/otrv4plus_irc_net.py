@@ -6,6 +6,7 @@ reconnecting, and keeping OTR sessions and the nick across a reconnect.
 A mixin of OTRv4IRCClient (otrv4plus_irc.py); the methods moved here
 unchanged."""
 import codecs
+import re
 import secrets
 import socket
 import struct
@@ -13,6 +14,18 @@ import threading
 import time
 from otrv4plus import I2PSAMConnection, IRCConstants, NetworkConstants, UIConstants, _probe_socks5, _sanitise, colorize, colorize_username, socks
 from otrv4plus_irc_util import TwentySevenClubNick
+
+#: What a line from the network never carries to the terminal: ESC (every
+#: escape and control sequence starts with it -- OSC 52, a write to the
+#: clipboard on terminals that allow it, among them), the C1 controls
+#: (U+0080-U+009F, CSI and OSC in one character), DEL, every other C0
+#: control but CTCP's \x01, tab and IRC's own formatting codes (\x02-\x04,
+#: \x0f, \x11, \x16, \x1d-\x1f, which the display strips), and the
+#: bidirectional controls. Removed once, here, from every line: not every
+#: path that shows a line's text sanitised it (J19).
+_TERMINAL_UNSAFE = re.compile(
+    "[\x00\x05-\x08\x0a-\x0e\x10\x12-\x15\x17-\x1c\x7f-\x9f"
+    "\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 
 
 class IrcNetMixin:
@@ -435,7 +448,7 @@ class IrcNetMixin:
                     buf = buf[-32768:]
                 while "\r\n" in buf:
                     line, buf = buf.split("\r\n", 1)
-                    line = line.strip()
+                    line = _TERMINAL_UNSAFE.sub("", line).strip()
                     if len(line) > 8192:
                         self.debug("oversized IRC line dropped")
                         continue

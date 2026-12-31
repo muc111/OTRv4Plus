@@ -4075,6 +4075,30 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J19 — Anyone in an IRC channel could write to the user's terminal
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 21;
+client 10.34.19). The terminal IRC client.**
+
+The base IRC handler sanitised a message before showing it, but the
+client's own handler (`EnhancedOTRv4IRCClient.handle_message`) shows a
+channel or private PRIVMSG itself and returned before reaching it, and the
+topic (332) and some server replies were shown as they came. IRC has no
+XML layer in the way: a raw ESC byte arrives as sent. So anyone in a
+channel could send escape sequences to the user's terminal -- OSC 52
+writes the clipboard on terminals that allow it (kitty, WezTerm, iTerm2,
+xterm when allowed): the next paste is theirs -- clear the screen, move
+the cursor or overwrite a line with a bare CR to fake one, or reverse the
+text with a bidirectional override. The receive loop (`_recv_loop`) now
+removes, once, from every line before anything reads it: ESC, the C1
+controls (U+0080-U+009F), DEL, every other C0 control but CTCP's `\x01`,
+tab and IRC's formatting codes (which the display strips), and the
+bidirectional controls (`_TERMINAL_UNSAFE`). An OTR frame is untouched.
+`tests/test_irc_lines_carry_no_terminal_controls.py` (4), one of them
+through the real receive loop and handler to what is shown; the old code
+fails two. The XMPP clients were not affected: XML cannot carry ESC, and
+the C1 controls it can carry are J18.
+
 ## J18 — The terminal client printed some of others' text raw
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 21;
