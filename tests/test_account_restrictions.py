@@ -178,11 +178,48 @@ def test_a_muted_send_reports_which_message_and_why():
     seen, rooms = [], []
     t.set_restriction_handler(lambda *a: seen.append(a))
     t._on_room_rejected = lambda *a: rooms.append(a)
+    t._note_sent("bob@otrv4plus.i2p/phone")            # we wrote to bob (J38)
     t._on_message_error(Stanza("bob@otrv4plus.i2p/phone", kind="error",
                                stanza_id="m-42",
                                error=("cancel", "not-allowed", MUTED)))
     assert seen == [("bob@otrv4plus.i2p", "m-42", R.MUTED)]
     assert rooms == []
+
+
+def test_a_stranger_cannot_forge_the_administrators_restriction():
+    """J38: from someone we never wrote to, a "restricted" error is a
+    forgery -- it would raise the administrator's banner, fail our queued
+    messages and open a conversation for each address it came from."""
+    t = _transport()
+    seen = []
+    t.set_restriction_handler(lambda *a: seen.append(a))
+    t._on_message_error(Stanza("mallory@elsewhere.i2p", kind="error",
+                               stanza_id="m-42",
+                               error=("cancel", "not-allowed", MUTED)))
+    assert seen == []
+
+
+def test_a_restriction_long_after_we_wrote_is_not_believed(monkeypatch):
+    t = _transport()
+    seen = []
+    t.set_restriction_handler(lambda *a: seen.append(a))
+    t._note_sent("bob@otrv4plus.i2p")
+    import android_bridge.sync as sync_mod
+    later = sync_mod.time.monotonic() + t.RESTRICTION_WINDOW + 1
+    monkeypatch.setattr(sync_mod.time, "monotonic", lambda: later)
+    t._on_message_error(Stanza("bob@otrv4plus.i2p/phone", kind="error",
+                               error=("cancel", "not-allowed", MUTED)))
+    assert seen == []
+
+
+def test_sending_records_who_we_wrote_to():
+    t = _transport()
+    sent = []
+    t._client = type("C", (), {"send_message": lambda self, **kw: sent.append(kw)})()
+    t._send_stanzas("Bob@OTRv4Plus.i2p/phone", ["hi"])
+    assert sent
+    assert t._sent_to_recently("bob@otrv4plus.i2p")
+    assert not t._sent_to_recently("mallory@elsewhere.i2p")
 
 
 def test_a_muted_room_send_is_not_posted_again():

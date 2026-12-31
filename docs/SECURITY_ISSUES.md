@@ -4075,6 +4075,32 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J38 — Anyone could make the apps say the administrator had restricted the account
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 27;
+rc.277, desktop 0.18.28). Android and desktop.**
+
+When the server's administrator restricts an account (muted, or file
+transfers stopped), the server refuses what it sends with a `cancel /
+not-allowed` error saying so, and the apps tell the user: the message is
+marked not sent, whatever the conversation still holds unsent is dropped
+and marked too, a line in the conversation says why, and a banner says it
+wherever the user is (`restrictions.of_stanza_error`,
+`OtrApp.note_restricted`, `ChatState.markBlocked`). Such a bounce comes
+back from the address we wrote to -- and nothing checked that we had
+written to it. Anybody could send a message error with that wording: the
+banner announced a restriction the administrator never made, a contact's
+unsent messages were failed, and every address it came from got a
+conversation of its own with a system line -- around the limits J2 puts
+on what strangers can store.
+
+The transport now remembers who it wrote to (`SyncMixin._note_sent`, the
+last 512 addresses, five minutes each) and believes a restriction only
+from one of them or from a room it is in (whose address no stranger can
+send from); anything else is traced and dropped.
+`tests/test_account_restrictions.py`; without the check, two of its cases
+fail.
+
 ## J37 — The WeeChat plugin took a changed key for a nick without a word
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26; the

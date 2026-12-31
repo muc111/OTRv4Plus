@@ -2673,6 +2673,13 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             stanza_id = str(stanza.get("id") or "")
         except Exception:
             restricted, stanza_id = None, ""
+        if restricted is not None and not (to_room or self._sent_to_recently(sender)):
+            # J38: a restriction is the server refusing something WE sent, so
+            # it comes back from whoever we wrote to. From anyone else it is a
+            # forgery: it would raise the administrator's banner, fail what we
+            # have queued, and open a conversation for every address it uses.
+            _TRACE.record("chat", "restriction_unasked", "warning")
+            return
         if restricted is not None:
             # Muted, or file transfers stopped, by the server's administrator.
             # The send is over: nothing here or in the engine retries it.

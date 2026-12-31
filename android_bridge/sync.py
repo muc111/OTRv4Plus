@@ -142,11 +142,31 @@ class SyncMixin:
             msg["id"] = message_id
         return msg
 
+    #: J38: how long after we write to someone a "restricted" bounce from
+    #: them is believed, and how many addresses are remembered for it.
+    RESTRICTION_WINDOW = 300.0
+    MAX_RECENT_SENDS = 512
+
+    def _note_sent(self, peer: str) -> None:
+        """We just wrote to [peer] (J38): a restriction bounce from them in
+        the next few minutes can be the server refusing it."""
+        sends = self.__dict__.setdefault("_recent_sends", {})
+        bare = str(peer or "").split("/", 1)[0].lower()
+        sends.pop(bare, None)
+        sends[bare] = time.monotonic()
+        while len(sends) > self.MAX_RECENT_SENDS:
+            sends.pop(next(iter(sends)))
+
+    def _sent_to_recently(self, peer: str) -> bool:
+        sent = self.__dict__.get("_recent_sends", {}).get(peer)
+        return sent is not None and time.monotonic() - sent <= self.RESTRICTION_WINDOW
+
     def _send_stanzas(self, peer: str, parts: List[str], message_id: str = "",
                       otr: bool = False) -> None:
         """One stanza per part, with the ids and hints this module adds.
         Falls back to a bare send_message where the client cannot build a
         stanza (a test double)."""
+        self._note_sent(peer)
         client = self._client
         last = len(parts) - 1
         for i, part in enumerate(parts):
@@ -171,6 +191,7 @@ class SyncMixin:
         encrypted conversation: there the action is inside the OTR payload."""
         if body is not None and S.is_protocol_body(body):
             raise ValueError("not for OTR traffic")
+        self._note_sent(peer)
         extras = list(extras)
         origin = ET.Element("{%s}origin-id" % S.NS["sid"])
         origin.set("id", message_id)
