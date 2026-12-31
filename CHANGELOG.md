@@ -4,6 +4,29 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.260-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.259 (below), with the terminal clients and the desktop refusing an I2P
+router that is not the real one. Client 10.34.12 and desktop 0.18.15;
+Rust core 0.17.0 as before, and nothing on the wire changes. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet
+tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 16.
+
+- **On a shared computer, another account cannot pose as your I2P router**
+  (docs/SECURITY_ISSUES.md X2). The desktop app and the terminal clients
+  talk to I2P through the router's local port. While the router was not
+  running, another person's account on the same computer could listen
+  there instead and pass your connection on, reading everything your
+  server would. Linux, before anything is sent, now checks who owns the
+  other end, and a port held by another account is refused with what to
+  do. The phone is unchanged: its built-in router already has its own
+  private port.
+
+Device test note: on the desktop and in the Linux terminal client, sign in
+as usual with i2pd running (it runs as its own system account, which is
+accepted). Nothing changes on the phone.
+
 ## Android 0.7.0-experimental.rc.259-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.258 (below), with the terminal clients' advice tightened. Client
@@ -303,6 +326,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.15 — 2026-12-31 — pre-release
+
+With Android rc.260 and client 10.34.12 (above): the desktop refuses an
+I2P SAM port that another login account on the computer holds (X2). Still
+pre-release; the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.14 — 2026-12-31 — pre-release
 
