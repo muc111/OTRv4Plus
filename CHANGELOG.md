@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.266-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.265 (below), with one change for phones on Android 8 to 11. Client
+10.34.16, desktop 0.18.18 and Rust core 0.17.0 as before, and nothing on
+the wire changes. Still `-experimental` and `-untested`: rc.218's group
+call fixes are not yet tried on devices, and the last full device
+checklist was run on rc.194. Maintenance round 19.
+
+- Android 8 to 11 cannot hide other apps' floating windows while this app
+  is shown (Android 12 and later do). There a tap that comes through
+  another app's window is now ignored, on every screen, dialog and menu,
+  so such a window cannot pass your taps to a button it hides
+  (docs/SECURITY_ISSUES.md V1). Android 12 and later behave exactly as
+  before.
+
+Device test note: nothing changes on Android 12 or later. On an Android 8
+to 11 phone, if one is at hand: use the app as usual; with a screen-dimming
+or blue-light app's overlay on, taps are ignored until it is turned off.
+
 ## Android 0.7.0-experimental.rc.265-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.264 (below), with the phone's dialogs closed to screen readers that are
