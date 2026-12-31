@@ -133,7 +133,7 @@ jobs:
       - name: Build otrv4_core for the host
         working-directory: Rust
         run: |
-          pip install "maturin==1.13.3"   # the version every build pins
+          pip install --require-hashes -r requirements-maturin.txt   # by hash, as every build (M5)
           # android-opus too, so the APK's codec (and the Android voice path
           # that uses it) is exercised here, not only on a handset. The
           # Termux build (Rust/build.sh) does not enable it.

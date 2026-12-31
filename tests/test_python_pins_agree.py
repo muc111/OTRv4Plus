@@ -141,21 +141,22 @@ def test_a_shared_pure_python_wheel_has_the_apks_hash():
 def test_no_workflow_installs_maturin_unpinned():
     """maturin builds the core the APK ships. An unpinned or ranged install
     runs whatever PyPI published that day, in the job that builds (and will
-    sign) the APK."""
+    sign) the APK; and since M5 an exact version is not enough either: a file
+    added to that release later would be taken. Only the hashed lock."""
     loose = []
     for name in sorted(os.listdir(WORKFLOWS_DIR)):
         if not name.endswith((".yml", ".yaml")):
             continue
         for n, line in enumerate(_read(os.path.join(WORKFLOWS_DIR, name)).splitlines(), 1):
             if "pip install" in line and "maturin" in line:
-                if not re.search(r'["\']maturin==[0-9][^"\']*["\']', line):
+                if not ("--require-hashes" in line and "requirements-maturin.txt" in line):
                     loose.append("%s:%d %s" % (name, n, line.strip()))
-    assert not loose, "maturin installed without an exact version: %r" % loose
+    assert not loose, "maturin installed other than by hash from the lock: %r" % loose
 
 
 def test_the_workflows_pin_the_apks_packages_and_maturin():
     for path in WORKFLOW_PINS:
-        assert "maturin" in _quoted_pins(path), path
+        assert "--require-hashes -r requirements-maturin.txt" in _read(path), path
     assert {"pysocks", "slixmpp", "pyasn1", "pyasn1-modules"} <= set(_quoted_pins(WORKFLOW_PINS[1]))
 
 

@@ -369,7 +369,9 @@ jobs:
           # tests/test_python_pins_agree.py. It floated to the newest until
           # 2026-12-30, so the APK's core was built with whatever PyPI had
           # published that day (maturin 1.17.3, one day old, for rc.229).
-          pip install "maturin==1.13.3"
+          # By hash since M5 (docs/SECURITY_ISSUES.md): a file added to the
+          # release later is not taken.
+          pip install --require-hashes -r requirements-maturin.txt
           maturin build --release \
             --target ${{ matrix.target }} \
             --features pyo3/extension-module,android-opus,mls \
@@ -450,7 +452,7 @@ jobs:
       - name: Build the wheel
         working-directory: Rust
         run: |
-          pip install "maturin==1.13.3"       # as the cross-compile above
+          pip install --require-hashes -r requirements-maturin.txt   # as the cross-compile above
           maturin build --release \
             --features pyo3/extension-module,android-opus,mls \
             --interpreter python${{ env.PYTHON_VERSION }} \

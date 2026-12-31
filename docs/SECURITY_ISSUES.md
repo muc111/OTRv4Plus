@@ -3576,7 +3576,14 @@ Termux.
 ### Residual
 
 As M4: pip does not hash-check the build dependencies it fetches to build
-maturin from source on Termux. The CI workflows (android.yml, python.yml)
-install maturin by version, as tests/test_python_pins_agree.py requires;
-they could read this lock too.
+maturin from source on Termux.
+
+### Follow-up: the APK's own build (2026-12-31)
+
+The same held for the builds CI runs: android.yml's two steps that build
+the APK's Rust core -- the shipped artifact -- and python.yml's test build
+installed `maturin==1.13.3` by version. All three now run `pip install
+--require-hashes -r requirements-maturin.txt`, and
+tests/test_python_pins_agree.py requires exactly that of any workflow
+that installs maturin (a reverted line fails it).
 
