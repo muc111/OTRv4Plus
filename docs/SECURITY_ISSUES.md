@@ -4128,6 +4128,15 @@ and the error text go through `_sanitise`.
 `tests/test_terminal_prints_others_text_sanitised.py` (4); the old code of
 each of the three files fails its tests.
 
+The same afternoon: the server's administration forms (`/admin`,
+`client/otrv4plus_admin.py`) showed their title and instructions
+sanitised but their field labels, descriptions, options, result values and
+command names raw. Only the user's own server writes them, and only when
+the user runs `/admin`, but they are cleaned now too, where the field is
+built (what is shown; a field's variable and what is sent back are the
+server's own). `tests/test_xmpp_admin_forms.py`
+`TestTheServersTextIsShownClean` (2); the old code fails both.
+
 ## J17 — One line in an IRC channel made every OTRv4+ client there start a handshake
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 20;

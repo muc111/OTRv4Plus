@@ -80,7 +80,7 @@ class AdminMixin:
             return
         print("[admin] %d command(s):" % len(names))
         for name in sorted(names):
-            print("[admin]   %s" % name)
+            print("[admin]   %s" % _sanitise(name, 120))
         print("[admin] run one with:  /admin <command>")
 
     async def _admin_start(self, name):

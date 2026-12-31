@@ -42,6 +42,8 @@ Three properties, none of which is incidental:
    recipient.  The caller is expected to say so before the first command.
 """
 
+from otrv4plus_sanitise import sanitise as _clean
+
 #: Field types from XEP-0004 that this module gives special treatment.
 TYPE_PRIVATE = "text-private"      # a password: never rendered
 TYPE_HIDDEN = "hidden"             # server bookkeeping: echoed back untouched
@@ -78,12 +80,16 @@ class AdminField:
     def __init__(self, var, label=None, type="text-single", required=False,
                  options=None, value=None, desc=None):
         self.var = str(var)
-        self.label = str(label) if label else self.var
+        # What is only ever SHOWN (never sent back) is cleaned here, as the
+        # form's title and instructions are where they are printed: the
+        # server writes it, and a character reference in it is a real line
+        # break or control character.
+        self.label = _clean(str(label) if label else self.var, 200)
         self.type = str(type or "text-single")
         self.required = bool(required)
         self.options = list(options or [])
         self.value = value
-        self.desc = str(desc) if desc else ""
+        self.desc = _clean(desc, 1000) if desc else ""
 
     # -- what a user is shown ---------------------------------------------
 
@@ -107,7 +113,7 @@ class AdminField:
         if self.type == TYPE_BOOL:
             bits.append("[yes/no]")
         elif self.options:
-            bits.append("[%s]" % "/".join(str(o) for o in self.options[:8]))
+            bits.append("[%s]" % "/".join(_clean(o, 64) for o in self.options[:8]))
         elif self.is_multi:
             bits.append("[comma-separated]")
         line = " ".join(bits) + ":"
@@ -127,8 +133,8 @@ class AdminField:
         if self.value is None:
             return ""
         if isinstance(self.value, (list, tuple)):
-            return MULTI_SEP.join(str(v) for v in self.value)
-        return str(self.value)
+            return MULTI_SEP.join(_clean(v, 1000) for v in self.value)
+        return _clean(self.value, 4000)
 
     def __repr__(self):                                  # pragma: no cover
         return "AdminField(%r, type=%r, value=%r)" % (
@@ -333,7 +339,7 @@ def summarise(payload, limit=40):
                 lines.append("  %s" % shown)
             continue
         if isinstance(f.value, (list, tuple)) and len(f.value) > limit:
-            head = MULTI_SEP.join(str(v) for v in f.value[:limit])
+            head = MULTI_SEP.join(_clean(v, 1000) for v in f.value[:limit])
             lines.append("  %s: %s … (%d total)"
                          % (f.label, head, len(f.value)))
         else:

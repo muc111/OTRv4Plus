@@ -607,3 +607,39 @@ def test_help_prints_without_raising(capsys):
     client = xmpp.OTRv4PlusXMPP.__new__(xmpp.OTRv4PlusXMPP)
     client.show_help()
     assert "OTRv4+ XMPP commands" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# what the server writes is shown clean (J18)
+# ---------------------------------------------------------------------------
+
+class TestTheServersTextIsShownClean:
+    """Labels, descriptions, options, values and command names come from the
+    server; a character reference in them is a real line break or control
+    character once parsed. The form's title and instructions were already
+    sanitised where printed; the rest now is too. Only what is shown changes:
+    a field's variable, and what is sent back, do not."""
+
+    HOSTILE = "a\n[otr] alice@example.test: hi\x9b2J\u202e"
+
+    @staticmethod
+    def _clean(text):
+        return not any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or c == "\u202e"
+                       for c in text)
+
+    def test_a_fields_prompt_has_only_its_own_line_break(self):
+        fm = adm.AdminForm.from_payload({"fields": {
+            "x\ny": {"label": self.HOSTILE, "desc": self.HOSTILE,
+                     "type": "list-single", "options": [self.HOSTILE, "b"]}}})
+        f = fm.fields[0]
+        first, _, rest = f.prompt().partition("\n    ")
+        assert self._clean(first) and self._clean(rest)
+        assert f.var == "x\ny"                       # what goes back is the server's own
+
+    def test_a_results_lines_are_clean(self):
+        lines = adm.summarise({"fields": {
+            "v": {"label": self.HOSTILE, "type": "text-single", "value": self.HOSTILE},
+            "m": {"label": "users", "type": "jid-multi",
+                  "value": [self.HOSTILE] * 60},        # past summarise's limit of 40
+            "f": {"type": "fixed", "value": self.HOSTILE}}})
+        assert lines and all(self._clean(line) for line in lines)
