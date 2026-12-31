@@ -4030,6 +4030,14 @@ for an InputStream caches it in a temporary file, which a received picture
 must never reach). The CAPTCHA (refused past 4 MP), the viewer and the
 Metadata tab's size take this path first; JPEG and WebP still go to Skia.
 
+### Checked: the JDK's reader and compressed chunks
+
+libpng caps what a compressed text chunk may inflate to (about 8 MB); the
+JDK's reader has no such setting, so it was tried: on OpenJDK 21.0.13, an
+8x8 PNG carrying a zTXt, a compressed iTXt or an iCCP chunk that inflates
+to 400 MiB, RGB and palette both, decodes through JavaImage in
+milliseconds with a few MiB of heap -- none is inflated on decode.
+
 ### Still open
 
 JPEG (libjpeg-turbo) and WebP (libwebp) inside Skiko 0.8.18 are as old as
