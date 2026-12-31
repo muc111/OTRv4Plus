@@ -4075,6 +4075,31 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J26 — In a plain room, whoever takes a nickname can edit that nickname's old messages
+
+**Status: OPEN, low (found 2026-12-31, maintenance round 24).** Plain
+(non-MLS) rooms only; secure groups are not affected.
+
+`ChatState.applyChange` keeps the author rule (a correction or deletion
+applies only to a message by the same author), and in a secure group the
+author is the exact address MLS authenticated. In a plain room the only
+author there is to compare is the NICKNAME, which the room hands out: once
+a member leaves, anybody who joins under their nickname can send a
+correction or a deletion naming one of their earlier messages, and the app
+applies it -- the bubble shows the new text marked "edited", or "Message
+deleted". Nothing new is possible in the room itself (a plain room is
+unauthenticated by design: whoever holds a nickname already speaks as it,
+and the room's service can say anything), but it rewrites what the earlier
+holder said, on our screen.
+
+The fix is the room's XEP-0421 occupant id: a stable, opaque id the room
+gives each real account, kept with each message and required to match for
+a change. It is trustworthy only from a room that advertises
+`urn:xmpp:occupant-id:0` (a room without it passes a sender's own id
+through), so it needs the room's features at join, a new field in the
+stored message, and a device test of rooms: not something to land
+unattended. Until then: use a secure group for anything that matters.
+
 ## J25 — The WeeChat plugin sent in the clear during a handshake and after it
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 23; the
