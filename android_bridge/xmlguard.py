@@ -46,6 +46,16 @@ _log = logging.getLogger(__name__)
 # this, the far end is feeding the parser memory.
 MAX_OPEN_STANZA_BYTES = 16 * 1024 * 1024
 
+# How deep one stanza's elements may nest; the stanza itself is level 1
+# (J13, docs/SECURITY_ISSUES.md). Real stanzas are a few levels deep -- a
+# forwarded carbon or archive result about eight. slixmpp's reply(), behind
+# every answer to an IQ and every receipt, deep-copies the stanza, and the
+# copy recurses in C once per level: on a thread with Android's 1 MiB stack
+# a stranger's IQ some 30,000 levels deep -- 200 KiB, under what servers
+# relay -- overflowed it and killed the process, which no except clause can
+# catch. A deeper stanza is dropped whole, before slixmpp builds it.
+MAX_STANZA_DEPTH = 128
+
 # Fired on the client, with the reason, just before a refused stream is
 # closed; sasl_hardening fires it too.
 REFUSED_EVENT = "stream_refused"
@@ -57,6 +67,19 @@ _COMMENT_OPEN = b"--"
 _END = {_PI: b"?>", _COMMENT: b"-->", _CDATA: b"]]>"}
 _STATE_NAMES = {_TEXT: "text", _PI: "instruction", _COMMENT: "comment",
                 _CDATA: "cdata"}
+
+
+def nests_deeper_than(xml, limit: int) -> bool:
+    """True if [xml] has elements more than [limit] levels deep (the element
+    itself is level 1). Walked with a list, not recursion, so a stanza of any
+    depth is measured on any stack."""
+    stack = [(xml, 1)]
+    while stack:
+        element, depth = stack.pop()
+        if depth > limit:
+            return True
+        stack.extend((child, depth + 1) for child in element)
+    return False
 
 
 class StreamGuard:
@@ -226,6 +249,20 @@ class GuardedStream:
     def _spawn_event(self, xml):
         self._open_stanza_bytes = 0
         self._stream_stanzas = getattr(self, "_stream_stanzas", 0) + 1
+        if nests_deeper_than(xml, MAX_STANZA_DEPTH):
+            # J13: dropped, unanswered and unhandled -- not the stream. A
+            # stranger can send this, and a message held offline would come
+            # back at every sign-in: refusing the stream would keep the
+            # account off the server instead of the stanza out of the app.
+            self._stream_dropped_deep = getattr(self, "_stream_dropped_deep", 0) + 1
+            try:
+                from . import trace as _trace
+                _trace.TRACE.record("connection", "stanza_too_deep", "warning",
+                                    limit=MAX_STANZA_DEPTH,
+                                    dropped=self._stream_dropped_deep)
+            except Exception:
+                pass
+            return None
         return super()._spawn_event(xml)
 
     def _refuse_stream(self, reason: str) -> None:

@@ -3766,3 +3766,47 @@ the setuptools Termux's packages may hold. The client's advice for a
 missing module names the chat lock the same way. Both still check every
 package they install by hash; only the tools that build an sdist are not.
 
+## J13 — A stranger's deeply nested IQ killed the app
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13). Both
+clients: the stream guard both take (android_bridge/xmlguard.py).**
+
+### What was wrong
+
+slixmpp's `reply()` -- behind every answer to an IQ, every receipt and
+every error reply -- starts with `copy.copy(stanza)`, a deep copy of the
+stanza's whole element tree, and CPython's C implementation of that copy
+recurses once per level without a recursion check. Expat parses any depth
+iteratively and the guard bounded only a stanza's bytes (16 MiB), so
+nothing bounded its depth. On a thread with a 1 MiB stack -- Android's --
+an IQ sent to our full address with a child 30,000 levels deep (`<a>`
+nested: 210 KB, under the 256 KiB a Prosody server accepts from a client
+and the 512 KiB it relays from another server) overflowed the stack:
+the apps' real slixmpp stack, driven by the probe, died of SIGSEGV, which
+no `except` can catch. A disco#info query or any unknown IQ did it; so
+would a receipt request from a contact. Who can do it: anyone who knows
+our full address (a contact, or anyone a contact's client reveals it to),
+and our own server.
+
+### The fix
+
+The guard measures each complete stanza's depth with an explicit list,
+not recursion, before slixmpp builds it (`GuardedStream._spawn_event`),
+and drops one deeper than `MAX_STANZA_DEPTH` = 128 -- unanswered and
+unhandled. The stream stays up: refusing it would let a stranger, or a
+deep message held offline and delivered at every sign-in, keep the
+account off its server. A drop is counted and traced (`stanza_too_deep`)
+with the limit and the count only. Real stanzas nest a few levels; a
+forwarded carbon or archive result is about eight.
+
+### Regression gate
+
+`tests/test_j13_deep_stanzas_are_dropped.py`: the crash itself in a child
+process (the apps' real client, a 1 MiB thread stack, a 30,000-level IQ:
+exit 0 now, SIGSEGV without the guard); depth measured without recursion
+at 200,000 levels and across 10,000 siblings; a stanza one level past the
+limit never reaches slixmpp and the stream is not refused, one at the
+limit is handled; a real carbon is far inside the limit; the trace holds
+no address or content; the terminal client takes the same `_spawn_event`.
+Turning the check off fails three of them, an off-by-one two.
+
