@@ -204,7 +204,8 @@ class PresenceMixin:
             pass
         try:
             joined = self.plugin["xep_0045"].get_joined_rooms()
-            return bare in {str(r) for r in (joined or ())}
+            # Compared folded: one room however a stanza spells it.
+            return bare.lower() in {str(r).lower() for r in (joined or ())}
         except Exception:
             return False
 

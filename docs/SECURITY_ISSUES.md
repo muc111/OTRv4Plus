@@ -4042,13 +4042,15 @@ carbon path already skipped rooms (`on_sync`), the live path did not.
 
 ### Regression gate
 
-`tests/test_j15_private_messages_through_rooms.py` (7): the apps'
+`tests/test_j15_private_messages_through_rooms.py` (9): the apps'
 transport drops a private message through a joined room and one the room
 service marked from any room, and still delivers a contact's; the engine
 refuses a frame from one of its rooms and still shows a contact's
 plaintext; the terminal client drops both kinds and still prints a
-contact's plaintext. Removing the transport's, the engine's or the
-terminal client's check fails it.
+contact's plaintext; both recognise a joined room however its address is
+spelled (compared folded, as the engine's canonical_peer folds it).
+Removing the transport's, the engine's or the terminal client's check,
+or either fold, fails it.
 
 ## I7 — The desktop let the image tools decide how to read the user's chosen picture
 

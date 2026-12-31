@@ -133,3 +133,18 @@ def test_the_terminal_client_still_takes_a_contacts_message(monkeypatch):
     c, handled = _terminal(monkeypatch, joined=(ROOM,))
     c._on_message(_TerminalMsg(BOB + "/phone", "plain words"))
     assert [line for line in handled if "[plain] %s: plain words" % BOB in line], handled
+
+
+def test_the_room_is_recognised_however_its_address_is_spelled():
+    t, made, got = _transport(joined=("Lounge@Conference.Example.Test",))
+    try:
+        made["client"].fire("message", FakeStanza(ROOM + "/mallory", "hi"))
+        assert got == []
+    finally:
+        t.close()
+
+
+def test_the_terminal_client_recognises_the_room_however_it_is_spelled(monkeypatch):
+    c, handled = _terminal(monkeypatch, joined=("Lounge@Conference.Example.Test",))
+    c._on_message(_TerminalMsg(ROOM + "/mallory", "plain words"))
+    assert not [line for line in handled if "plain words" in line]

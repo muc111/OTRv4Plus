@@ -2995,7 +2995,9 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             if self._welcome.is_room(bare):
                 return True
             joined = self._client.plugin["xep_0045"].get_joined_rooms()
-            return bare in {str(r) for r in (joined or ())}
+            # Compared folded: the room's address is one room however a
+            # stanza spells it (as canonical_peer folds it in the engine).
+            return bare.lower() in {str(r).lower() for r in (joined or ())}
         except Exception:
             return False
 
