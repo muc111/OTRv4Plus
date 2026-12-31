@@ -4,6 +4,27 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.250-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.249 (below), built a safer way: the APK contains the same files, and the
+Android app behaves exactly as in rc.249. Client 10.34.8, desktop 0.18.6
+and Rust core 0.17.0 as before, and nothing on the wire changes. Still
+`-experimental` and `-untested`: rc.218's group call fixes are not yet
+tried on devices, and the last full device checklist was run on rc.194.
+Maintenance round 13.
+
+- **The build no longer runs packaging tools fetched unchecked**
+  (docs/SECURITY_ISSUES.md M7). To read one of the APK's Python packages,
+  which comes as source, the build quietly fetched the newest packaging
+  tools from the Python package index -- without checking them -- and ran
+  them. It now uses only the versions it already pinned by fingerprint.
+- The Qubes build's fetch step no longer runs anything from the voice
+  package it downloads before checking it.
+- rc.248 and rc.249 were built and passed every check but were not
+  published: GitHub refused the publishing step. This build tries again.
+
+Device test note: nothing new; as rc.248 says.
+
 ## Android 0.7.0-experimental.rc.249-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.248 (below), built the same way with one more check: the tool that
