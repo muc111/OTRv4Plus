@@ -4217,6 +4217,17 @@ Tried for real here: a fake bridge run by a second, unprivileged account
 (uid 1501) on 127.0.0.1 is refused; one run by the user's own account is
 accepted.
 
+### Residual: an external router on Android
+
+On Android every app is its own account and apps may not read the socket
+table, so nothing is checked there. The built-in router (the default)
+listens on a port chosen at random when it starts, with a 128-bit session
+name (R7), so no other app can be waiting where the app connects. An
+external router -- i2pd in Termux, the I2P app, Orbot for Tor -- is
+reached at its fixed loopback port, and while it is not running another
+app can listen there and relay the connection as above. Use the built-in
+router where that matters; the terminal client in Termux is the same case.
+
 ### Follow-up: Tor's SOCKS port (2026-12-31)
 
 The same holds for a .onion server reached through Tor's SOCKS port
