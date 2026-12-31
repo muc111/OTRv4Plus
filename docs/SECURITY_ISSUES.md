@@ -3315,7 +3315,13 @@ came from somebody not on the roster now make them a contact.
 
 - slixmpp itself still files any presence sender into its in-memory roster,
   with no subscription, before our handler runs; each entry costs the
-  sender a real address, and the list goes at sign-out.
+  sender a real address, and the list goes at sign-out. A room the user has
+  joined is the exception: its service can invent occupant names without
+  any account, and each stays in slixmpp's list of the room's occupants
+  until it leaves or the user leaves the room or signs out (the roster stops
+  filing a joined room's presences after the first: the MUC plugin marks the
+  room `ignore_updates`). Bounding that means changing slixmpp's own tables;
+  the user's remedy is to leave a room that does it.
 - A server that refuses the roster leaves the clients with nobody to count:
   presence is then ignored from everybody -- the safe direction -- until a
   roster arrives.
