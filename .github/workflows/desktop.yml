@@ -66,7 +66,7 @@ jobs:
       # bubblewrap's sandbox, as the app does (docs/SECURITY_ISSUES.md I8);
       # without them its end-to-end test would be skipped.
       - name: The tools that read others' JPEG and WebP, and their sandbox
-        run: sudo apt-get install -y -qq libjpeg-turbo-progs webp bubblewrap
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libjpeg-turbo-progs webp bubblewrap
 
       - name: Build and test
         working-directory: desktop

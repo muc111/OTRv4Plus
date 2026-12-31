@@ -4130,8 +4130,9 @@ Residuals: without bubblewrap, or where user namespaces are refused, a
 decoder bug runs as the user, in a process of its own: it cannot read the
 app's memory where ptrace is limited to descendants (Yama's default on
 Ubuntu, Debian, Fedora and Arch), but it can read the user's files and
-reach the network. An animated WebP is not shown (dwebp reads one frame of
-none).
+reach the network. Some pictures Skia showed are not shown: an animated
+WebP (dwebp reads no animation), a CMYK or 12-bit JPEG (djpeg writes no
+8-bit RGB of them); the preview says it could not be decoded.
 
 ### Regression gate
 
