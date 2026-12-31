@@ -4,6 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.274-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.273 (below), with two fixes. Client 10.34.23 -> 10.34.24 and desktop
+0.18.25 -> 0.18.26; Rust core 0.17.0 as before, and nothing on the wire
+changes. Still `-experimental` and `-untested`: rc.218's group call fixes
+are not yet tried on devices, and the last full device checklist was run
+on rc.194. Maintenance round 24.
+
+- Apps: a message, a correction or a reaction can no longer carry a
+  right-to-left override or a control character to the screen -- in a 1:1
+  chat or a secure group, as already in a plain room. Such a character
+  could make "pay 001" read "pay 100", or run on past its bubble
+  (docs/SECURITY_ISSUES.md J27).
+- Terminal IRC client: a SASL or NickServ password is sent only over TLS
+  (or to an .onion or .i2p server). With `--no-tls` or port 6667 on
+  clearnet it is not sent, and a line says how to connect with TLS; a
+  server's request for it that the client did not start is ignored (J28).
+
+Device test note: messages in Hebrew, Arabic and other right-to-left
+scripts, and emoji (families and flags included), look exactly as before;
+only the invisible direction-override characters are gone.
+
 ## Android 0.7.0-experimental.rc.273-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.272 (below), with two small fixes. Client 10.34.23 and desktop 0.18.25;
@@ -610,6 +632,13 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.26 — 2026-12-31 — pre-release
+
+With Android rc.274 and client 10.34.24 (above): no message, correction or
+reaction carries a right-to-left override or a control character to the
+screen (J27). Still pre-release; the last full device checklist was run on
+rc.194.
 
 ## Desktop 0.18.25 — 2026-12-31 — pre-release
 
