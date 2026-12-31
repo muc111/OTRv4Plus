@@ -1598,6 +1598,12 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         body = msg["body"]
         if not body:
             return
+        # J15: a private message through a room comes from
+        # `room@service/nick`, whose bare address is the room's: never a 1:1
+        # message, plaintext or OTR. This client sends none.
+        if self._from_room(msg):
+            self._dbg("[room] a private message through a room: dropped")
+            return
 
         # Session-local block list check.
         if peer in self._blocked:

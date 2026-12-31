@@ -1556,6 +1556,15 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         _TRACE.record("otr", "session_reestablished", "info", jid=peer)
         return True
 
+    def _refuse_room_peer(self, peer: str) -> bool:
+        """J15: a room is never a 1:1 peer. The transport drops a private
+        message through a room (its bare address is the room's) before it
+        gets here; this holds the line in the engine too."""
+        if peer not in self._rooms:
+            return False
+        _TRACE.record("rooms", "private_message_refused", "warning")
+        return True
+
     def _refuse_plaintext_signal(self, peer: str, payload: Any) -> bool:
         """Refuse a call, file or group signal that did not arrive inside
         the OTR channel; True if refused. `receive_message` asks this of
@@ -1608,7 +1617,7 @@ class OtrApp(RoomChatMixin, SmpMixin, CallsMixin, FilesMixin, WipeMixin, Deniabl
         """
         peer = self.canonical_peer(peer)
         otr_in = _fragment.is_otr_protocol(payload)
-        if not otr_in and self._refuse_plaintext_signal(peer, payload):
+        if self._refuse_room_peer(peer) or (not otr_in and self._refuse_plaintext_signal(peer, payload)):
             return None
         # MESSAGE_META arrives through the engine's TLV handler DURING this
         # call; anything left from an earlier frame is not this frame's.

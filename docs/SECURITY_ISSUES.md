@@ -4001,6 +4001,55 @@ a `thread_stack_default` trace rather than not at all; a test makes
 `stack_size` refuse and checks the loop still runs.
 
 
+## J15 — Any occupant of a room could slip a line into that room's conversation
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 19;
+rc.267, client 10.34.17, desktop 0.18.20). Both apps and the terminal XMPP
+client.**
+
+### What was wrong
+
+An occupant of a room can send a private message through it: a message of
+type chat from `room@service/nick`. Both clients took the sender's BARE
+address -- the room's -- as the peer of a 1:1 conversation:
+- in the apps it went to the engine as a 1:1 message from the room, and the
+  app filed it in the room's own conversation (one conversation per
+  address), as a line from nobody. A room is no stranger, so the stranger
+  limits (J2) did not apply. In a secure group that put plaintext in the
+  encrypted group's history, on this device only, from any member; in a
+  plain room, from anybody who joined. A line such as "the group's admin
+  says: re-verify at ..." needed no key;
+- an OTR handshake sent that way was filed under the room's address, so an
+  occupant could hold an encrypted 1:1 session that the user's device
+  called the room;
+- the terminal client did the same with its own 1:1 handling.
+Neither client sends private messages through rooms; the archive and
+carbon path already skipped rooms (`on_sync`), the live path did not.
+
+### The fix
+
+- The apps' transport (`XmppTransport._on_message`) drops a 1:1 message
+  that comes from a room: one carrying the room service's
+  `<x xmlns='http://jabber.org/protocol/muc#user'/>` (every service adds
+  it to a private message), from a room this session joined, or from the
+  Welcome room -- the test the transport already used for a room's
+  presences, now `_from_room`.
+- The engine (`OtrApp.receive_message`) refuses a frame whose peer is one
+  of its rooms (`_refuse_room_peer`), whatever the transport did.
+- The terminal client's `_on_message` drops the same, with its own
+  `_from_room`: the service's mark, a secure group it holds, or a room it
+  joined.
+
+### Regression gate
+
+`tests/test_j15_private_messages_through_rooms.py` (7): the apps'
+transport drops a private message through a joined room and one the room
+service marked from any room, and still delivers a contact's; the engine
+refuses a frame from one of its rooms and still shows a contact's
+plaintext; the terminal client drops both kinds and still prints a
+contact's plaintext. Removing the transport's, the engine's or the
+terminal client's check fails it.
+
 ## I7 — The desktop let the image tools decide how to read the user's chosen picture
 
 **Status: RESOLVED (hardened 2026-12-31, maintenance round 15). The desktop

@@ -180,15 +180,31 @@ class PresenceMixin:
         saw the client start a handshake with the room itself, which the
         server refused (service-unavailable). As on Android
         (`XmppTransport._is_room_presence`)."""
+        return self._from_room(presence)
+
+    def _from_room(self, stanza):
+        """A stanza from a ROOM occupant: the room service's `<x muc#user/>`
+        on it, or a room this client joined or holds as a secure group. A
+        private message through a room is one too (J15): its bare address is
+        the room's, so it is never a 1:1 message."""
         try:
-            if presence.xml.find("{%s}x" % self.MUC_USER_NS) is not None:
+            if stanza.xml.find("{%s}x" % self.MUC_USER_NS) is not None:
                 return True
         except Exception:
             pass
+        try:
+            bare = str(stanza["from"].bare)
+        except Exception:
+            return False
         groups = getattr(self, "_groups", None)
         try:
-            return bool(groups is not None
-                        and groups.owns_room(str(presence["from"].bare)))
+            if groups is not None and groups.owns_room(bare):
+                return True
+        except Exception:
+            pass
+        try:
+            joined = self.plugin["xep_0045"].get_joined_rooms()
+            return bare in {str(r) for r in (joined or ())}
         except Exception:
             return False
 

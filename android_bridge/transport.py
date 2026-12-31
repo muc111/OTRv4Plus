@@ -2809,6 +2809,15 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
             # No sender, no conversation to put it in -- and str(None) used
             # to make one called "None".
             return
+        if self._from_room(stanza):
+            # J15 (docs/SECURITY_ISSUES.md): a private message through a room
+            # comes from `room@service/nick`, whose bare address is the
+            # ROOM's. Kept, it went into the room's own conversation as a line
+            # from nobody, sent by any occupant -- and a handshake in one was
+            # filed under the room. The apps send no private messages in
+            # rooms, so none is taken.
+            _TRACE.record("rooms", "private_message_dropped", "info")
+            return
         if len(body) > self.MAX_DIRECT_BODY:
             # Dropped, not truncated: a cut OTR frame is garbage, and a cut
             # plaintext message is a different message from the one sent.
@@ -2963,7 +2972,11 @@ class XmppTransport(SyncMixin, AccountSyncMixin, RoomSyncMixin, RoomsMixin,
     MUC_USER_NS = "http://jabber.org/protocol/muc#user"
 
     def _is_room_presence(self, stanza) -> bool:
-        """A presence from a ROOM occupant (`room@service/nick`), not a peer.
+        """A presence from a ROOM occupant: see `_from_room`."""
+        return self._from_room(stanza)
+
+    def _from_room(self, stanza) -> bool:
+        """A stanza from a ROOM occupant (`room@service/nick`), not a peer.
 
         Recognised by the `<x xmlns='muc#user'/>` every MUC service adds, or
         by coming from a room this session joined. Such a presence is about a
