@@ -4219,6 +4219,10 @@ probe, the tunnels' sam_open (calls, group calls, the warm path) and the
 apps' probe, which reports `foreign_bridge`. Not checked off Linux, on
 Android (every app is its own uid, and apps may not read the table), for a
 bridge on another machine, or when the table cannot be read -- as before.
+A router run under a dedicated account made as an ordinary user (useradd
+without -r) is refused too; the user who set it up can accept it by naming
+its uid in `OTRV4PLUS_TRUSTED_BRIDGE_UID`, which the refusal mentions and
+only their own environment can set.
 
 Tried for real here: a fake bridge run by a second, unprivileged account
 (uid 1501) on 127.0.0.1 is refused; one run by the user's own account is
