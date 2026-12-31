@@ -37,7 +37,7 @@ except ImportError:
 
 SCRIPT_NAME    = "otrv4plus"
 SCRIPT_AUTHOR  = "muc111"
-SCRIPT_VERSION = "1.2"
+SCRIPT_VERSION = "1.3"
 SCRIPT_LICENSE  = "GPL3"
 SCRIPT_DESC    = "OTRv4+ post-quantum encrypted messaging"
 
@@ -325,8 +325,10 @@ def modifier_privmsg_in_cb(data, modifier, server, string):
 
         sender, target, message = parsed
 
-        # Pass through: channels, CTCP, non-OTR
-        if target.startswith("#"):
+        # Pass through: channels, CTCP, non-OTR. A channel is any target
+        # starting # & + or ! (no nickname does): an OTR frame posted to one
+        # must not make every OTRv4+ user there answer the poster (J17).
+        if target[:1] in "#&+!":
             return string
         if is_ctcp(message):
             return string

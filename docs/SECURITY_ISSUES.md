@@ -4425,6 +4425,14 @@ target starting `#`, `&`, `+` or `!`, which no nickname does: RFC 2811,
 before, and ordinary channel text is shown as before.
 `tests/test_irc_otr_only_in_private.py` (6); the old code fails four.
 
+Follow-up (2026-12-31, round 24): the WeeChat plugin
+(`client/weechat_otrv4plus.py`, script version 1.3) skipped only targets
+starting `#`, so a frame posted to an `&`, `+` or `!` channel still drew an
+answer from every plugin user there, and (since J25) marked the poster as
+OTR. It now skips all four prefixes;
+`tests/test_weechat_no_plaintext_after_otr.py` covers each, and the old
+plugin fails three.
+
 ## I7 — The desktop let the image tools decide how to read the user's chosen picture
 
 **Status: RESOLVED (hardened 2026-12-31, maintenance round 15). The desktop

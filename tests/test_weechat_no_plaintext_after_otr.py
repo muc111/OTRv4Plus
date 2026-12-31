@@ -130,3 +130,13 @@ def test_the_peers_otr_frame_marks_the_conversation(plugin):
     plugin.modifier_privmsg_in_cb(None, "irc_in_PRIVMSG", "srv",
                                   ":bob!u@h PRIVMSG me :?OTRv4 AAAA")
     assert plugin._mode.is_otr("bob")
+
+
+@pytest.mark.parametrize("channel", ["#otr", "&local", "+modeless", "!ABCDEsafe"])
+def test_an_otr_frame_posted_to_any_channel_is_left_alone(plugin, channel):
+    """J17, in the plugin: a handshake posted to a channel would have made
+    every OTRv4+ user there answer the poster, and marked them OTR."""
+    line = ":bob!u@h PRIVMSG %s :?OTRv4 AAAA" % channel
+    assert plugin.modifier_privmsg_in_cb(None, "irc_in_PRIVMSG", "srv", line) == line
+    assert not plugin._mode.is_otr("bob")
+    assert plugin._frag_bufs == {}
