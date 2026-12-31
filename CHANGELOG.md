@@ -4,6 +4,33 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.270-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.269 (below), with four more fixes from the same audit. Client 10.34.20
+and desktop 0.18.23; Rust core 0.17.0 as before, and nothing on the wire
+changes. Still `-experimental` and `-untested`: rc.218's group call fixes
+are not yet tried on devices, and the last full device checklist was run
+on rc.194. Maintenance round 21.
+
+- Apps and terminal: an invitation to a secure group whose room address
+  holds a control or right-to-left character is refused. One could make
+  one room's address read as another's in the invitation
+  (docs/SECURITY_ISSUES.md J18).
+- Terminal XMPP client: a contact whose key is pinned is never written to
+  in the clear after a restart. A server that hid their OTRv4+ support
+  could make the first lines go out unencrypted; they now wait for the
+  session, and the waiting line says `/otr` starts it (J21). `/msg` and
+  `/trust-reset` stay the deliberate ways to plaintext.
+- Terminal XMPP client: a contact's presence shows only the four standard
+  states (J18).
+- Terminal IRC client: `--login` and `--register` say, before asking for
+  the password, that it goes to whoever holds the nick NickServ, and that
+  `--sasl` does not have that problem (J20).
+
+Device test note: on the phone, accepting an invitation to a secure group
+works as before. On a terminal: after restarting, a message to a contact
+you have had OTR with waits for the session and is sent encrypted.
+
 ## Android 0.7.0-experimental.rc.269-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.268 (below), with fixes to what others' text can do on a screen. Client
@@ -517,6 +544,12 @@ run on rc.194. Maintenance round 13.
 
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
+
+## Desktop 0.18.23 — 2026-12-31 — pre-release
+
+With Android rc.270 and client 10.34.20 (above): an invitation whose room
+address holds a control or right-to-left character is refused (J18). Still
+pre-release; the last full device checklist was run on rc.194.
 
 ## Desktop 0.18.22 — 2026-12-31 — pre-release
 
