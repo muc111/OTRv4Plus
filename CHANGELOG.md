@@ -249,6 +249,24 @@ run on rc.194. Maintenance round 13.
 Device test note: adding a contact from both sides, and refusing a request,
 as before. Otherwise as rc.244 and rc.243 say.
 
+## Desktop 0.18.13 — 2026-12-31 — pre-release
+
+Desktop only; Android stays rc.256, client 10.34.11 and Rust core 0.17.0,
+and nothing on the wire changes. Still pre-release; the last full device
+checklist was run on rc.194.
+
+- **What you copy is kept out of the clipboard history** (docs/SECURITY_ISSUES.md
+  I9). Copying a message, or selected text, used to leave it in your
+  desktop's clipboard history, which KDE Plasma keeps in a file. Every copy
+  is now marked the way password managers mark passwords, and KDE's
+  clipboard history (and CopyQ, and others that honour the mark) keeps no
+  copy. Pasting works as before. Android has marked copies sensitive
+  already.
+
+Device test note: on the desktop under KDE Plasma, copy a message and
+paste it somewhere: it pastes, and the clipboard history in the system
+tray does not list it.
+
 ## Desktop 0.18.12 — 2026-12-31 — pre-release
 
 Desktop only; Android stays rc.256, client 10.34.11 and Rust core 0.17.0,
