@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.248-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.247 (below) with the same check for the tool that builds the terminal
+app's core; the Android app itself behaves exactly as in rc.247. Client
+10.34.8; desktop 0.18.6 and Rust core 0.17.0 as before, and nothing on the
+wire changes. Still `-experimental` and `-untested`: rc.218's group call
+fixes are not yet tried on devices, and the last full device checklist was
+run on rc.194. Maintenance round 13.
+
+- **The tool that builds the terminal app's encryption core is now checked
+  before it is used** (docs/SECURITY_ISSUES.md M5). build.sh fetched it by
+  version only; it now has a fingerprint the download must match, like the
+  packages in rc.247.
+- When a package is missing, the terminal app's advice now points to the
+  same checked list (or build.sh), not to a plain `pip install` of whatever
+  version is newest.
+
+Device test note: nothing new on Android; as rc.247 says.
+
 ## Android 0.7.0-experimental.rc.247-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.246 (below) with one more hardening, to how the terminal app is
