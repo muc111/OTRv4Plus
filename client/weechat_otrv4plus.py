@@ -28,7 +28,6 @@
 
 import os
 import sys
-import hashlib
 import concurrent.futures
 from collections import deque
 
@@ -41,7 +40,7 @@ except ImportError:
 
 SCRIPT_NAME    = "otrv4plus"
 SCRIPT_AUTHOR  = "muc111"
-SCRIPT_VERSION = "1.4"
+SCRIPT_VERSION = "1.5"
 SCRIPT_LICENSE  = "GPL3"
 SCRIPT_DESC    = "OTRv4+ post-quantum encrypted messaging"
 
@@ -85,6 +84,12 @@ _alive      = False  # set True after init, False on shutdown
 def otr_print(buf, msg):
     """Print to a WeeChat buffer with OTR prefix."""
     weechat.prnt(buf, f"otr4+\t{msg}")
+
+
+def _grouped(fp):
+    """A fingerprint in groups of eight, as the other clients show it."""
+    flat = "".join(str(fp).split()).upper()
+    return " ".join(flat[i:i + 8] for i in range(0, len(flat), 8))
 
 
 def otr_print_main(msg):
@@ -618,18 +623,19 @@ def cmd_otr_cb(data, buf, args):
 
     # ── /otr fingerprint ─────────────────────────────────────
     elif subcmd == "fingerprint":
+        # J36: the engine's fingerprints -- OTRv4's SHA3-512 of the Ed448
+        # key, what every other OTRv4+ client shows -- never a hash of our
+        # own (this showed SHA-256 cut to 160 bits, which no peer's client
+        # could ever match when the two compared them).
         try:
-            pub = _manager.client_profile.identity_pub_bytes
-            if pub:
-                fp = hashlib.sha256(pub).hexdigest()[:40].upper()
-                fp_fmt = " ".join(fp[i:i+8] for i in range(0, 40, 8))
-                otr_print(buf, f"Your fingerprint: {fp_fmt}")
+            mine = _manager.get_fingerprint()
+            if mine:
+                otr_print(buf, f"Your fingerprint: {_grouped(mine)}")
 
-            for peer, sess in _manager.sessions.items():
-                remote = getattr(sess, '_remote_long_term_pub_bytes', None)
-                if remote:
-                    fp = hashlib.sha256(remote).hexdigest()[:40].upper()
-                    fp_fmt = " ".join(fp[i:i+8] for i in range(0, 40, 8))
+            for peer in list(_manager.sessions):
+                fp = _manager.get_peer_fingerprint(peer)
+                if fp:
+                    fp_fmt = _grouped(fp)
                     sec = _manager.get_security_level(peer)
                     icon = UIConstants.SECURITY_ICONS.get(sec, "")
                     otr_print(buf, f"  {icon} {peer}: {fp_fmt}")
@@ -645,12 +651,11 @@ def cmd_otr_cb(data, buf, args):
             otr_print(buf, f"No OTR session with {nick}")
             return weechat.WEECHAT_RC_OK
         try:
-            sess = _manager.get_session(nick)
-            remote = getattr(sess, '_remote_long_term_pub_bytes', None)
-            if remote:
-                fp = hashlib.sha256(remote).hexdigest()[:40]
-                _manager.trust_db.add_trust(nick, fp)
-                otr_print(buf, f"🟢 {nick} fingerprint trusted")
+            # J36: the engine's fingerprint, through the engine's own check;
+            # and shown, so the user sees what they trusted.
+            fp = _manager.get_peer_fingerprint(nick)
+            if fp and _manager.trust_fingerprint(nick, fp):
+                otr_print(buf, f"🟢 {nick} fingerprint trusted: {_grouped(fp)}")
             else:
                 otr_print(buf, f"No fingerprint available for {nick}")
         except Exception as e:

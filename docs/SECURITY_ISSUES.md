@@ -4075,6 +4075,27 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J36 — The WeeChat plugin showed fingerprints no other client could match
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26; the
+WeeChat plugin `client/weechat_otrv4plus.py`, script version 1.5. Not in
+the APK.)**
+
+`/otr fingerprint` hashed the keys itself, with SHA-256 cut to 160 bits.
+The engine, the IRC and XMPP clients and the apps all show the OTRv4
+fingerprint, SHA3-512 of the Ed448 key. So a WeeChat user reading their
+fingerprint to a contact -- the out-of-band check fingerprints exist for --
+could never match what the contact's client showed for them, and the
+other way round: verification could only fail, or be skipped. `/otr
+trust` stored the same non-standard value, which the engine's own check
+(`is_peer_trusted`, SHA3-512) never matched either.
+
+Both now use the engine: `get_fingerprint` and `get_peer_fingerprint`
+for what is shown (in groups of eight, as elsewhere), and
+`trust_fingerprint` -- which checks the fingerprint against the session's
+-- for `/otr trust`, whose confirmation shows the fingerprint trusted.
+`tests/test_weechat_no_plaintext_after_otr.py`; the old plugin fails two.
+
 ## J35 — In the IRC client, a plaintext line wore its conversation's security icon
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26;

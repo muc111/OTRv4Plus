@@ -198,3 +198,33 @@ def test_our_own_encrypted_line_carries_the_lock_by_the_nick(plugin):
     plugin._weechat.printed.clear()
     _out(plugin, "PRIVMSG bob :hello")
     assert plugin._weechat.printed == ["\U0001F512 me\thello"]
+
+
+SHA3_FP = "AB" * 64                      # what the engine says: SHA3-512, 128 hex
+
+
+def test_fingerprints_are_the_engines_not_a_hash_of_its_own(plugin):
+    """J36: /otr fingerprint showed SHA-256 cut to 160 bits, which no other
+    OTRv4+ client shows -- two people comparing could never match."""
+    m = plugin._manager
+    m.get_fingerprint = lambda: " ".join(["CD" * 4] * 16)
+    m.get_peer_fingerprint = lambda peer: SHA3_FP
+    m.sessions = {"bob": object()}
+    m.level["bob"] = plugin.UIConstants.SecurityLevel.ENCRYPTED
+    plugin._weechat.printed.clear()
+    plugin.cmd_otr_cb(None, "buf", "fingerprint")
+    shown = "\n".join(plugin._weechat.printed)
+    assert " ".join(["CDCDCDCD"] * 16) in shown
+    assert " ".join(["ABABABAB"] * 16) in shown
+
+
+def test_trust_goes_through_the_engines_check_and_shows_what_was_trusted(plugin):
+    m = plugin._manager
+    trusted = []
+    m.get_peer_fingerprint = lambda peer: SHA3_FP
+    m.trust_fingerprint = lambda peer, fp: trusted.append((peer, fp)) or True
+    m.level["bob"] = plugin.UIConstants.SecurityLevel.ENCRYPTED
+    plugin._weechat.printed.clear()
+    plugin.cmd_otr_cb(None, "buf", "trust bob")
+    assert trusted == [("bob", SHA3_FP)]
+    assert any("ABABABAB" in p for p in plugin._weechat.printed)
