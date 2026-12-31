@@ -268,6 +268,58 @@ def test_many_complete_stanzas_are_never_counted_together(monkeypatch):
         _close(client, loop)
 
 
+
+def test_a_stanza_of_too_many_elements_is_cut_off(monkeypatch):
+    """J13's residual: every raw `<` opens markup, so counting them bounds
+    the tree one stanza can build, whatever its bytes. 16 MiB of empty
+    elements grew the process by about 663 MiB."""
+    monkeypatch.setattr(xmlguard, "MAX_OPEN_STANZA_MARKUP", 10_000)
+    client, loop = _client()
+    try:
+        client.data_received(HEADER + b"<message>")
+        blob = b"<a/>" * 12_000
+        for at in range(0, len(blob), 4096):
+            client.data_received(blob[at:at + 4096])
+        _spin(loop)
+        assert client.aborted == [True]
+        assert client.refusals == ["stanza_too_wide"]
+    finally:
+        _close(client, loop)
+
+
+def test_a_big_payload_has_almost_no_markup():
+    """The real limits: a secure group's largest message, about 1.4 MB of
+    base64 in one stanza, is far inside both caps."""
+    client, loop = _client()
+    try:
+        client.data_received(HEADER)
+        stanza = (b"<message to='a@example.test'><body>" + b"QUJD" * (1400 * 1024 // 4)
+                  + b"</body></message>")
+        assert stanza.count(b"<") < 10
+        for at in range(0, len(stanza), 65536):
+            client.data_received(stanza[at:at + 65536])
+        _spin(loop)
+        assert client.aborted == [] and client.refusals == []
+    finally:
+        _close(client, loop)
+
+
+def test_many_complete_stanzas_markup_is_never_counted_together(monkeypatch):
+    monkeypatch.setattr(xmlguard, "MAX_OPEN_STANZA_MARKUP", 1_000)
+    client, loop = _client()
+    try:
+        client.data_received(HEADER)
+        stanza = b"<message>" + b"<a/>" * 50 + b"</message>"   # 52 markup
+        blob = stanza * 400                                   # ~21,000, far over
+        for at in range(0, len(blob), 700):
+            client.data_received(blob[at:at + 700])
+        _spin(loop)
+        assert client.aborted == []
+        assert client.refusals == []
+    finally:
+        _close(client, loop)
+
+
 def test_both_clients_are_built_on_the_guard():
     here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with open(os.path.join(here, "android_bridge", "transport.py")) as fh:

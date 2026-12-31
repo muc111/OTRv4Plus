@@ -3837,20 +3837,26 @@ limit is handled; a real carbon is far inside the limit; the trace holds
 no address or content; the terminal client takes the same `_spawn_event`.
 Turning the check off fails three of them, an off-by-one two.
 
-### Residual: a wide stanza from the server itself
+### Follow-up: a wide stanza (resolved 2026-12-31)
 
-The depth check runs on a complete stanza, and the guard lets one grow to
-16 MiB (`MAX_OPEN_STANZA_BYTES`) before refusing the stream. A 15.3 MiB
-stanza of four million empty elements, measured here, grew the process by
-about 663 MiB while it was parsed -- enough for Android to kill the app.
-Only the user's own server can send that much: a stranger's stanza passes
-the servers' relay limits first (Prosody's defaults: 256 KiB from a
-client, 512 KiB from another server; about 20 MiB of tree at most), and
-the project's Prosody configuration sets no higher limit. The cap stays
-where it is because a secure group's largest message (1 MiB of MLS, about
-1.4 MB in its stanza) must fit with room to spare, and a server that
-wants the app off can already refuse it service. Lower it if a real
-client of the apps ever needs less.
+The depth check runs on a complete stanza, and the guard let one grow to
+16 MiB (`MAX_OPEN_STANZA_BYTES`) before refusing the stream: a 15.3 MiB
+stanza of four million empty elements grew the process by about 663 MiB
+while it was parsed -- enough for Android to kill the app. Only the
+user's own server could send that much (servers' relay limits hold a
+stranger to about 512 KiB). Lowering the byte cap would have squeezed a
+secure group's largest message (about 1.4 MB of base64 in its stanza).
+Markup is what builds a tree, and every raw `<` opens markup (a `<` in
+text is written `&lt;`), so the guard now also counts `<` in the stanza
+still open and refuses the stream past `MAX_OPEN_STANZA_MARKUP` = 200,000
+-- refused, not dropped, because a stanza still open cannot be dropped
+alone. Base64 has none: a 1,000-contact roster holds 4,000, the 1.4 MB
+group welcome six, a public room directory one per room. Measured through
+the real guard: 16 MiB of empty elements is refused (`stanza_too_wide`,
+with a line in the server report) after about 19 MiB of growth.
+`tests/test_stream_guard.py`: too many elements cut off, a 1.4 MB payload
+not, many complete stanzas never counted together; leaving out the count
+or its reset at each complete stanza fails one each.
 
 ## J14 — A group member's deeply nested JSON killed the app
 

@@ -209,7 +209,7 @@ def test_every_reason_the_guards_can_give_is_explained():
     more. Every reason a case above produces, and every reason xmlguard
     sets, has its sentence."""
     produced = {case[2] for case in CASES} | {"declaration", "nul_byte",
-                                              "stanza_too_large"}
+                                              "stanza_too_large", "stanza_too_wide"}
     assert produced == set(proof.REASONS)
     for reason, (check, meaning) in proof.REASONS.items():
         assert check in ("sasl", "xml") and len(meaning) > 40, reason

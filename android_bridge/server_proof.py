@@ -176,6 +176,9 @@ REASONS: Dict[str, tuple] = {
         "(UTF-16 and UTF-32 do).")),
     "stanza_too_large": ("xml", (
         "One stanza grew past the size limit without ending.")),
+    "stanza_too_wide": ("xml", (
+        "One stanza held more elements than any real one does (J13): a "
+        "tree that size would take hundreds of megabytes to build.")),
 }
 
 #: What the server's operator can do, for the one refusal a server's own

@@ -53,6 +53,18 @@ _log = logging.getLogger(__name__)
 # this, the far end is feeding the parser memory.
 MAX_OPEN_STANZA_BYTES = 16 * 1024 * 1024
 
+# And its markup: every raw `<` opens a tag, a comment, CDATA or an
+# instruction (a `<` in text must be written `&lt;`), so this bounds how
+# many elements one stanza's tree can hold, whatever its bytes (J13,
+# residual): 16 MiB of empty elements grew the process by about 663 MiB
+# while it was parsed, and only the depth was checked, after the stanza
+# was whole. A big real stanza is big in base64, which has no `<`: a
+# 1,000-contact roster has 4,000 of them, a 1.4 MB group welcome six, a
+# public room directory one per room. Servers' relay limits keep a
+# stranger far below this; past it the stream is refused, like an endless
+# stanza, since a stanza still open cannot be dropped alone.
+MAX_OPEN_STANZA_MARKUP = 200_000
+
 # How deep one stanza's elements may nest; the stanza itself is level 1
 # (J13, docs/SECURITY_ISSUES.md). Real stanzas are a few levels deep -- a
 # forwarded carbon or archive result about eight. slixmpp's reply(), behind
@@ -211,6 +223,7 @@ class GuardedStream:
         # same reason on a reused client was dropped without closing.)
         self._stream_refused = None
         self._open_stanza_bytes = 0
+        self._open_stanza_markup = 0
         now = time.monotonic()
         self._stream_number = getattr(self, "_stream_number", 0) + 1
         if self._stream_number == 1:
@@ -250,11 +263,17 @@ class GuardedStream:
                 guard.reason = "stanza_too_large"
                 self._refuse_stream(guard.reason)
                 return None
+            self._open_stanza_markup = getattr(self, "_open_stanza_markup", 0) + data.count(b"<")
+            if self._open_stanza_markup > MAX_OPEN_STANZA_MARKUP:
+                guard.reason = "stanza_too_wide"
+                self._refuse_stream(guard.reason)
+                return None
         self._stream_bytes = getattr(self, "_stream_bytes", 0) + len(data)
         return super().data_received(data)
 
     def _spawn_event(self, xml):
         self._open_stanza_bytes = 0
+        self._open_stanza_markup = 0
         self._stream_stanzas = getattr(self, "_stream_stanzas", 0) + 1
         if nests_deeper_than(xml, MAX_STANZA_DEPTH):
             # J13: dropped, unanswered and unhandled -- not the stream. A
@@ -291,6 +310,9 @@ class GuardedStream:
             if reason == "stanza_too_large":
                 facts["open_stanza_bytes"] = getattr(
                     self, "_open_stanza_bytes", None)
+            if reason == "stanza_too_wide":
+                facts["open_stanza_markup"] = getattr(
+                    self, "_open_stanza_markup", None)
             record = server_proof.note("xml", reason, **facts)
             line = server_proof.summary_line(record) or reason
         except Exception:
