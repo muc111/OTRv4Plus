@@ -401,7 +401,7 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
                                 "--title",
                                 "🔑 OTR request",
                                 "--content",
-                                f"{s } is requesting an encrypted session",
+                                "Someone is requesting an encrypted session",
                                 "--priority",
                                 "high",
                                 "--id",
@@ -1844,15 +1844,19 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                 pass
         is_encrypted = not is_channel and sec_level != UIConstants.SecurityLevel.PLAINTEXT
         sec_icon = UIConstants.SECURITY_ICONS.get(sec_level, "🔴")
+        # J30: never who or what. A notification is on the lock screen, in
+        # the shade and in Android's notification history, so it names no
+        # nick and no channel -- as the XMPP client and the apps do
+        # (otrv4plus_alerts). Its --id (never shown) keeps one per tab.
         if is_channel:
-            _notif_title = panel
-            _notif_body = "New message in " + panel
+            _notif_title = "New message"
+            _notif_body = "New message in a channel"
         elif is_encrypted:
-            _notif_title = sec_icon + " " + panel
-            _notif_body = "New encrypted message from " + panel
+            _notif_title = sec_icon + " New message"
+            _notif_body = "New encrypted message"
         else:
-            _notif_title = "🔴 " + panel
-            _notif_body = "New plaintext message from " + panel
+            _notif_title = "🔴 New message"
+            _notif_body = "New plaintext message"
         args = [
             "--title",
             _notif_title,
@@ -1876,7 +1880,7 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                     "--title",
                     "🔒 OTR session started",
                     "--content",
-                    "Encrypted session with " + peer + " established",
+                    "An encrypted session started",
                     "--priority",
                     "high",
                     "--id",
@@ -1891,7 +1895,7 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                     "--title",
                     "🔓 OTR session ended",
                     "--content",
-                    "Session with " + peer + " closed",
+                    "An encrypted session ended",
                     "--priority",
                     "default",
                     "--id",
@@ -1977,7 +1981,7 @@ class EnhancedOTRv4IRCClient(OTRv4IRCClient):
                 "--title",
                 "\U0001f535 OTR identity verified",
                 "--content",
-                peer + " - SMP shared secret confirmed",
+                "SMP shared secret confirmed",
                 "--priority",
                 "high",
                 "--id",

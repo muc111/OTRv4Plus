@@ -4075,6 +4075,26 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J30 — The IRC client's Termux notifications named who was writing
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25; the
+terminal IRC client, with the next client version).**
+
+A notification is on the lock screen, in the notification shade and in
+Android's notification history. The XMPP client and the apps post
+content-free ones -- "New message", never who or what
+(`otrv4plus_alerts`). The IRC client named the nick or the channel in
+every one: "New encrypted message from alice", "alice is requesting an
+encrypted session", "Encrypted session with alice established", "alice -
+SMP shared secret confirmed", and a channel's name for channel messages --
+who the user talks to, readable by anyone who picks the phone up.
+
+None of them names anyone now ("New encrypted message", "Someone is
+requesting an encrypted session", "An encrypted session started", "SMP
+shared secret confirmed"); only the `--id`, which is never shown, still
+keeps one notification per tab. `tests/test_irc_notifications_name_nobody.py`
+(6); the old client fails all six.
+
 ## J29 — The WeeChat plugin printed a peer's decrypted text as it came
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 24; the
