@@ -345,6 +345,17 @@ class TestTheTermsAreTheTrade:
         assert "\x1b" not in got and "\x07" not in got
         assert "\r" not in got and "\n" not in got
 
+    def test_bidirectional_and_c1_controls_in_terms_are_stripped(self, pair):
+        """J23: an override would make the terms on screen read differently
+        from the terms that are hashed and agreed (Trojan Source). Both sides
+        clean before hashing, so the trade still agrees."""
+        a, b = pair
+        a.mgr.start("bob", "I pay 1\u202e0 XMR\u202c for it\x9b2J")
+        b.deliver(a)
+        got = b.mgr.trades["alice"].terms
+        assert got == "I pay 10 XMR for it2J"
+        assert b.mgr.trades["alice"].terms_digest == a.mgr.trades["bob"].terms_digest
+
 
 class TestBlobsAreOpaque:
 

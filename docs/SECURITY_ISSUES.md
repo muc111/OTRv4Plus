@@ -4111,6 +4111,16 @@ account, trying it on.
 (5 tests, 8 cases) and the updated `TestTheThreeWaysToPay`; the old module
 fails eight.
 
+The trade courier (`client/otrv4plus_trade.py`) had the same cleaning gap
+in `_clean_text`, where it matters more: a trade's terms are the trade, and
+a bidirectional override could make the terms on screen read differently
+from the terms that are hashed and agreed ("Trojan Source"). It drops what
+is not printable too; both sides clean before hashing, so a trade still
+agrees, and terms from an older client that carry such a character no
+longer match and are refused. `tests/test_trade_courier.py`
+`test_bidirectional_and_c1_controls_in_terms_are_stripped`; the old module
+fails it.
+
 ## J22 — The IRC client sent in the clear after an encrypted session ended, and /me always
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 22;

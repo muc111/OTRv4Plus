@@ -195,7 +195,10 @@ def _clean_text(text: str, limit: int) -> str:
     for ch in text:
         if ch in "\r\n\t":
             out.append(" ")
-        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F or not ch.isprintable():
+            # And (J23) the C1 controls and format characters: a
+            # bidirectional override would make the terms on screen read
+            # differently from the terms that are hashed and agreed.
             continue
         else:
             out.append(ch)
