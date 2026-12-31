@@ -2125,7 +2125,8 @@ server could reach the user's, learned when the user was online until the
 user declined. No message was readable because of it: a subscription grants
 presence, not content, and nothing is trusted until a DAKE and SMP have run.
 The XMPP terminal client already refused requests (`auto_authorize = False`,
-`client/otrv4plus_xmpp.py`).
+`client/otrv4plus_xmpp.py`). (J11 later found that refusal itself told the
+requester the user was online; the client now leaves requests to the user.)
 
 ### The fix
 
@@ -2831,7 +2832,8 @@ receipts only to contacts with a presence subscription from us
 
 The terminal client never approves a presence subscription by itself
 (`auto_authorize` and `auto_subscribe` are False), so a stranger cannot see
-when the user is online. But it registered XEP-0184 with `{"auto": True}`, a
+when the user is online. (So it was thought: J11 found that False makes
+slixmpp refuse at once, from the full address, which told them just that.) But it registered XEP-0184 with `{"auto": True}`, a
 key the plugin does not have: slixmpp's `auto_ack` stayed on, and it answers a
 receipt request from ANYONE. A stranger who sent a body-less message asking
 for a receipt got an answer from the full JID whenever the client was

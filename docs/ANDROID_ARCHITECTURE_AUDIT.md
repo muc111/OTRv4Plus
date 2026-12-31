@@ -368,7 +368,8 @@ XEPs registered: 0030 (disco), 0085 (chat states — gives spec §12 typing indi
 management, degrades gracefully), 0199 (ping).
 
 **Security properties already implemented and worth keeping:** subscription requests are never
-auto-approved (`auto_authorize=False`, `auto_subscribe=False`, queued for explicit accept/deny);
+auto-approved (`auto_authorize=None` since J11 -- `False` refused at once, from the full JID -- and
+`auto_subscribe=False`, queued for explicit accept/deny);
 per-peer inbound rate limiting (20 msgs / 5 s); bounded fragment reassembly with per-peer caps;
 SMP secret length validation (8–512 chars); session-local block list; I2P-aware reconnect with
 exponential backoff.

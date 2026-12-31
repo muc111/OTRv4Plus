@@ -917,7 +917,7 @@ server-operator task, with propagation delay, and out of scope for the client.
 
 The XMPP harness received a full production hardening pass. Every change is in `otrv4plus_xmpp.py`; the Rust core is unchanged.
 
-**Subscription approval gate.** `auto_authorize` and `auto_subscribe` are both `False`. All incoming subscription requests are queued in `_pending_subscriptions` and require an explicit `/accept <jid>` or `/deny <jid>` before presence is shared. Previously the client auto-approved all subscription requests, which would allow a hostile JID to silently add itself as a contact.
+**Subscription approval gate.** `auto_authorize` is `None` and `auto_subscribe` `False`: slixmpp answers no request by itself (`False` would refuse at once, with a directed unavailable presence from the full JID, which told any requester that the user was online -- J11). All incoming subscription requests are queued in `_pending_subscriptions` and require an explicit `/accept <jid>` or `/deny <jid>` before presence is shared. Previously the client auto-approved all subscription requests, which would allow a hostile JID to silently add itself as a contact.
 
 **Per-peer rate limiting.** Inbound messages are capped at 20 per peer per 5-second window. Messages exceeding the limit are dropped with a `[rate-limit]` notice. Implemented via a per-peer `collections.deque` of monotonic timestamps; no state persists across reconnects.
 
