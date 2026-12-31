@@ -546,6 +546,18 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
         if panel and panel.panel_type == "private":
             self.send_raw(f"@+typing=active TAGMSG {name}")
 
+    def _warn_plaintext_in_session(self, panel: str) -> None:
+        """J35: a plaintext line in a conversation that has an encrypted
+        session did not come through it -- the server, or anyone who can
+        speak for that nick to it, could have written it."""
+        if panel.startswith("#") or not self.session_manager.has_session(panel):
+            return
+        if self.session_manager.get_security_level(panel) == UIConstants.SecurityLevel.PLAINTEXT:
+            return
+        self.add_message(panel, colorize(
+            "⚠ The line above came UNENCRYPTED, outside your OTR session: the "
+            "server could have written it.", "red"), plaintext=True)
+
     def _display_plaintext(self, sender: str, target: str, message: str):
         """Show a plaintext PRIVMSG in the right panel.
 
@@ -562,15 +574,19 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
         if message.startswith("\x01ACTION ") and message.endswith("\x01"):
             panel = target if target.startswith("#") else sender
             self.add_message(
-                panel, colorize(f"* {sender } {_sanitise (message [8 :-1 ],490 )}", "cyan")
+                panel, colorize(f"* {sender } {_sanitise (message [8 :-1 ],490 )}", "cyan"),
+                plaintext=True,
             )
+            self._warn_plaintext_in_session(panel)
             return
         panel = target if target.startswith("#") else sender
         _safe_msg = _sanitise(message, 512)
         self.add_message(
             panel,
             colorize_username(sender) + colorize(":", "dim") + f" {colorize (_safe_msg ,'white')}",
+            plaintext=True,
         )
+        self._warn_plaintext_in_session(panel)
 
         if not target.startswith("#"):
             _active = self.panel_manager.active_panel
@@ -723,6 +739,7 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
         message: str,
         security_level: Optional[UIConstants.SecurityLevel] = None,
         is_initiator: Optional[bool] = None,
+        plaintext: bool = False,
     ):
         """
         Route a message to the correct panel and emit to stdout.
@@ -734,6 +751,14 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
           peer_nick → private/secure tab (encrypted messages after DAKE)
         """
         if target in self.ignored_users:
+            return
+        if plaintext and not target.startswith("#"):
+            # J35: a line that came unencrypted carries 🔴 whatever the
+            # conversation's session is -- and leaves that session's state
+            # alone. It used to take the session's icon, so a plaintext line
+            # the server wrote "from" a verified contact showed 🔵.
+            self._emit(target, UIConstants.SECURITY_ICONS[UIConstants.SecurityLevel.PLAINTEXT]
+                       + message)
             return
         if security_level is None:
             if not target.startswith("#"):

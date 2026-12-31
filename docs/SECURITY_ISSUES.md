@@ -4075,6 +4075,27 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J35 — In the IRC client, a plaintext line wore its conversation's security icon
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26;
+client 10.34.26, rc.276). The terminal IRC client.**
+
+Every private line the IRC client prints starts with its conversation's
+icon (🔴 plaintext, 🟡 encrypted, 🟢 fingerprint trusted, 🔵 SMP verified),
+read from the session when the line is shown -- for a plaintext PRIVMSG as
+for a decrypted one. So a plaintext line "from" a verified contact showed
+🔵. Who a PRIVMSG is from is the server's to say: the IRC server, any server
+linked to it, or anyone on a link without TLS could put a plaintext line
+into a verified conversation and have it look encrypted and verified. (The
+XMPP engine drops plaintext while a session is encrypted; the IRC client
+never passes plaintext through the engine.)
+
+A plaintext private line now carries 🔴 whatever the session is, leaves the
+conversation's state alone, and in a conversation with an encrypted session
+is followed by a line saying it came outside it and the server could have
+written it. `tests/test_irc_plaintext_never_wears_the_session_icon.py`; the
+old client fails five of its six.
+
 ## J34 — A message that came unencrypted could be labelled encrypted
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 26;
