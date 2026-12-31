@@ -48,6 +48,9 @@ on:
       # The APK inspection and the publish script, whose notes are the
       # release page. Editing either without a build left the page stale.
       - ".github/scripts/**"
+      # What fetches and checks the APK's third-party Python (M7): a change
+      # to how that is done must be built and inspected like the rest.
+      - "tools/fetch-apk-python.sh"
       # THE SHARED ENGINE THE APK ACTUALLY PACKAGES.
       #
       # Android depends on these and this workflow did not watch them, so a

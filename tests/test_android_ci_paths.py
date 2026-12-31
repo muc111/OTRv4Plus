@@ -137,6 +137,11 @@ class TestTheTwoListsAgree:
             folder = os.path.join(ROOT, exclusion[1:-len("/**")])
             assert os.path.isdir(folder), "%s names no folder" % exclusion
 
+    def test_the_apk_python_fetcher_is_watched(self, watched):
+        """tools/fetch-apk-python.sh fetches and checks every third-party
+        file of the APK's Python (M7); a change to it must run the build."""
+        assert "tools/fetch-apk-python.sh" in watched
+
     def test_the_release_scripts_are_watched(self, watched):
         """The publish script writes the release page and inspect_apk gates
         what ships. A notes correction that runs no build never reaches the

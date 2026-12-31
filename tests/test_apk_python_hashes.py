@@ -76,8 +76,37 @@ class TestNothingElseCanBeInstalled:
 
     def test_the_fetch_requires_hashes(self):
         src = pathlib.Path(FETCH).read_text()
-        assert "--require-hashes" in src and "-r android/app/python-lock.txt" in src
-        assert "-d android/app/wheels" in src
+        assert "--require-hashes" in src and "LOCK=android/app/python-lock.txt" in src
+        assert '-r "$LOCK" -d android/app/wheels' in src
+
+    def test_the_fetch_runs_no_build_tool_from_the_index(self):
+        """M7: reading slixmpp's sdist makes pip build an environment of its
+        own from the index -- the newest setuptools, setuptools-rust and
+        setuptools-scm, unhashed -- and run them. The fetch installs the
+        locked tools by hash into a throwaway virtualenv first and downloads
+        in it without build isolation."""
+        src = pathlib.Path(FETCH).read_text()
+        assert '"$PY" -m venv "$tmp/venv"' in src
+        install = src.index('"$tmp/venv/bin/python" -m pip install')
+        download = src.index('"$tmp/venv/bin/python" -m pip download')
+        assert install < download
+        assert re.search(r'--require-hashes --no-deps --only-binary :all: -r "\$tmp/tools\.txt"',
+                         src[install:download])
+        assert "--no-build-isolation" in src[download:src.index("\n\n", download)]
+        assert src.count("pip download") == 1
+
+    def test_the_fetchs_tool_list_is_the_lock_without_slixmpp(self):
+        """The awk line the fetch uses, run on the real lock: every package
+        and its hashes but slixmpp's, which is the sdist itself."""
+        src = pathlib.Path(FETCH).read_text()
+        awk = re.search(r"^awk '([^']+)' \"\$LOCK\" > \"\$tmp/tools\.txt\"$", src, re.M).group(1)
+        out = subprocess.run(["awk", awk, LOCK], capture_output=True, text=True,
+                             check=True).stdout
+        tools = [_norm(n) for n in re.findall(r"^([A-Za-z0-9_.-]+)==", out, re.M)]
+        assert sorted(tools) == sorted(n for n in _lock() if n != "slixmpp")
+        for name, (_v, hashes) in _lock().items():
+            for h in hashes:
+                assert (h in out) == (name != "slixmpp"), name
 
     def test_every_ci_job_that_builds_fetches_first(self):
         """Each job that downloads the Rust core and runs Gradle fetches the

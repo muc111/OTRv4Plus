@@ -3666,3 +3666,57 @@ build tools pip fetches to build an sdist (opuslib on Ubuntu; cffi,
 pycares, opuslib and maturin on Termux) are still not hash-checked, the
 residual M4 and M5 record.
 
+## M7 — Reading an sdist ran the newest build tools from PyPI, unhashed
+
+**Status: OPEN, step 1 of 3 fixed (2026-12-31, maintenance round 13).
+Build paths only: nothing the app does at run time changes.**
+
+### What was wrong
+
+To read an sdist's metadata -- even for `pip download --no-deps` -- pip
+creates a build environment of its own, fills it from the index with
+whatever the sdist's `build-system.requires` resolves to *at that moment*
+(no pins, no hashes), and runs it. `--require-hashes` checks the
+requirements it is given, not these. Seen directly: downloading slixmpp
+1.17.0's sdist installed setuptools 84.2.1, setuptools-rust 1.14.0 (the
+lock pins 1.13.0), setuptools-scm 10.3.4, vcs-versioning, packaging and
+semantic_version from the index, and ran them. A malicious release of any
+of them would have run with access to everything that job or machine
+holds. It happens in three places:
+
+1. **The APK's Python** (`tools/fetch-apk-python.sh`, run by every
+   android.yml job that builds): slixmpp's sdist, in the job whose
+   downloads become the APK's Python. The lock already pinned slixmpp's
+   build tools by hash, but only for the offline wheel build that follows.
+2. **The Qubes fetch qube** (`qubes/packaging/fetch-sources.sh`): opuslib's
+   sdist, before the `sha256sum` check and after the source was cloned.
+3. **Users' machines** (`Rust/build.sh`, the Termux set-up): every sdist the
+   locks install -- opuslib on Linux; cffi, pycares, slixmpp, opuslib and
+   maturin on Termux, where no wheel fits.
+
+### The fix, step 1: the APK fetcher
+
+The fetcher installs the build tools the lock pins -- every package but
+slixmpp -- by hash and as wheels only into a throwaway virtualenv, and
+downloads in it with `--no-build-isolation`: slixmpp's metadata is read
+with the locked tools, and nothing comes from the index unchecked. The
+offline wheel build after it was already locked. The output is the same
+eleven files; the fetcher ran here end to end. android.yml did not watch
+the fetcher at all -- a change to it ran no Android build -- and now does.
+
+### Regression gate
+
+`tests/test_apk_python_hashes.py`: the locked tools are installed by hash
+into the virtualenv before the only `pip download`, which runs in it
+without build isolation; the fetcher's own awk line, run on the real lock,
+yields every package and hash but slixmpp's. `tests/test_android_ci_paths.py`
+requires the watch. Four mutations of the fetcher and the dropped watch
+each fail them.
+
+### Next
+
+Step 2, the Qubes fetcher: opuslib's sdist by its pinned URL and SHA-256,
+so no code from it runs where the source is fetched. Step 3, the terminal
+installs: a hashed lock of the build tools, installed first, and every
+install with `--no-build-isolation`.
+

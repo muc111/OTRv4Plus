@@ -11,12 +11,26 @@ set -eu
 PY="${PYTHON:-python3}"
 cd "$(dirname "$0")/.."
 mkdir -p android/app/wheels
+LOCK=android/app/python-lock.txt
+# M7 (docs/SECURITY_ISSUES.md): to read an sdist's metadata pip builds an
+# environment of its own and fills it from the index -- the newest
+# setuptools, setuptools-rust and setuptools-scm, unpinned and unhashed --
+# and runs them, here, where the APK's Python is fetched. So the build tools
+# the lock pins (every package but slixmpp) go first, by hash, into a
+# throwaway virtualenv, and the download runs in it with
+# --no-build-isolation: nothing is installed from the index unchecked.
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+awk '/^[A-Za-z]/ { keep = ($1 !~ /^slixmpp==/) } keep' "$LOCK" > "$tmp/tools.txt"
+"$PY" -m venv "$tmp/venv"
+"$tmp/venv/bin/python" -m pip install --disable-pip-version-check --quiet \
+    --require-hashes --no-deps --only-binary :all: -r "$tmp/tools.txt"
 # --no-binary slixmpp: the sdist, which the step below turns into the
 # pure-Python wheel the APK installs (its Rust part is optional and is not
 # built for Android); the runner's own wheel is not it.
-"$PY" -m pip download --disable-pip-version-check --quiet \
-    --require-hashes --no-deps --no-binary slixmpp \
-    -r android/app/python-lock.txt -d android/app/wheels
+"$tmp/venv/bin/python" -m pip download --disable-pip-version-check --quiet \
+    --require-hashes --no-deps --no-binary slixmpp --no-build-isolation \
+    -r "$LOCK" -d android/app/wheels
 echo "verified: $(grep -c '^[A-Za-z]' android/app/python-lock.txt) packages in android/app/wheels"
 
 # slixmpp as a pure-Python WHEEL, built here from the sdist just verified.
