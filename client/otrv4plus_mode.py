@@ -41,6 +41,16 @@ Which means, stated as the properties that matter:
     clear does not start a DAKE, so a user who has not asked for OTR does not
     suddenly emit a handshake.
 
+WHO USES IT
+-----------
+Both terminal clients. The XMPP client marks a conversation on /otr and on
+the peer's protocol frame, and at start-up marks every contact whose
+fingerprint is pinned (J21: a pin is a claim it can back up, so a restart is
+not a way back to plaintext). The IRC client marks on /otr and on the peer's
+OTR frame in a private message, carries the mark across a nick change, and
+clears it only on /endotr (J22). The apps never send a 1:1 message in the
+clear at all, and use it for the same question.
+
 WHAT THIS IS NOT
 ----------------
 It is not a security state and must never be displayed as one. `is_otr` means
