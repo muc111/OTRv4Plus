@@ -386,6 +386,21 @@ class TestListingRooms:
         finally:
             t.close()
 
+    def test_a_room_name_is_cleaned_and_capped(self):
+        """J23: the name is its creator's; a bidirectional override in it
+        could make the browser show one room as another."""
+        disco = FakeDisco(items={MUC_SERVICE: [
+            (ROOM, None, "Bank\u202ekcuS\u202c support\x07" + "x" * 500)]})
+        t, _ = build(disco=disco)
+        try:
+            code, _d, rooms = t.discover_rooms(MUC_SERVICE)
+            assert code == "ok"
+            name = rooms[0]["name"]
+            assert "\u202e" not in name and "\x07" not in name
+            assert name.startswith("BankkcuS support") and len(name) <= 128
+        finally:
+            t.close()
+
     def test_an_empty_list_is_not_a_failure(self):
         """A hidden room is absent by design. Empty is a fact, not an error."""
         t, _ = build(disco=FakeDisco(items={MUC_SERVICE: []}))

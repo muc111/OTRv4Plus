@@ -4121,6 +4121,14 @@ longer match and are refused. `tests/test_trade_courier.py`
 `test_bidirectional_and_c1_controls_in_terms_are_stripped`; the old module
 fails it.
 
+And in both apps' room browser: a public room's name, from the service's
+disco#items, is whatever its creator typed, and it was passed on as it came
+-- no length cap, no cleaning -- so a bidirectional override could make one
+room show as another. It goes through the transport's `_clean` (as
+nicknames and room bodies do) and is capped at `MAX_ROOM_NAME` (128).
+`tests/test_android_rooms.py` `test_a_room_name_is_cleaned_and_capped`; the
+old code fails it.
+
 ## J22 — The IRC client sent in the clear after an encrypted session ended, and /me always
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 22;

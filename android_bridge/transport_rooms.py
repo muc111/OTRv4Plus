@@ -321,6 +321,9 @@ class RoomsMixin:
         """
         return self._room_call(self._discover_rooms(service))
 
+    #: The longest room name shown (a name is its creator's to choose).
+    MAX_ROOM_NAME = 128
+
     #: Rooms whose occupant count is asked for, and how many at once. One
     #: disco#info per room: bounded so a service listing thousands of rooms
     #: costs a few seconds, not a flood.
@@ -331,8 +334,12 @@ class RoomsMixin:
     async def _discover_rooms(self, service: str):
         disco = self._client.plugin["xep_0030"]
         items = await disco.get_items(jid=service, timeout=CALL_TIMEOUT)
-        rooms = [{"jid": str(jid), "name": str(name or ""), "occupants": None,
-                  "secure": False, "claims_secure": False, "password": False}
+        # A room's name is whatever its creator typed (J23): cleaned and
+        # capped as a nickname is, so no bidirectional override in one can
+        # make the room browser show it as another.
+        rooms = [{"jid": str(jid), "name": self._clean(str(name or ""), self.MAX_ROOM_NAME),
+                  "occupants": None, "secure": False, "claims_secure": False,
+                  "password": False}
                  for jid, _node, name in items["disco_items"].get_items()]
         # XEP-0045 §6.4: disco#info on a room carries a muc#roominfo form
         # with `muc#roominfo_occupants`. Optional for the service, so a room
