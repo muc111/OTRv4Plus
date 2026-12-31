@@ -4,6 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.251-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.250 (below) with the same protection for the terminal app's installer.
+The Android app behaves exactly as in rc.250. Client 10.34.8, desktop
+0.18.6 and Rust core 0.17.0 as before, and nothing on the wire changes.
+Still `-experimental` and `-untested`: rc.218's group call fixes are not
+yet tried on devices, and the last full device checklist was run on
+rc.194. Maintenance round 13.
+
+- **build.sh no longer runs packaging tools fetched unchecked**
+  (docs/SECURITY_ISSUES.md M7). Some of the terminal app's packages come as
+  source and are built while installing -- the voice package everywhere,
+  and on a phone (Termux) most of them. The tools that build them were the
+  newest from the package index, unchecked; build.sh now installs fixed
+  versions, checked by fingerprint, first, and builds with those.
+
+Device test note: on Termux or Linux, `bash build.sh` from a fresh clone
+(or after deleting the virtualenv) prints a new line, "installing the build
+tools into the virtualenv, by hash", then completes as before; the
+terminal clients start and a call has audio. On a set-up that already has
+every module at its locked version nothing new is installed.
+
 ## Android 0.7.0-experimental.rc.250-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.249 (below), built a safer way: the APK contains the same files, and the
