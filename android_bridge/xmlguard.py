@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
 # Copyright (C) 2025-2026 muc111
-"""Refuse a DTD, and an endless stanza, before the XML parser sees them.
+"""Refuse a DTD, and an endless stanza, before the XML parser sees them;
+drop a stanza nested too deep before slixmpp builds it (J13).
 
 slixmpp hands every byte from the socket straight to expat. Expat accepts a
 `<!DOCTYPE ...>` at the start of a stream and expands the entities it
@@ -31,6 +32,12 @@ Why a byte scan is exact here:
 A peer cannot use this to disconnect someone: text inside a stanza cannot
 contain a bare `<!` without being malformed, which the server's parser has
 already refused.
+
+Depth is the other check, on each stanza once it is complete
+(`GuardedStream._spawn_event`): one nested deeper than `MAX_STANZA_DEPTH`
+is dropped, and the stream kept. slixmpp's reply() deep-copies a stanza,
+recursing in C once per level, and a stranger's IQ some 30,000 levels deep
+overflowed an Android thread's stack (docs/SECURITY_ISSUES.md J13).
 """
 from __future__ import annotations
 
