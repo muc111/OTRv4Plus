@@ -100,6 +100,34 @@ class TestNotificationArgv(unittest.TestCase):
     def test_the_jid_is_length_capped(self):
         self.assertLessEqual(len(A.Ringer._clean("a" * 500)), 96)
 
+    def _posted(self, env):
+        """What the ringer posts for a call from bob, with *env* set."""
+        import os
+        from unittest import mock
+        r = A.Ringer.__new__(A.Ringer)
+        r._vibrate, r._notif_id, r._actions = False, "otrv4plus_call", []
+        argv = []
+        r._spawn = argv.append
+        with mock.patch.dict(os.environ, env, clear=False):
+            if "OTRV4PLUS_RING_PRIVACY" not in env:
+                os.environ.pop("OTRV4PLUS_RING_PRIVACY", None)
+            r._post_notification("bob@example.org",
+                                 lambda name: "/bin/" + name)
+        return " ".join(argv[0]) if argv else ""
+
+    def test_by_default_the_caller_is_not_on_the_lock_screen(self):
+        """J32: it took OTRV4PLUS_RING_PRIVACY=1; every other notification
+        here names nobody, so this one does not either unless asked."""
+        shown = self._posted({})
+        self.assertIn("Open Termux to answer", shown)
+        self.assertNotIn("bob", shown)
+
+    def test_ring_privacy_zero_shows_the_caller(self):
+        self.assertIn("bob@example.org", self._posted({"OTRV4PLUS_RING_PRIVACY": "0"}))
+
+    def test_ring_privacy_one_still_hides_the_caller(self):
+        self.assertNotIn("bob", self._posted({"OTRV4PLUS_RING_PRIVACY": "1"}))
+
     def test_privacy_mode_still_keeps_the_jid_off_the_lock_screen(self):
         import inspect
         src = inspect.getsource(A.Ringer._post_notification)

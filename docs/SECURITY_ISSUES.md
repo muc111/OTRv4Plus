@@ -4075,6 +4075,22 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J32 — The terminal client's call notification named the caller by default
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25;
+client 10.34.25, rc.275). The terminal clients on Termux.**
+
+On Termux an incoming encrypted call posts a notification with Answer and
+Decline buttons (`otrv4plus_audio.Ringer`). Its text was the caller's
+address unless the user had set `OTRV4PLUS_RING_PRIVACY=1` -- on the lock
+screen, where anyone holding the phone can read it. Every other
+notification of the project names nobody (the apps, the XMPP client's
+alerts, and since J30 the IRC client's).
+
+The default is now "Open Termux to answer"; `OTRV4PLUS_RING_PRIVACY=0`
+shows the address for a user who wants it. `tests/test_call_notification.py`
+runs `_post_notification` for each setting; the old ringer fails two.
+
 ## J31 — In WeeChat, a plaintext line could pass for an encrypted one
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 25; the

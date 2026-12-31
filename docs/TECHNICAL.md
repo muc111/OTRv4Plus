@@ -1498,8 +1498,9 @@ Three properties make that safe:
 The buttons appear only on Termux with Termux:API installed. Everywhere else
 the notification is posted exactly as before and no FIFO is created — there is
 no partial mode, because a button that cannot be delivered is worse than no
-button. `OTRV4PLUS_RING_PRIVACY=1` replaces the JID with "Open Termux to
-answer" so nothing identifying reaches the lock screen.
+button. The notification says "Open Termux to answer", not who is calling, so
+nothing identifying reaches the lock screen (J32: the default since client
+10.34.25); `OTRV4PLUS_RING_PRIVACY=0` shows the caller's address instead.
 
 A button is not a way past verification. Ringing happens downstream of the SMP
 gate: `_on_invite` refuses to allocate a session at all for a peer SMP has not

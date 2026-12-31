@@ -2794,11 +2794,13 @@ class Ringer:
     def _post_notification(self, peer: str, which) -> None:
         """Notification plus vibration, best effort.
 
-        OTRV4PLUS_RING_PRIVACY=1 keeps the peer's JID off the lock screen,
-        where anyone holding the phone can read it.
+        The peer's JID stays off the lock screen, where anyone holding the
+        phone can read it, as every other notification here names nobody
+        (J32: the default since client 10.34.25; it used to take
+        OTRV4PLUS_RING_PRIVACY=1). OTRV4PLUS_RING_PRIVACY=0 shows it.
         """
         which = which or _default_which
-        if os.environ.get("OTRV4PLUS_RING_PRIVACY"):
+        if os.environ.get("OTRV4PLUS_RING_PRIVACY", "1").strip() != "0":
             content = "Open Termux to answer"
         else:
             content = self._clean(peer) or "unknown peer"
