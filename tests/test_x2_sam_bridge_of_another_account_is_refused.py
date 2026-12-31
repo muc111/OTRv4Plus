@@ -386,31 +386,75 @@ def test_a_socket_on_every_address_counts_too():
         sock.close()
 
 
-def test_a_group_call_checks_the_datagram_port_before_its_session(monkeypatch):
-    """Once when the session opens (and on a rebuild), never per datagram."""
-    import asyncio
+class _Closable:
+    def __init__(self):
+        self.closed = False
 
+    def close(self):
+        self.closed = True
+
+
+def _group_media(monkeypatch, refuse):
     import otrv4plus_groupcall as gc
 
-    calls = []
+    order = []
 
-    def refusing(host, port, *a, **k):
-        calls.append((host, port))
-        raise guard.ForeignBridge(1501, "sam_udp")
-    monkeypatch.setattr(guard, "check_datagram", refusing)
-    session = gc.GroupCallMedia.__new__(gc.GroupCallMedia)
-    session._sam_host = "127.0.0.1"
-    created = []
+    def check(host, port, *a, **k):
+        order.append("check")
+        if refuse:
+            raise guard.ForeignBridge(1501, "sam_udp")
+        return []
+    monkeypatch.setattr(guard, "check_datagram", check)
+    media = gc.GroupCallMedia.__new__(gc.GroupCallMedia)
+    media._sam_host = "127.0.0.1"
+    made = (None, _Closable(), _Closable(), "sid", "dest")
 
     async def create():
-        created.append(1)
-        return (None, None, None, "sid", "dest")
-    session._create = create
-    with pytest.raises(guard.ForeignBridge):
-        asyncio.run(session.open())
-    assert created == [] and calls, "refused before the session was made"
+        order.append("create")
+        return made
+    media._create = create
+    return gc, media, made, order
+
+
+def test_a_group_call_checks_the_datagram_port_once_its_session_exists(monkeypatch):
+    """After the session is made -- Java I2P binds the datagram port with
+    its first datagram session, so before that nobody may hold it -- and
+    before it is used: a refused session is closed and never kept."""
+    import asyncio
     import inspect
+
+    gc, media, made, order = _group_media(monkeypatch, refuse=True)
+    media._transport = media._control = None
+    with pytest.raises(guard.ForeignBridge):
+        asyncio.run(media.open())
+    assert order == ["create", "check"]
+    assert made[1].closed and made[2].closed
+    assert media._transport is None and media._control is None
     assert "check_datagram" not in inspect.getsource(gc.GroupCallMedia.send_datagram)
+
+
+def test_a_group_call_keeps_a_session_whose_port_is_ours(monkeypatch):
+    import asyncio
+
+    _gc, media, made, order = _group_media(monkeypatch, refuse=False)
+    assert asyncio.run(media.open()) == "dest"
+    assert order == ["create", "check"]
+    assert not made[1].closed and media._transport is made[1]
+
+
+def test_a_group_call_rebuild_checks_its_new_session(monkeypatch):
+    """A rebuild refused keeps the session it would have replaced."""
+    import asyncio
+
+    _gc, media, made, order = _group_media(monkeypatch, refuse=True)
+    current = (_Closable(), _Closable())
+    media._transport, media._control = current
+    media._session_id = "old"
+    with pytest.raises(guard.ForeignBridge):
+        asyncio.run(media.reopen())
+    assert order == ["create", "check"] and made[1].closed and made[2].closed
+    assert (media._transport, media._control) == current and media._session_id == "old"
+    assert not current[0].closed
 
 
 def test_a_call_checks_the_datagram_port_before_its_first_datagram():

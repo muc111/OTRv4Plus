@@ -4265,7 +4265,13 @@ before the router started. `check_datagram` reads the owners of every
 socket bound where those datagrams go (that address, or every address)
 from /proc/net/udp and udp6, and refuses another login account's, once
 when a call's media starts and when a group call's session opens or is
-rebuilt -- never per datagram.
+rebuilt -- never per datagram. Both look after their SAM datagram session
+exists and before its first datagram (the group call looked before
+creating its session until rc.265): Java I2P binds the port with its first
+datagram session, so before that nobody may hold it, and another account
+could take it between an early look and the router's bind. A refused
+group call session is closed; a refused rebuild keeps the session it would
+have replaced.
 
 ### Residual: an external router on Android
 
@@ -4289,7 +4295,7 @@ account and is accepted. The message names the port and how to start Tor.
 
 ### Regression gate
 
-`tests/test_x2_sam_bridge_of_another_account_is_refused.py` (21): the
+`tests/test_x2_sam_bridge_of_another_account_is_refused.py` (23): the
 owner of a real local connection read from the kernel's real table; another
 account simulated by a copy of that table with the bridge's uid changed
 (CI cannot make a second account); the owner read from this connection's
@@ -4299,7 +4305,8 @@ checked; IPv6 and mapped addresses; each of the four SAM connection points
 refusing before HELLO; the SOCKS connect refusing before its greeting, the
 apps' Tor probe, and the owner read through asyncio's socket; the datagram
 port's owners read for a real UDP socket, on its address and on every
-address, a foreign owner refused, and the group call checking before its
-session (never per datagram) and the call before its first datagram.
+address, a foreign owner refused, the group call checking once its
+session exists (closing a refused one, keeping the old one on a refused
+rebuild, never per datagram) and the call before its first datagram.
 Accepting a foreign owner, matching the wrong row, sam_open, the SOCKS
 connect or the group call without the check fails one each.

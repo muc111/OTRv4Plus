@@ -25,6 +25,9 @@ rc.194. Maintenance round 17.
   network reads showed as two replacement marks; it now arrives whole.
 - IRC client: with --debug, a frame it could not process is logged by the
   error's type only, not its text.
+- Group calls on a shared Linux computer check the I2P router's datagram
+  port once their call session exists, not before (X2): Java I2P opens that
+  port only then, so an earlier check could pass while nobody held it.
 
 Device test note (Android 14+): open a few dialogs and menus -- Delete
 chat, a message's menu, Verify (SMP), Share location -- and check they look

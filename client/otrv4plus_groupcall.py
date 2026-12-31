@@ -334,17 +334,31 @@ class GroupCallMedia:
 
     async def open(self) -> str:
         """Create the SAM datagram session. Returns our public destination."""
-        self._check_datagram_port()
+        made = await self._create()
+        self._check_datagram_port(made)
         (self._sock, self._transport, self._control, self._session_id,
-         self._dest) = await self._create()
+         self._dest) = made
         return self._dest
 
-    def _check_datagram_port(self) -> None:
+    def _check_datagram_port(self, made: tuple) -> None:
         """X2: every datagram names our SAM session; none goes to a datagram
-        port another account on this computer holds. Once per session, not
-        per datagram: the kernel's table is read from disk."""
+        port another account on this computer holds. Checked once the session
+        [made] exists and before its first datagram: Java I2P binds the port
+        with its first datagram session, so before that nobody may hold it
+        and another account could take it first. Once per session, not per
+        datagram: the kernel's table is read from disk. A refused session is
+        closed."""
         import otrv4plus_samguard as _samguard
-        _samguard.check_datagram(self._sam_host, _voice.sam_udp_port())
+        try:
+            _samguard.check_datagram(self._sam_host, _voice.sam_udp_port())
+        except _samguard.ForeignBridge:
+            for thing in made[1:3]:              # its transport and control
+                if thing is not None:
+                    try:
+                        thing.close()
+                    except Exception:
+                        pass
+            raise
 
     async def reopen(self) -> str:
         """A NEW datagram session (new tunnels, new destination) in place of
@@ -354,8 +368,8 @@ class GroupCallMedia:
         one is kept KEEP_OLD_SECONDS once the new one is up (`_keep`).
         Returns the new destination, which the caller announces to the
         group."""
-        self._check_datagram_port()
         made = await self._create()
+        self._check_datagram_port(made)
         old = (self._transport, self._control, self._session_id)
         (self._sock, self._transport, self._control, self._session_id,
          self._dest) = made
