@@ -74,6 +74,7 @@ class IrcProtocolMixin:
                 "sasl" in self._cap_accepted
                 and getattr(self.config, "sasl_user", None)
                 and getattr(self.config, "sasl_pass", None)
+                and self._password_link("SASL", "sasl_pass")
             ):
                 self._sasl_in_progress = True
                 self.send_raw("AUTHENTICATE PLAIN")
@@ -87,9 +88,30 @@ class IrcProtocolMixin:
             self.debug("cap_nak", {"rejected": (trailing or "").split()})
             self._finish_cap_negotiation()
 
+    def _password_link(self, what: str, attr: str) -> bool:
+        """J28: True if a password may be sent on this connection.
+
+        TLS, or a tunnel to an .onion or .i2p server, keeps it between us and
+        the server. A clearnet connection without TLS (--no-tls, or port 6667
+        without --tls) hands it to every network on the way: SASL PLAIN is the
+        password in base64, and NickServ IDENTIFY is it in the clear. Then
+        the password is dropped, unsent, and the user told why."""
+        if getattr(self, "_link_private", False):
+            return True
+        setattr(self.config, attr, None)
+        self.add_message("system", colorize(
+            f"⛔ {what} password NOT sent: this connection is not encrypted "
+            f"(--no-tls, or port 6667). Reconnect with TLS (port 6697).", "red"))
+        return False
+
     def _handle_authenticate(self, trailing: Optional[str]) -> None:
-        """Handle AUTHENTICATE + from server - send SASL PLAIN credentials."""
-        if trailing == "+":
+        """Handle AUTHENTICATE + from server - send SASL PLAIN credentials.
+
+        Only the challenge we asked for (J28): an AUTHENTICATE + nobody
+        requested -- one a network attacker put on a plain link -- gets
+        nothing."""
+        if (trailing == "+" and getattr(self, "_sasl_in_progress", False)
+                and self._password_link("SASL", "sasl_pass")):
             user = self.config.sasl_user or self.nick
             _pw = self.config.sasl_pass or ""
 
@@ -483,7 +505,8 @@ class IrcProtocolMixin:
             clean = " ".join(clean_words) if clean_words else welcome_text
             self.add_message("system", colorize(f"✅ {clean }", "green"))
             self.debug("RPL_WELCOME")
-            if self.config.nickserv_login and self.config.nickserv_pass:
+            if (self.config.nickserv_login and self.config.nickserv_pass
+                    and self._password_link("NickServ", "nickserv_pass")):
                 self.add_message("system", colorize("🔑 Identifying with NickServ…", "cyan"))
                 _ns_pass = self.config.nickserv_pass
                 self.send(f"PRIVMSG NickServ :IDENTIFY {_ns_pass }")
@@ -491,7 +514,8 @@ class IrcProtocolMixin:
                 _secure_wipe(_ns_pass_ba)
                 del _ns_pass, _ns_pass_ba
                 self.config.nickserv_pass = None
-            elif self.config.nickserv_register and self.config.nickserv_pass:
+            elif (self.config.nickserv_register and self.config.nickserv_pass
+                    and self._password_link("NickServ", "nickserv_pass")):
                 self.add_message(
                     "system", colorize("📝 Registering nick with NickServ…", "cyan")
                 )

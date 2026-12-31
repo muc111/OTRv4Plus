@@ -165,6 +165,11 @@ class IrcNetMixin:
                 if port == 0:
                     port = IRCConstants.PORT
 
+            # J28: whether a password may be sent on this link -- TLS, or
+            # a tunnel to an .onion or .i2p server. A clearnet link without
+            # TLS (--no-tls, or port 6667) hands it to every network on the way.
+            self._link_private = bool(use_tls) or net_type != NetworkConstants.NET_CLEARNET
+
             net_label = {
                 NetworkConstants.NET_I2P: "I2P",
                 NetworkConstants.NET_TOR: "Tor",

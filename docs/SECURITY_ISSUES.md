@@ -4075,6 +4075,27 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J28 — The IRC client sent its login passwords over a connection without TLS
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 24;
+client 10.34.24). The terminal IRC client.**
+
+On clearnet the IRC client uses TLS unless the user turns it off
+(`--no-tls`, or port 6667 without `--tls`). Then `--sasl` sent SASL PLAIN
+-- the password in base64 -- and `--login` / `--register` sent `NickServ
+IDENTIFY` / `REGISTER` with the password in the clear: to every network on
+the way, not only the server. And the client answered any `AUTHENTICATE +`
+with the SASL password, whether or not it had started SASL, so an attacker
+on such a link could ask for it even when the server offered no SASL.
+
+Now `connect()` records whether the link keeps a password private (TLS, or
+a tunnel to an `.onion` or `.i2p` server), and a password goes out only
+over such a link: otherwise SASL is skipped (registration goes on), NickServ
+is not sent to, the password is dropped unsent, and a line says why and
+how to connect with TLS. An `AUTHENTICATE +` is answered only once our own
+`AUTHENTICATE PLAIN` has gone out. `tests/test_irc_password_needs_an_encrypted_link.py`
+(8); the old client fails 6.
+
 ## J27 — The apps showed bidirectional overrides in 1:1, secure-group and corrected text
 
 **Status: RESOLVED (found and fixed 2026-12-31, maintenance round 24;
