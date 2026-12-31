@@ -148,3 +148,44 @@ def test_the_terminal_client_recognises_the_room_however_it_is_spelled(monkeypat
     c, handled = _terminal(monkeypatch, joined=("Lounge@Conference.Example.Test",))
     c._on_message(_TerminalMsg(ROOM + "/mallory", "plain words"))
     assert not [line for line in handled if "plain words" in line]
+
+
+# -- the sync handler: receipts, read markers, typing, deletions ---------------------
+
+_EXTRAS = ("<received xmlns='urn:xmpp:receipts' id='ID1'/>",
+           "<displayed xmlns='urn:xmpp:chat-markers:0' id='ID1'/>",
+           "<composing xmlns='http://jabber.org/protocol/chatstates'/>",
+           "<retract xmlns='urn:xmpp:message-retract:1' id='ID1'/>")
+
+
+def _sync_transport(joined=()):
+    from test_android_sync import FakeStanza as SyncStanza, transport
+    from android_bridge.welcome import WelcomeDirectory
+    t, c, got = transport()
+    t._welcome = WelcomeDirectory()
+    c.plugin = {"xep_0045": _Muc(joined)}
+    return t, c, got, SyncStanza
+
+
+def test_receipts_markers_typing_and_deletions_through_a_room_are_dropped():
+    """The sync handler is not the message handler: without its own check an
+    occupant's private message ticked our room messages "delivered" or
+    "read", or showed "typing", filed under the room."""
+    t, c, got, SyncStanza = _sync_transport(joined=(ROOM,))
+    for extra in _EXTRAS:
+        t._on_any_message(SyncStanza(c, ET.fromstring(
+            "<message xmlns='jabber:client' from='%s/mallory' type='chat'>%s</message>"
+            % (ROOM.upper(), extra))))
+        t._on_any_message(SyncStanza(c, ET.fromstring(
+            "<message xmlns='jabber:client' from='old@conference.example.test/m' type='chat'>"
+            "<x xmlns='%s'/>%s</message>" % (MUC_USER, extra))))
+    assert got == []
+
+
+def test_a_contacts_receipts_markers_and_typing_still_arrive():
+    t, c, got, SyncStanza = _sync_transport(joined=(ROOM,))
+    for extra in _EXTRAS[:3]:
+        t._on_any_message(SyncStanza(c, ET.fromstring(
+            "<message xmlns='jabber:client' from='%s/phone' type='chat'>%s</message>"
+            % (ALICE, extra))))
+    assert [k for k, _ in got] == ["receipt", "marker", "chat_state"]

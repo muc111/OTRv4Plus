@@ -314,6 +314,15 @@ class SyncMixin:
                 return
             if xml.get("type") == "error":
                 return
+            from_room = getattr(self, "_from_room", None)
+            if from_room is not None and from_room(stanza):
+                # J15: a private message through a room comes from
+                # room@service/nick, whose bare address is the ROOM's. Its
+                # receipt, read marker or typing would be filed under the
+                # room -- any occupant ticking our room messages "delivered"
+                # or "read" -- and its deletion or reaction likewise.
+                _TRACE.record("rooms", "private_message_dropped", "info")
+                return
             sender = (xml.get("from") or "").split("/", 1)[0].lower()
             if not sender or sender == own:
                 return

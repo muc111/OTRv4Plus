@@ -4039,18 +4039,25 @@ carbon path already skipped rooms (`on_sync`), the live path did not.
 - The terminal client's `_on_message` drops the same, with its own
   `_from_room`: the service's mark, a secure group it holds, or a room it
   joined.
+- The apps' sync handler (`SyncMixin._on_any_message`), which reads a 1:1
+  message's receipt, read marker, typing state, deletion and reaction
+  apart from the message handler, drops one through a room too (round 21):
+  without it any occupant could tick our room messages "delivered" or
+  "read", or show "typing", filed under the room.
 
 ### Regression gate
 
-`tests/test_j15_private_messages_through_rooms.py` (9): the apps'
+`tests/test_j15_private_messages_through_rooms.py` (11): the apps'
 transport drops a private message through a joined room and one the room
 service marked from any room, and still delivers a contact's; the engine
 refuses a frame from one of its rooms and still shows a contact's
 plaintext; the terminal client drops both kinds and still prints a
 contact's plaintext; both recognise a joined room however its address is
-spelled (compared folded, as the engine's canonical_peer folds it).
-Removing the transport's, the engine's or the terminal client's check,
-or either fold, fails it.
+spelled (compared folded, as the engine's canonical_peer folds it); the
+sync handler drops a receipt, read marker, typing state or deletion
+through a room and still reports a contact's. Removing the transport's,
+the sync handler's, the engine's or the terminal client's check, or
+either fold, fails it.
 
 ## J16 — The Welcome room's occupant list had no bound
 
