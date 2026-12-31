@@ -443,7 +443,9 @@ class OTRv4IRCClient(IrcNetMixin, IrcPacingMixin, IrcProtocolMixin, IrcUiMixin):
             elif msg_type == OTRConstants.MESSAGE_TYPE_DATA:
                 self._handle_data_message(sender, payload)
         except Exception as exc:
-            self.debug(f"otr payload error: {exc }")
+            # The type only: an exception raised over a peer's frame can carry
+            # a piece of it, and debug output also goes to the log file.
+            self.debug(f"otr payload error: {type(exc).__name__}")
 
     def _handle_data_message(self, sender: str, payload: str):
         """Decrypt an OTRv4 DATA message and route the text to the panel.
