@@ -637,6 +637,14 @@ For **I2P** (strongest anonymity): you need I2P running with the SAM bridge enab
 
 For **Tor**: Orbot must be running with SOCKS5 on port 9050.
 
+On a Linux computer the clients check whose program holds that port before
+they send anything, and refuse one another login account runs: while the
+router or Tor is down, anyone else on the machine could otherwise listen
+there and read the connection (docs/SECURITY_ISSUES.md X2). A router or Tor
+from the system's packages runs as its own system account and passes; one
+run under a dedicated ordinary account is accepted by naming its uid in
+`OTRV4PLUS_TRUSTED_BRIDGE_UID`.
+
 ### 2. Clone and build
 
 ```bash
