@@ -423,7 +423,9 @@ class TestTheThreeWaysToPay:
         block = tip.format_address_block("bob", ADDRESS, "0.01")
         assert ADDRESS in block
         assert tip.monero_uri(ADDRESS, "0.01") in block
-        assert "pip install segno" in block
+        assert "segno package is not installed" in block
+        # No bare install advice (M7): segno is in no lock the client uses.
+        assert "pip install" not in block
 
     def test_the_block_is_what_a_received_response_shows(self, pair):
         """The renderer is only right if it is the one actually used."""
@@ -579,7 +581,7 @@ class TestTheQrCode:
         bob.deliver(alice)
         alice.deliver(bob)
         assert alice.said(ADDRESS), "the address was withheld with no QR"
-        assert alice.said("pip install segno")
+        assert alice.said("segno package is not installed")
 
 
 class TestItIsStillARelay:

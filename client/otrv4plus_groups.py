@@ -831,10 +831,14 @@ class TermuxGroups:
             self._print("[group call] NO AUDIO in this call: %s. You stay in it "
                         "but cannot hear or be heard." % why)
             if "opuslib" in why:
+                # Rust/build.sh, not a bare pip install: opuslib is an sdist,
+                # and pip would build it with whatever setuptools PyPI holds
+                # that day (M7); build.sh installs it by hash, with the
+                # locked build tools.
                 self._print("[group call] fix: sudo apt install libopus0 "
                             "pulseaudio-utils (Termux: pkg install libopus), "
-                            "then .venv/bin/pip install opuslib==3.0.1 -- or run "
-                            "Rust/build.sh again, which installs and checks them. "
+                            "then run Rust/build.sh again, which installs "
+                            "opuslib by hash and checks it. "
                             "/hangup, then call again.")
             elif "capture" in why or "playback" in why or "backend" in why:
                 self._print("[group call] fix: sudo apt install pulseaudio-utils "

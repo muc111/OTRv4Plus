@@ -213,7 +213,9 @@ def format_address_block(peer: str, address: str, amount: str = "",
         lines.append("\U0001f4f8 scan this, or copy the text below:")
         lines.append(qr)
     else:
-        lines.append("[tip] pip install segno for a scannable QR code")
+        # No install advice: segno is in no lock this client installs from,
+        # and a bare `pip install` takes whatever PyPI holds that day (M7).
+        lines.append("[tip] no QR code here: the optional segno package is not installed")
 
     lines.append("\U0001f4ec address:")
     lines.append("   %s" % address)
