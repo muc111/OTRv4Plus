@@ -4,6 +4,25 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.264-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.263 (below), with two more changes to the terminal clients' Linux
+side. Client 10.34.15; desktop 0.18.17 and Rust core 0.17.0 as before,
+and nothing on the wire changes. Still `-experimental` and `-untested`:
+rc.218's group call fixes are not yet tried on devices, and the last full
+device checklist was run on rc.194. Maintenance round 16.
+
+- Calls check the I2P router's datagram port too (docs/SECURITY_ISSUES.md
+  X2): on a shared Linux computer, call audio is not sent to a port that
+  another account holds, since each packet names the call's I2P session.
+  Checked once when a call starts, not for every packet.
+- The terminal XMPP client shows its log lines cleaned the way it shows
+  messages, so text from a server or a contact cannot change the terminal
+  or reorder a line.
+
+Device test note: nothing changes on the phone. On the desktop or in the
+Linux terminal client, make a call as usual with i2pd running.
+
 ## Android 0.7.0-experimental.rc.263-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.262 (below), with two small changes to the terminal clients. Client
