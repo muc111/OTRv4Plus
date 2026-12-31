@@ -2835,6 +2835,9 @@ Authentication:
       --login                NickServ login (prompts for nick + password;
                              the password goes to whoever holds the nick
                              NickServ: prefer --sasl)
+                             Either password is sent only over TLS, or to an
+                             .onion or .i2p server: never on clearnet with
+                             --no-tls or port 6667
 
 Debug:
   -d, --debug                Enable debug output
