@@ -47,7 +47,7 @@ def bind_engine(otr) -> None:
 # they do not survive a reboot.
 # -----------------------------------------------------------------------------
 
-BOOTSTRAP_VERSION = 5
+BOOTSTRAP_VERSION = 6    # 6: the Python modules by hash, at the locked versions (M4)
 BOOTSTRAP_MARKER = os.path.expanduser(
     "~/.otrv4plus/.bootstrap-v%d" % BOOTSTRAP_VERSION)
 
@@ -66,14 +66,36 @@ _APT_REQUIREMENTS = (
 )
 
 # Import name -> pip distribution name. These differ often enough that keying
-# on the import name is the only reliable check.
+# on the import name is the only reliable check. (cryptography was here and
+# nothing imports it: one less package to trust.)
 _PIP_REQUIREMENTS = (
     ("slixmpp", "slixmpp"),
     ("aiodns", "aiodns"),
-    ("cryptography", "cryptography"),
     ("opuslib", "opuslib"),
     ("socks", "pysocks"),
 )
+
+#: What they are installed from, by hash (M4, docs/SECURITY_ISSUES.md): the
+#: same locks Rust/build.sh uses. pip resolved these unpinned -- whatever PyPI
+#: held the day a phone was set up, a later slixmpp than the one the client
+#: is tested with included.
+_LOCKS = {
+    "chat": os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                         "requirements-terminal.txt"),
+    "voice": os.path.join(os.path.dirname(os.path.realpath(__file__)),
+                          "requirements-voice.txt"),
+}
+
+
+def _locked_pins():
+    """distribution (lower case) -> (lock, version) for every pin in _LOCKS."""
+    import re
+    pins = {}
+    for lock, path in _LOCKS.items():
+        with open(path, encoding="utf-8") as fh:
+            for name, version in re.findall(r"^([A-Za-z0-9_.-]+)==([^ \\]+)", fh.read(), re.M):
+                pins[name.lower()] = (lock, version)
+    return pins
 
 _PULSE_SOURCE_MODULE = "module-sles-source"
 
@@ -106,14 +128,21 @@ def _apt_missing():
 
 
 def _pip_missing():
-    """Return the pip distributions whose import name does not resolve."""
+    """Return the pip distributions whose import name does not resolve, or
+    that are installed at another version than the lock's (M4)."""
     import importlib
+    from importlib import metadata
     importlib.invalidate_caches()
+    pins = _locked_pins()
     missing = []
     for module, distribution in _PIP_REQUIREMENTS:
         try:
             importlib.import_module(module)
+            version = metadata.version(distribution)
         except Exception:
+            missing.append(distribution)
+            continue
+        if version != pins[distribution.lower()][1]:
             missing.append(distribution)
     return missing
 
@@ -141,12 +170,16 @@ def _apt_install(packages):
 
 
 def _pip_install(distributions):
-    """Install pip distributions into the Termux Python."""
-    _run(
-        [sys.executable, "-m", "pip", "install", "--break-system-packages",
-         "--disable-pip-version-check", "-q"] + list(distributions),
-        timeout=900,
-    )
+    """Install pip distributions into the Termux Python: by hash, from the
+    lock each belongs to, so their dependencies are locked too (M4)."""
+    pins = _locked_pins()
+    for lock in sorted({pins[d.lower()][0] for d in distributions}):
+        _run(
+            [sys.executable, "-m", "pip", "install", "--break-system-packages",
+             "--disable-pip-version-check", "-q", "--require-hashes",
+             "-r", _LOCKS[lock]],
+            timeout=900,
+        )
 
 
 def _pulse_running():

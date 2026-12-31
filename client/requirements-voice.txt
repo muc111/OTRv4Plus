@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: AGPL-3.0-only OR LicenseRef-OTRv4Plus-Commercial
+# Copyright (C) 2025-2026 muc111
+#
+# The voice codec binding for the terminal clients, pinned and hashed (M4,
+# docs/SECURITY_ISSUES.md), apart from requirements-terminal.txt because a
+# client without it still chats: Rust/build.sh and the Termux set-up go on
+# without voice when it cannot be installed. The version is the Qubes
+# package's (qubes/packaging/fetch-sources.sh); the hash is PyPI's own.
+opuslib==3.0.1 \
+    --hash=sha256:2cb045e5b03e7fc50dfefe431e3404dddddbd8f5961c10c51e32dfb69a044c97

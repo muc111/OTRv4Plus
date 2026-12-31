@@ -775,10 +775,29 @@ info "interpreter: $PY ($("$PY" -c 'import sys; print(sys.version.split()[0])'))
 # ("externally-managed-environment"), while a virtualenv is always allowed.
 # On Termux a global install is seen through --system-site-packages and
 # nothing is fetched. The versions are the ones the APK ships.
-if ! "$PY" -c 'import socks, slixmpp' 2>/dev/null; then
-    info "installing the clients' Python modules into the virtualenv: PySocks, slixmpp (with aiodns)"
-    "$PY" -m pip install --disable-pip-version-check -q "PySocks==1.7.1" "slixmpp==1.17.0" \
-        || die "could not install PySocks and slixmpp into $VENV; pip's error is above. $PKG_HINT_MODULES By hand: $PY -m pip install PySocks slixmpp"
+#
+# By hash, from one lock (M4, docs/SECURITY_ISSUES.md): slixmpp's own
+# dependencies -- aiodns, pycares, cffi, pycparser, pyasn1, pyasn1-modules --
+# were left to resolve to whatever PyPI held that day. And at the locked
+# versions, not merely importable: on Termux the virtualenv also sees the
+# system's packages, which an older, unpinned set-up may have filled.
+TERMINAL_LOCK="$RUST_DIR/../client/requirements-terminal.txt"
+VOICE_LOCK="$RUST_DIR/../client/requirements-voice.txt"
+locked_versions_installed() {
+    "$PY" -c '
+import re, sys
+from importlib import metadata
+pins = re.findall(r"^([A-Za-z0-9_.-]+)==([^ \\]+)", open(sys.argv[1]).read(), re.M)
+try:
+    sys.exit(0 if all(metadata.version(n) == v for n, v in pins) else 1)
+except metadata.PackageNotFoundError:
+    sys.exit(1)
+' "$1"
+}
+if ! "$PY" -c 'import socks, slixmpp' 2>/dev/null || ! locked_versions_installed "$TERMINAL_LOCK"; then
+    info "installing the clients' Python modules into the virtualenv, by hash: PySocks, slixmpp and its dependencies"
+    "$PY" -m pip install --disable-pip-version-check -q --require-hashes -r "$TERMINAL_LOCK" \
+        || die "could not install PySocks and slixmpp into $VENV; pip's error is above. $PKG_HINT_MODULES By hand: $PY -m pip install --require-hashes -r $TERMINAL_LOCK"
 fi
 info "client modules: PySocks and slixmpp importable"
 
@@ -787,11 +806,12 @@ info "client modules: PySocks and slixmpp importable"
 # checked here because a client without them joins a call and is silent
 # both ways -- found on a laptop in a group call, 2026-10-11, where these
 # were a README footnote. Never fatal: chat needs none of it.
-if ! "$PY" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("opuslib") is None)' 2>/dev/null; then
-    info "installing the voice codec binding into the virtualenv: opuslib"
-    "$PY" -m pip install --disable-pip-version-check -q "opuslib==3.0.1" \
+if ! "$PY" -c 'import importlib.util, sys; sys.exit(importlib.util.find_spec("opuslib") is None)' 2>/dev/null \
+        || ! locked_versions_installed "$VOICE_LOCK"; then
+    info "installing the voice codec binding into the virtualenv, by hash: opuslib"
+    "$PY" -m pip install --disable-pip-version-check -q --require-hashes -r "$VOICE_LOCK" \
         || notice "could not install opuslib (network?): calls will have no audio." \
-                  "By hand: $PY -m pip install opuslib==3.0.1"
+                  "By hand: $PY -m pip install --require-hashes -r $VOICE_LOCK"
 fi
 if "$PY" -c 'import opuslib' 2>/dev/null; then
     info "voice codec: opuslib and libopus load"

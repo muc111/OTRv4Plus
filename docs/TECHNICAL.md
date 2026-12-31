@@ -612,7 +612,7 @@ the same). On Termux:
 pkg install libopus termux-api       # Termux: the Opus codec, and Termux:API for the ringer
 ```
 
-`Rust/build.sh` installs the Python binding (`opuslib==3.0.1`) into `.venv`
+`Rust/build.sh` installs the Python binding (`opuslib==3.0.1`, by hash from `client/requirements-voice.txt`, M4) into `.venv`
 and checks that libopus loads and that parec/pacat exist, with a `!!!` notice
 naming the package if not. A client without them still joins a call, but
 can neither hear nor be heard -- and says so in the call.

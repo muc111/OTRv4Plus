@@ -3477,3 +3477,63 @@ layout both guards are in place (`GuardedStream` is in the client's MRO);
 without them, `main()` exits naming android_bridge and never prompts for the
 password. Without the check the second fails.
 
+## M4 — The terminal clients' Python modules were installed unpinned
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 13).
+Rust/build.sh (the terminal clients, and the desktop installer, which runs
+it) and the Termux set-up (client/otrv4plus_termux.py). The APK and the
+Qubes package already installed from hashed locks and were not affected.**
+
+### What was wrong
+
+`build.sh` pinned PySocks and slixmpp by version and left slixmpp's own
+dependencies -- aiodns, pycares, cffi, pycparser, pyasn1, pyasn1-modules
+-- to resolve to whatever PyPI held that day: a new release of any of them,
+or of anything they come to depend on, was installed the next time anybody
+built, with nothing to compare it against. The Termux set-up was looser
+still: `pip install slixmpp aiodns cryptography opuslib pysocks`, no
+versions at all, into Termux's system Python -- so a phone set up after
+2026-11-28 got slixmpp 1.18.0 rather than the 1.17.0 the client is tested
+with (J10 and J12 depend on 1.17's handler names and filters), and
+`cryptography`, which nothing imports. And neither checked hashes, so a
+file added to one of those releases later could have been installed in
+place of the one the project was built with.
+
+### The fix
+
+Two locks in client/: `requirements-terminal.txt` (PySocks, slixmpp and
+slixmpp's whole dependency closure) and `requirements-voice.txt` (opuslib,
+apart because the clients still chat without it). Every version is at least
+two weeks old and agrees with the APK's and the Qubes package's where they
+share one; every file PyPI publishes for each version is listed by its
+SHA-256, so any platform and Python finds the file it uses. `build.sh` and
+the Termux set-up install only with `pip --require-hashes -r` these files,
+and reinstall a module that is importable but at another version (on Termux
+the virtualenv also sees the system's packages). The Termux set-up no
+longer installs `cryptography`, and its bootstrap version is 6, so a phone
+set up earlier runs it once more and moves to the locked versions.
+
+### Regression gate
+
+`tests/test_m4_terminal_installs_are_locked.py` (8): every lock entry is
+pinned and hashed; the chat lock holds its whole dependency closure (read
+from the installed packages' metadata); `build.sh` installs the modules
+only from the locks and reinstalls one at another version; the Termux
+set-up installs only from the locks, one pip run per lock, counts another
+version as missing, no longer installs `cryptography`, and runs once more on
+phones set up before. `tests/test_python_pins_agree.py` reads both locks:
+their versions agree with every other pin, and every hash the APK's and the
+Qubes locks pin is among theirs. Undoing each part fails one of these. By
+hand: the chat lock installed with --require-hashes into a fresh venv
+(Python 3.12, x86-64; `pip check` clean), and a venv holding slixmpp 1.18.0
+went to 1.17.0 through build.sh's own check. CI's terminal job builds it on
+a clean Termux and Ubuntu.
+
+### Residual
+
+pip does not hash-check the build dependencies it fetches into an isolated
+build environment: on Termux, where cffi, pycares and opuslib are built from
+source, setuptools and the like come unhashed (the APK's
+tools/fetch-apk-python.sh avoids this with --no-build-isolation and hashed
+build dependencies). maturin is still installed by version, not by hash.
+

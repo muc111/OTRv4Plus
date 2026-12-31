@@ -25,6 +25,10 @@ FETCH = os.path.join(ROOT, "qubes", "packaging", "fetch-sources.sh")
 QUBES_LOCKS = [os.path.join(ROOT, "qubes", "packaging", "lock-cp%s.sha256" % v)
                for v in ("312", "313")]
 BUILD_SH = os.path.join(ROOT, "Rust", "build.sh")
+#: The terminal clients' hashed locks (M4, 2026-12-31): Rust/build.sh and the
+#: Termux set-up install the clients' modules from these and nothing else.
+TERMINAL_LOCKS = [os.path.join(ROOT, "client", f)
+                  for f in ("requirements-terminal.txt", "requirements-voice.txt")]
 #: The workflows that build the APK's core and test the engine, at the
 #: versions above (2026-12-30: maturin floated to the newest release, and
 #: the suite installed the APK's packages unpinned).
@@ -42,11 +46,12 @@ def _norm(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def _apk_pins():
-    """name -> (version, [sha256, ...]) from the APK's hashed lock."""
+def _apk_pins(path=APK_LOCK):
+    """name -> (version, [sha256, ...]) from a hashed pip lock: the APK's,
+    or a terminal one."""
     pins = {}
     name = None
-    for line in _read(APK_LOCK).splitlines():
+    for line in _read(path).splitlines():
         m = re.match(r"^([A-Za-z0-9_.-]+)==([0-9][^ \\]*)", line)
         if m:
             name = _norm(m.group(1))
@@ -88,7 +93,13 @@ def test_the_parses_found_the_pins():
     assert len(_quoted_pins(FETCH)) >= 5
     for lock in QUBES_LOCKS:
         assert len(_qubes_lock(lock)) >= 5, lock
-    assert {"slixmpp", "pysocks", "opuslib", "maturin"} <= set(_quoted_pins(BUILD_SH))
+    assert "maturin" in _quoted_pins(BUILD_SH)
+    terminal = {}
+    for lock in TERMINAL_LOCKS:
+        terminal.update(_apk_pins(lock))
+    assert {"slixmpp", "pysocks", "aiodns", "pycares", "cffi", "pycparser",
+            "pyasn1", "pyasn1-modules", "opuslib"} <= set(terminal)
+    assert all(len(h) >= 1 for _, h in terminal.values())
 
 
 def test_a_version_named_anywhere_is_named_everywhere():
@@ -99,6 +110,8 @@ def test_a_version_named_anywhere_is_named_everywhere():
     sources += [(os.path.relpath(p, ROOT), {n: v for n, (v, _) in _qubes_lock(p).items()})
                 for p in QUBES_LOCKS]
     sources += [(os.path.relpath(p, ROOT), _quoted_pins(p)) for p in WORKFLOW_PINS]
+    sources += [(os.path.relpath(p, ROOT), {n: v for n, (v, _) in _apk_pins(p).items()})
+                for p in TERMINAL_LOCKS]
     for where, pins in sources:
         for name, version in pins.items():
             named.setdefault(name, {})[where] = version
@@ -142,3 +155,22 @@ def test_the_workflows_pin_the_apks_packages_and_maturin():
     for path in WORKFLOW_PINS:
         assert "maturin" in _quoted_pins(path), path
     assert {"pysocks", "slixmpp", "pyasn1", "pyasn1-modules"} <= set(_quoted_pins(WORKFLOW_PINS[1]))
+
+
+def test_the_terminal_locks_list_every_hash_the_other_locks_pin():
+    """The terminal locks list every file PyPI publishes for a version; the
+    APK's and the Qubes locks pin some of the same files. Each of those must
+    be there, hash for hash -- two locks read from PyPI at different times
+    that disagree mean one of them was not."""
+    terminal = {}
+    for lock in TERMINAL_LOCKS:
+        terminal.update(_apk_pins(lock))
+    for name, (version, hashes) in _apk_pins().items():
+        if name in terminal:
+            assert terminal[name][0] == version
+            assert set(hashes) <= set(terminal[name][1]), name
+    for lock in QUBES_LOCKS:
+        for name, (version, digest) in _qubes_lock(lock).items():
+            assert terminal[name][0] == version, name
+            assert digest in terminal[name][1], "%s %s in %s" % (name, version, lock)
+
