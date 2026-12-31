@@ -91,7 +91,10 @@ def test_the_chat_is_ciphertext_and_reads_like_people():
         sw.tick()
         pump()
     assert seen and all(b.startswith((st.ROOM_PREFIX, st.CHAT_PREFIX, "?OTRv4F|")) for b in seen)
-    assert not any("news" in b or "Did you see" in b for b in seen)
+    # No chatter in the clear. Every line a bot writes has spaces and base64
+    # never does; looking for a word ("news") instead failed now and then on
+    # its own (about 0.4% of runs): four letters turn up in random base64.
+    assert not any(" " in b for b in seen)
     assert "?" in st.chatter(random.Random(1)) or "." in st.chatter(random.Random(1))
 
 
