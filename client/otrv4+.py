@@ -3339,6 +3339,15 @@ class TrustDatabase:
             except Exception:
                 return ""
 
+    def pinned(self) -> List[str]:
+        """Every peer with a pinned fingerprint, confirmed or not: everyone
+        this account has made an OTR session with (J21). Read-only."""
+        with self._lock:
+            try:
+                return [p for p, e in self._db.items() if e.get("fingerprint")]
+            except (AttributeError, TypeError):
+                return []
+
     def list_trusted(self) -> Dict[str, str]:
         """List all trusted peers and their fingerprints"""
         with self._lock:

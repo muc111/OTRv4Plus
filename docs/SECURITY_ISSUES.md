@@ -4075,6 +4075,35 @@ real accounts joining a room it hosts, can fill it.
 kept, one leaving makes room, one already here updates; removing the
 bound fails it.
 
+## J21 — After a restart a server could downgrade a pinned contact to plaintext
+
+**Status: RESOLVED (found and fixed 2026-12-31, maintenance round 21;
+client 10.34.20). The terminal XMPP client. The apps were not affected: they
+never send a 1:1 message in the clear (owner, 2026-10-24).**
+
+The terminal client writes to a contact in the clear only when nobody has
+asked for OTR on the conversation (`otrv4plus_mode.OtrMode`) and their
+presence does not advertise OTRv4+. `OtrMode` lives in memory on purpose,
+so after a restart a contact we had made OTR sessions with -- their key
+pinned -- counted as never having asked until a protocol frame came. A
+server on the path (ours, theirs, or one between) that stripped the OTRv4+
+capability from their presence therefore had the first lines the user
+typed to them sent unencrypted, labelled "[plain]" only after the fact.
+
+A pinned fingerprint is a claim the client can back up: it is kept, shown
+by `/identity`, and exists only because a session with that key was made.
+At start-up every pinned contact -- confirmed or not; a first contact is
+pinned unconfirmed -- is now marked as OTR (`_seed_otr_mode_from_pins`,
+from the new read-only `TrustDatabase.pinned()`). A line to them waits for
+the session, and the waiting line says `/otr` starts it when their
+presence does not advertise OTRv4+. A contact never pinned is treated as
+before. Someone who really left OTRv4+ can be written to in the clear after
+`/trust-reset <jid>` removes the pin (and a restart), or with `/msg`.
+`tests/test_termux_outbox.py` (now 9): a pinned contact online without the
+capability waits, an unpinned one still gets plaintext, a first-contact pin
+counts, and `_init_engine` seeds the mode; removing the seeding or its call
+fails them.
+
 ## J20 — A NickServ password goes to whoever holds the nick NickServ
 
 **Status: MITIGATED (2026-12-31, maintenance round 21; client 10.34.20):

@@ -1117,6 +1117,7 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         # already; anybody else is told about here, and /otr starts it.
         self.otr.dake1_gate = self._may_see_our_presence
         self.otr.on_handshake_request = self._handshake_requested
+        self._seed_otr_mode_from_pins()
         self.identity_persistent = bool(
             getattr(self.otr, "identity_is_persistent", False))
 
@@ -1148,6 +1149,23 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
         self._otr_executor = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="otr-crypto"
         )
+
+    def _seed_otr_mode_from_pins(self):
+        """J21 (docs/SECURITY_ISSUES.md): a contact whose fingerprint is
+        pinned has had OTR with us, so the conversation is OTR from the start.
+
+        OtrMode is deliberately not persisted: it cannot back up a claim it did
+        not see. A pin can -- it is kept, shown by /identity, and exists only
+        because a session with that key was made. Without this a restarted
+        client counted such a contact as never having asked, and a server
+        that stripped the OTRv4+ capability from their presence had the first
+        lines sent in the clear. /trust-reset removes a pin."""
+        mode = getattr(self, "_otr_mode", None)
+        trust = getattr(getattr(self, "otr", None), "trust_db", None)
+        if mode is None or trust is None:
+            return
+        for pinned in trust.pinned():
+            mode.request(str(pinned))
 
     def _init_xmpp(self):
         """Subscription policy, event handlers, XEP plugins, secure groups."""
@@ -2527,6 +2545,12 @@ class OTRv4PlusXMPP(_GuardedStream, _TermSyncMixin, _ConnectionMixin,
                           f"they are online (encrypted if their app supports "
                           f"OTRv4+). /otr starts encryption now; /msg sends "
                           f"plaintext on purpose.")
+                elif not capable:
+                    # OTR was asked for here (or their key is pinned, J21),
+                    # but their presence does not say OTRv4+: nothing starts
+                    # by itself.
+                    print(f"[queued] will send once OTRv4+ with {peer} is ready: "
+                          f"/otr starts it")
                 else:
                     print(f"[queued] will send once OTRv4+ with {peer} is ready "
                           f"(about {self._handshake_eta()} s)")

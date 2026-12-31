@@ -108,3 +108,58 @@ def test_a_line_the_engine_could_not_send_is_held_not_shown_as_sent(capsys):
     assert c._outbox.get(BOB) == ["hello"], "the line was not held"
     assert BOB not in c._encrypted
     assert "[queued]" in capsys.readouterr().out
+
+
+class _Pins:
+    def __init__(self, *peers):
+        self.peers = peers
+
+    def pinned(self):
+        return list(self.peers)
+
+
+def test_a_pinned_contact_online_without_the_capability_waits_not_plaintext(capsys):
+    """J21 (docs/SECURITY_ISSUES.md): a contact whose fingerprint is pinned has
+    had OTR with us. After a restart nothing in memory said so, and a server
+    that stripped the OTRv4+ capability from their presence had the waiting
+    lines sent in the clear. Pinned is asked for, from the start."""
+    c = _Client()
+    c.trust_db = _Pins(BOB)
+    xmpp.OTRv4PlusXMPP._seed_otr_mode_from_pins(c)
+    c.send_user_text(BOB, "hello")
+    c._peer_resources[BOB] = {"desktop"}              # online; no capability seen
+    c._presence_ready(BOB)
+    c.send_user_text(BOB, "and again")
+    assert c.sent == [] and c._outbox[BOB] == ["hello", "and again"]
+    assert "/otr starts it" in capsys.readouterr().out
+
+
+def test_an_unpinned_contact_without_the_capability_still_gets_plaintext():
+    c = _Client()
+    c.trust_db = _Pins("carol@example.i2p")
+    xmpp.OTRv4PlusXMPP._seed_otr_mode_from_pins(c)
+    c.send_user_text(BOB, "hello")
+    c._peer_resources[BOB] = {"desktop"}
+    c._presence_ready(BOB)
+    assert c.sent == [(BOB, "hello")]
+
+
+def test_a_first_contact_pin_counts_though_it_is_not_confirmed():
+    """TOFU pins a first contact unconfirmed (trusted=False), so list_trusted
+    does not show it; pinned() does -- the session was made all the same."""
+    import tempfile
+    otr = pytest.importorskip("otrv4plus")
+    db = otr.TrustDatabase(os.path.join(tempfile.mkdtemp(), "trust.json"))
+    assert db.check_or_pin(BOB, "ab" * 32) is False          # first contact
+    assert BOB not in db.list_trusted() and db.pinned() == [BOB]
+
+
+def test_init_engine_seeds_the_mode_from_the_pins():
+    import ast
+    import inspect
+    import textwrap
+    tree = ast.parse(textwrap.dedent(inspect.getsource(xmpp.OTRv4PlusXMPP._init_engine)))
+    calls = {n.func.attr for n in ast.walk(tree)
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
+    assert "_seed_otr_mode_from_pins" in calls
+
