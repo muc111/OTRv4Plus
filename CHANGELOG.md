@@ -4,6 +4,24 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.263-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.262 (below), with two small changes to the terminal clients. Client
+10.34.14; desktop 0.18.17 and Rust core 0.17.0 as before, and nothing on
+the wire changes. Still `-experimental` and `-untested`: rc.218's group
+call fixes are not yet tried on devices, and the last full device
+checklist was run on rc.194. Maintenance round 16.
+
+- If you run your I2P router or Tor under an account of its own that was
+  made as an ordinary user, rc.260 and rc.261 refuse it like a stranger's
+  (docs/SECURITY_ISSUES.md X2). The refusal now names the setting that
+  accepts it: start the app with `OTRV4PLUS_TRUSTED_BRIDGE_UID=<uid>`.
+  A router installed from your system's packages needs nothing.
+- The file that remembers which I2P servers you used is created private
+  from the start, rather than made private just after it is written.
+
+Device test note: nothing to do differently.
+
 ## Android 0.7.0-experimental.rc.262-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.261 (below), with very long messages shown as a preview. Client
