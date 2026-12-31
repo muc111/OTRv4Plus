@@ -4,6 +4,28 @@ OTRv4+ post-quantum messaging client. Solo dev project since March 2025: designe
 
 ---
 
+## Android 0.7.0-experimental.rc.253-untested — 2026-12-31 — release candidate: production, not yet independently audited
+
+rc.252 (below) with the last of the installer fixes: the Android app
+behaves exactly as in rc.252. Client 10.34.10; desktop 0.18.7 and Rust core
+0.17.0 as before, and nothing on the wire changes. Still `-experimental`
+and `-untested`: rc.218's group call fixes are not yet tried on devices,
+and the last full device checklist was run on rc.194. Maintenance round 13.
+
+- **The terminal app's own set-up on a phone no longer runs packaging tools
+  fetched unchecked** (docs/SECURITY_ISSUES.md M7). When the terminal app is
+  started outside build.sh's environment and finds a module missing, it
+  installs it -- and building it used the newest packaging tools from the
+  index, unchecked. It now uses the fixed, fingerprint-checked versions,
+  kept in a temporary folder of their own so Termux's own Python packages
+  are left as they are.
+
+Device test note: on Termux, with a module missing (for example after
+`pip uninstall opuslib`), start the terminal app outside build.sh's
+virtualenv: the set-up reinstalls it and reports "Python modules
+installed", and a call has audio. `pkg list-installed | grep setuptools`
+shows the same as before the set-up.
+
 ## Android 0.7.0-experimental.rc.252-untested — 2026-12-31 — release candidate: production, not yet independently audited
 
 rc.251 (below) with two crash fixes found in the same audit. Client
