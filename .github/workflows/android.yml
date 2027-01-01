@@ -184,7 +184,7 @@ jobs:
           curl -sS -o /dev/null -w 'dl.google.com -> %{http_code}\n' \
             https://dl.google.com/android/repository/repository2-3.xml
 
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -560,7 +560,7 @@ jobs:
             exit 1
           fi
 
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -749,7 +749,7 @@ jobs:
           path: android/app/i2pd
           merge-multiple: true
 
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -885,7 +885,7 @@ jobs:
             echo "::error::no otrv4_core wheels were downloaded from the rust job; the app cannot be built without the Rust core"
             exit 1
           fi
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
@@ -951,7 +951,7 @@ jobs:
         # --no-index, so nothing else can reach the APK.
         run: sh tools/fetch-apk-python.sh
 
-      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
         # Write the dependency cache on main and dev, not only on the default
         # branch: dev builds downloading everything again is what got Maven
